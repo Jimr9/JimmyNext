@@ -747,6 +747,16 @@ namespace WSJTX_Controller
             return true;
         }
 
+        // N3FJP's TCP API, through Nexus's own handshake (EngineHost N3FJP_TEST). Adds nothing to
+        // the N3FJP log. On success `program` is what N3FJP calls itself; on failure `error` is
+        // "refused", "unreachable", "hostnotfound" or the reason itself.
+        public bool TestN3fjp(string host, int port, out string program, out string error)
+        {
+            string json = JsonSerializer.Serialize(new { host = host ?? "", port }, JsonOptions);
+            program = ParseOkOrError(SendCommand("N3FJP_TEST " + json, SlowTimeoutMs), out error);
+            return error == null;
+        }
+
         // Login only, no lookup spent -- mirrors QrzProvider.TestAsync's own "prove the
         // credentials work" shape, used by the Options dialog's Test Login button.
         public bool TestHamQth(string username, string password, out string error)

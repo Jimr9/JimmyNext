@@ -1258,6 +1258,66 @@ static class JimmyTests
         }
     }
 
+    // AD9CA 2026-12-03: a Kansas contact was in the log, yet another Kansas station still said
+    // "WAS Needed" minutes later. The needed list was rebuilt only when Jimmy Next's own save
+    // answered "saved"; a contact that reached the log any other way (an "unconfirmed" save, the
+    // outbox, another writer) updated the read copy later, by the upkeep timer, and nothing told
+    // the needed list. The read copy now says when it changed (ProjectionChanged), and the
+    // controller rebuilds the needed list on it.
+    //   --nexus-needed-tests <engine exe> <empty work dir>
+    static void NexusNeededRefreshTests(string engineExe, string work)
+    {
+        Console.WriteLine("\n--- NexusNeededRefreshTests ---");
+        const int port = 58306;
+        string token = Guid.NewGuid().ToString("N");
+        NexusLogbook.Reset();
+        NexusLogbook.TestFolderOverride = Path.Combine(work, "NexusLog");
+        NexusLogbook.TestPortOverride = port;
+        NexusLogbook.TestForceActive = true;
+        try
+        {
+            using (LogbookOnlyEngine.Start(engineExe, Path.Combine(work, "NexusLog"), Path.Combine(work, "appdata"), port, token))
+            {
+                var client = new NexusLogClient(port);
+                string F(string tag, string v) => $"<{tag}:{v.Length}>{v}";
+                var was = new RuleDefinition
+                {
+                    Id = "WAS_T", Name = "WAS test", FormatVersion = 1, Enabled = true, GroupBy = RuleGroupBy.State,
+                    Universe = "US_50_STATES", DxccIn = new List<string> { "291", "6", "110" },
+                    Target = RuleTargetType.All, Confirmation = RuleConfirmation.None,
+                };
+                bool KsNeeded() => RuleEngine.Evaluate(was, NexusLogbook.ProjectionPath, null).StillNeeded?.Contains("KS") == true;
+
+                Check("the read copy builds from Nexus", NexusLogbook.Refresh(force: true), true);
+                Check("before any contact, Kansas is needed", KsNeeded(), true);
+
+                int changed = 0;
+                Action onChanged = () => changed++;
+                NexusLogbook.ProjectionChanged += onChanged;
+                try
+                {
+                    // The contact reaches the log without Jimmy Next's "saved" answer and its refresh.
+                    string seed = Path.Combine(work, "ks.adi");
+                    File.WriteAllText(seed, "test\n<eoh>\n" + F("CALL", "W0CBF") + F("BAND", "40m") + F("MODE", "FT8") + F("QSO_DATE", "20261203") +
+                        F("TIME_ON", "143448") + F("STATE", "KS") + F("DXCC", "291") + F("GRIDSQUARE", "EM29") + " <eor>\n");
+                    client.Import(seed);
+                    Check("the upkeep refresh reads the new contact", NexusLogbook.Refresh(), true);
+                    Check("...and says the read copy changed, once", changed == 1, true);
+                    Check("...so Kansas is no longer needed", KsNeeded(), false);
+                    NexusLogbook.Refresh();
+                    Check("an upkeep refresh with nothing new says nothing", changed == 1, true);
+                }
+                finally { NexusLogbook.ProjectionChanged -= onChanged; }
+                client.Shutdown(token);
+            }
+        }
+        finally
+        {
+            NexusLogbook.Reset();
+            NexusLogbook.TestFolderOverride = null; NexusLogbook.TestPortOverride = null; NexusLogbook.TestForceActive = null;
+        }
+    }
+
     static void NexusDxccTests(string engineExe, string work)
     {
         Console.WriteLine("\n--- NexusDxccTests ---");
@@ -1727,6 +1787,12 @@ static class JimmyTests
             Console.WriteLine("=== " + passed + " passed, " + failed + " failed ===");
             Environment.Exit(failed > 0 ? 1 : 0);
         }
+        if (args.Length >= 3 && args[0] == "--nexus-needed-tests")
+        {
+            NexusNeededRefreshTests(args[1], args[2]);
+            Console.WriteLine($"\n=== {passed} passed, {failed} failed ===");
+            Environment.Exit(failed > 0 ? 1 : 0);
+        }
         if (args.Length >= 3 && args[0] == "--nexus-logtool-tests")
         {
             NexusLogToolTests(args[1], args[2]);
@@ -2045,6 +2111,7 @@ static class JimmyTests
         SpotsWindowKeyboardTraversalTests();
         OptionsDlgKeyboardTraversalBaselineTests();
         RxTxFrequencyModeReplyTests();
+        DecodeStatusAndStepDownWordingTests();
         EmergencyHaltTxConfirmationTests();
         EscapeAltHAnnouncementGateTests();
         FakeItRestoreWarningSurfacesOnceThenClearsSilentlyTests();
@@ -2096,6 +2163,7 @@ static class JimmyTests
         WordingFileTests();
         SendingNeverWaitsForReceiveTests();
         SmartModeWaitingListTests();
+        SmartModeListSoundsTests();
         BackupRetentionTests();
         UndoImportTests();
         ImportHotkeyClashTests();
@@ -18904,6 +18972,29 @@ static class JimmyTests
     // Drives the real ReplyTo path (NextCall -> dialogTimer2_Tick) against a command-capturing
     // stub engine host and asserts the exact SET_RX_OFFSET / SET_TX_OFFSET commands Jimmy
     // emits. REPLY's dxFreqHz must always be null (Jimmy owns every offset move explicitly).
+    // Nexus 1.26 (#583): the Decode tab / support report status line, and the step-down phrase.
+    static void DecodeStatusAndStepDownWordingTests()
+    {
+        Console.WriteLine("\n── Decoding status line and JTDX step-down wording ──");
+        Check("No decode measured: says so",
+            DirectDecodeLoad.StatusText(null) == "No decodes measured yet.", true);
+        var keen = new DirectDecodeLoad { Tier = "Ft8", Preset = "keen", Threads = 6, Cores = 16, MedianMs = 900, Headroom = "roomToSpare" };
+        Check("FT8 JTDX Keen line", DirectDecodeLoad.StatusText(keen) == "FT8, JTDX Keen, 6 of 16 cores, 0.9 seconds, room to spare.", true);
+        var late = new DirectDecodeLoad { Tier = "Ft8", Preset = "easy", SteppedDown = true, Threads = 1, Cores = 1, MedianMs = 2840, Headroom = "runningLate", DroppedCount = 3 };
+        Check("Stepped down, running late, skipped periods", DirectDecodeLoad.StatusText(late) == "FT8, JTDX Easy (stepped down), 1 of 1 core, 2.8 seconds, running late, 3 periods skipped.", true);
+        var std = new DirectDecodeLoad { Tier = "Ft4", Preset = null, Threads = 1, Cores = 8, MedianMs = 600 };
+        Check("FT4 Standard: time only", DirectDecodeLoad.StatusText(std) == "FT4, Standard decoder, 1 of 8 cores, 0.6 seconds.", true);
+
+        Check("Step down under Keen: until it keeps up",
+            WsjtxClient.Ft8StepDownChange(new DirectFt8StepDown { Chosen = "keen", From = "keen", To = "easy" }) == " JTDX preset now Easy until it keeps up.", true);
+        Check("Step down under Custom: for the session",
+            WsjtxClient.Ft8StepDownChange(new DirectFt8StepDown { Chosen = "custom", From = "custom", To = "easy" }) == " JTDX preset now Easy.", true);
+        Check("Step inside Easy: made lighter",
+            WsjtxClient.Ft8StepDownChange(new DirectFt8StepDown { Chosen = "easy", From = "easy", To = "easy" }) == " JTDX Easy made lighter until it keeps up.", true);
+        Check("Late on the floor: already at Easy",
+            WsjtxClient.Ft8StepDownChange(new DirectFt8StepDown { Chosen = "easy", From = "easy", To = null }) == " Already at Easy.", true);
+    }
+
     static void RxTxFrequencyModeReplyTests()
     {
         Console.WriteLine("\n── Rx/Tx frequency control: reply placement per Transmit-frequency mode ──");
@@ -20380,6 +20471,64 @@ static class JimmyTests
     // 2026-10-02): what you send keeps its own timing instead of a receive boundary.
     // Smart Mode's waiting list (operator, 2026-10-02): up to three stations; whichever is free
     // first is worked first; Escape stops the one being worked, a second Escape stops it all.
+    // Operator, 2026-12-03: a sound when Smart Mode drops a station by itself (not heard, time
+    // limit, Repeat Limit), another when its list empties by itself -- the empty one in place of
+    // the drop one for the last station. Nothing when the operator takes stations off (Escape).
+    static void SmartModeListSoundsTests()
+    {
+        Console.WriteLine("\n── Smart Mode: list sounds (station dropped, list empty) ──");
+        var listener = new StubEngineHost(line => "OK");
+        string tmpDb = Path.Combine(Path.GetTempPath(), "JimmyTest_SmartSounds_" + Guid.NewGuid().ToString("N") + ".db");
+        string prevTestDbPath = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", tmpDb);
+        try
+        {
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
+            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            var _ = ctrl.Handle;
+            var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.TestSetDirectConnected(true);
+            wc.TestSetMode("FT8");
+            ctrl.smartQsoStartEnabled = true;
+            ctrl.smartStartTimeLimitMinutes = 1;
+            EnqueueDecodeMessage Dq(string msg) => new EnqueueDecodeMessage
+            {
+                Message = msg, RxDate = DateTime.UtcNow.AddSeconds(-4).Date,
+                SinceMidnight = DateTime.UtcNow.AddSeconds(-4).TimeOfDay, DeltaFrequency = 1500, Snr = -8,
+            };
+
+            wc.TestTryCaptureSmartStart("OM0AJ", Dq("N7DNF OM0AJ -11"));
+            wc.TestTryCaptureSmartStart("US2YW", Dq("M9POB US2YW -05"));
+            wc.TestLastSmartListSound = null;
+            Check("time limit drops the first station", wc.TestCheckSmartStartTimeLimit(DateTime.UtcNow.AddMinutes(2)), true);
+            Check("  ...one still waits: the dropped sound", wc.TestLastSmartListSound == "dropped", true);
+            wc.TestLastSmartListSound = null;
+            Check("time limit drops the last station", wc.TestCheckSmartStartTimeLimit(DateTime.UtcNow.AddMinutes(4)), true);
+            Check("  ...the list is empty: the empty sound only", wc.TestLastSmartListSound == "empty", true);
+
+            wc.TestTryCaptureSmartStart("OM0AJ", Dq("N7DNF OM0AJ -11"));
+            wc.TestLastSmartListSound = null;
+            wc.EscapeOneStation(out string _s, out string _w);
+            wc.TestCancelStationWatchPendingStart();   // the full Escape
+            Check("Escape takes it off: no list sound", wc.TestLastSmartListSound == null && !wc.SmartStartActive, true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  SmartModeListSoundsTests threw: {ex.GetType().Name}: {ex.Message}");
+            failed++;
+        }
+        finally
+        {
+            listener.Stop();
+            WsjtxClient.TestQuiesceAllDirectClients();
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prevTestDbPath);
+            try { File.Delete(tmpDb); } catch { }
+        }
+    }
+
     static void SmartModeWaitingListTests()
     {
         Console.WriteLine("\n── Smart Mode: waiting for more than one station ──");

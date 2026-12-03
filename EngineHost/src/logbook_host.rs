@@ -880,6 +880,55 @@ pub struct LogUploadArgs {
     pub hrdlog_callsign: String,
     #[serde(default)]
     pub hrdlog_code: String,
+    #[serde(default)]
+    pub n3fjp_host: String,
+    #[serde(default)]
+    pub n3fjp_port: u16,
+}
+
+/// N3FJP's band in meters ("20m" -> "20"; "70cm" kept), as the Nexus desktop's
+/// `n3fjp_band_meters` sends it.
+fn n3fjp_band_meters(band: &str) -> String {
+    let b = band.trim();
+    if b.to_ascii_lowercase().ends_with("cm") {
+        b.to_string()
+    } else {
+        b.trim_end_matches(['m', 'M']).to_string()
+    }
+}
+
+/// One logged contact as the Nexus desktop's everyday N3FJP push builds it
+/// (`n3fjp_push_qso_impl`): an ADDDIRECT insert of an ordinary contact, with reports, name and
+/// power, the record's own operator (the station call when it names none), USB/LSB as SSB.
+fn n3fjp_qso(row: &tempo_core::logbook::QsoRecord) -> tempo_net::n3fjp::N3fjpQso {
+    let mode = match row.mode.to_ascii_uppercase().as_str() {
+        "USB" | "LSB" => "SSB".to_string(),
+        other => other.to_string(),
+    };
+    let station = row.station_callsign.as_deref().unwrap_or("").trim().to_string();
+    let operator = row
+        .operator
+        .as_deref()
+        .map(str::trim)
+        .filter(|o| !o.is_empty())
+        .map(str::to_string)
+        .unwrap_or(station);
+    tempo_net::n3fjp::N3fjpQso {
+        call: row.call.clone(),
+        class: String::new(),
+        section: String::new(),
+        band_meters: n3fjp_band_meters(&row.band),
+        mode,
+        freq_mhz: row.freq_mhz,
+        when_unix: row.when_unix,
+        operator,
+        rst_sent: row.rst_sent.clone(),
+        rst_rcvd: row.rst_rcvd.clone(),
+        name: row.name.clone(),
+        power: row.tx_power.map(|w| w.to_string()),
+        exchange: Vec::new(),
+        serial_sent: None,
+    }
 }
 
 /// LOG_UPLOAD: one contact to one service, the way the Nexus desktop's connector push does it --
@@ -989,6 +1038,19 @@ pub fn log_upload(host: &LogHost, engine: &Mutex<Engine>, args: LogUploadArgs) -
                 "outcome": code_str,
                 "message": message,
             });
+        }
+        "n3fjp" => {
+            let n3_host = args.n3fjp_host.trim();
+            if n3_host.is_empty() || args.n3fjp_port == 0 {
+                return serde_json::json!({ "state": "unsent", "why": "no N3FJP host or port" });
+            }
+            // N3FJP's ADDDIRECT with EXCLUDEDUPES: a contact N3FJP already has is not added again.
+            // N3FJP gives no per-contact answer and Nexus keeps no N3FJP upload state, so nothing
+            // is recorded on the contact (as in the Nexus desktop's everyday push).
+            return match tempo_net::n3fjp::push_qso(n3_host, args.n3fjp_port, &n3fjp_qso(&row)) {
+                Ok(()) => serde_json::json!({ "state": "sent", "outcome": "accepted" }),
+                Err(e) => serde_json::json!({ "state": "unsent", "why": e }),
+            };
         }
         other => return serde_json::json!({ "state": "unsent", "why": format!("Nexus does not upload to {other} here") }),
     };
@@ -1577,6 +1639,47 @@ mod tests {
 
     fn first_row(engine: &Mutex<Engine>) -> serde_json::Value {
         rows(engine)["rows"][0].clone()
+    }
+
+    // N3FJP (2026-11-25): a logged contact goes to N3FJP's TCP API as Nexus's own ADDDIRECT line
+    // (a stand-in listener here), and a closed port leaves it unsent with the reason.
+    #[test]
+    fn a_contact_goes_to_n3fjp_and_a_closed_port_says_unsent() {
+        use std::io::Read;
+        let d = TempDir::new("n3fjp");
+        let (eng, host) = launch(&d.0);
+        let saved = log_qso(&host, &eng, args("n1", qso("W1AW", T0, "20m")));
+        assert_eq!(saved.state, "saved", "{saved:?}");
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let got = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut text = String::new();
+            let _ = s.read_to_string(&mut text);
+            text
+        });
+        let up = |port: u16| LogUploadArgs {
+            id: saved.id.clone(), service: "n3fjp".into(), qrz_key: String::new(),
+            clublog_email: String::new(), clublog_password: String::new(), clublog_callsign: String::new(),
+            clublog_app_key: String::new(), eqsl_username: String::new(), eqsl_password: String::new(),
+            hrdlog_callsign: String::new(), hrdlog_code: String::new(),
+            n3fjp_host: "127.0.0.1".into(), n3fjp_port: port,
+        };
+        let reply = log_upload(&host, &eng, up(port));
+        assert_eq!(reply["state"], "sent", "{reply}");
+        assert_eq!(reply["outcome"], "accepted");
+        let line = got.join().unwrap();
+        assert!(line.contains("<ADDDIRECT><EXCLUDEDUPES>TRUE</EXCLUDEDUPES>"), "{line}");
+        assert!(line.contains("<fldCall>W1AW</fldCall>"), "{line}");
+        assert!(line.contains("<fldBand>20</fldBand>"), "{line}");
+        assert!(line.contains("<fldMode>FT8</fldMode>"), "{line}");
+        assert!(line.contains("<fldRstS>-10</fldRstS>") && line.contains("<fldRstR>-12</fldRstR>"), "{line}");
+
+        // Nothing listens on the port now.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let reply = log_upload(&host, &eng, up(closed));
+        assert_eq!(reply["state"], "unsent", "{reply}");
     }
 
     // Output to other programs (2026-10-12): the logged-contact message (QSOLogged, then

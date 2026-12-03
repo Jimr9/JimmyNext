@@ -32,6 +32,11 @@ namespace WSJTX_Controller
         public bool EqslUploadRealtime;
         public string EqslUsername;
         public string EqslPassword;
+        // N3FJP's Amateur Contact Log on this computer or the network (its TCP API). Real time
+        // only: N3FJP keeps no record Jimmy could catch up from, and skips a contact it already has.
+        public bool N3fjpUploadEnabled;
+        public string N3fjpHost;
+        public int N3fjpPort;
     }
 
     // Extracted from WsjtxClient.ImportLiveLoggedQso (Phase 2.6 of the modernization plan) --
@@ -62,6 +67,10 @@ namespace WSJTX_Controller
         // isn't documented to auto-block on repeated failures the way Club Log
         // explicitly warns it does.
         private volatile bool _clubLogRealtimeBroken;
+
+        // N3FJP is a program that may simply not be open: the first contact it misses is said,
+        // the rest of that run only logged, and the next one it takes ends the run.
+        private volatile bool _n3fjpFailing;
 
         // Codex Audit 02 finding, 2026-08-21 ("improve shutdown handling for outstanding optional
         // remote-upload work"): the real-time QRZ/Club Log/HRDLog/eQSL upload below is a genuine
@@ -156,6 +165,10 @@ namespace WSJTX_Controller
                     // Jimmy's own AdifRecordBuilder-authored text, so true file order/duplicates
                     // are available and cheap to use -- see AdifImporter.Import's own comment.
                     AdifImporter.Import(db, AdifParser.ParseWithOrder(adifRecord), QsoRecord.JimmyNextSource, null, _resolveUsState);
+                    // AD9CA 2026-12-03: the logbook's answer (saved / already / duplicate / queued),
+                    // so a report shows whether the read copy was refreshed at once or later.
+                    if (db is NexusLogbookService nexusDb)
+                        _debugLog($"ImportLiveLoggedQso {dxCall}: logbook answer '{nexusDb.LastLogState ?? "none"}'");
                 }
             }
             catch (Exception ex)
@@ -228,7 +241,10 @@ namespace WSJTX_Controller
                                        !string.IsNullOrWhiteSpace(creds.EqslUsername) &&
                                        !string.IsNullOrWhiteSpace(creds.EqslPassword);
 
-                        if (!needQrz && !needClubLog && !needHrdLog && !needEqsl) return;
+                        bool needN3fjp = creds.N3fjpUploadEnabled && !string.IsNullOrWhiteSpace(creds.N3fjpHost) &&
+                                       creds.N3fjpPort > 0;
+
+                        if (!needQrz && !needClubLog && !needHrdLog && !needEqsl && !needN3fjp) return;
 
                         // Each upload is Nexus's own transaction (its record, transport, answer and
                         // per-QSO stamp). Club Log's rules: on a real-time failure, stop automatic
@@ -246,6 +262,17 @@ namespace WSJTX_Controller
                                 _debugLog($"eQSL real-time upload failed for {dxCall}: {eqErr}");
                             if (needHrdLog && !nx.UploadThroughNexus(dedupKey, "HRDLOG", creds, out var hrdErr))
                                 _debugLog($"HRDLog.net real-time upload failed for {dxCall}: {hrdErr}");
+                            if (needN3fjp)
+                            {
+                                if (nx.UploadThroughNexus(dedupKey, "N3FJP", creds, out var n3Err))
+                                    _n3fjpFailing = false;
+                                else
+                                {
+                                    _debugLog($"N3FJP real-time add failed for {dxCall}: {n3Err}");
+                                    if (!_n3fjpFailing) _showStatus($"N3FJP not reached. {dxCall} not added.", false);
+                                    _n3fjpFailing = true;
+                                }
+                            }
                             return;
                         }
 

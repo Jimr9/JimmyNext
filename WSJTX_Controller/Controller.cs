@@ -241,6 +241,12 @@ namespace WSJTX_Controller
         public string soundFile_OppositePeriod    = "";
         public bool   soundEnabled_AwardNeeded    = false;
         public string soundFile_AwardNeeded       = "";
+        // Smart Mode list sounds (operator, 2026-12-03): a station dropped by Smart Mode itself,
+        // and its list going empty by itself. Off, no file, until the operator picks one.
+        public bool   soundEnabled_SmartDropped   = false;
+        public string soundFile_SmartDropped      = "";
+        public bool   soundEnabled_SmartListEmpty = false;
+        public string soundFile_SmartListEmpty    = "";
 
         // Feature flags
         public bool   wantedCallAnywhereEnabled   = true;
@@ -287,6 +293,12 @@ namespace WSJTX_Controller
         public bool   hrdLogUploadRealtime   = false;
         public string hrdLogUploadCode       = "";
         public string hrdLogUploadCallsign   = "";
+        // N3FJP's Amateur Contact Log, through its TCP API (Settings > Application Program
+        // Interface in N3FJP; port 1100 by default). Each logged contact is added by Nexus's own
+        // N3FJP sender (EngineHost LOG_UPLOAD "n3fjp"). Not a login, so not a shared setting.
+        public bool   n3fjpUploadEnabled     = false;
+        public string n3fjpHost              = "127.0.0.1";
+        public int    n3fjpPort              = 1100;
         // eQSL / HamQTH (release-candidate pass: exposed through EngineHost, reusing Nexus's own
         // mature transports -- see EngineHost/src/external_data.rs). Same credential shape as
         // Club Log above (account username + DPAPI-protected password); the operator supplies
@@ -450,6 +462,7 @@ namespace WSJTX_Controller
         internal bool ReopenForProfile { get; private set; }
         private string _engineSessionToken;
         private Action _logBecameReadyHandler;
+        private Action _projectionChangedHandler;
 
         internal Controller(EngineHandoff handoff) : this()
         {
@@ -1072,6 +1085,10 @@ namespace WSJTX_Controller
                 if (iniFile.KeyExists("soundFile_OppositePeriod"))    soundFile_OppositePeriod    = iniFile.Read("soundFile_OppositePeriod");
                 if (iniFile.KeyExists("soundEnabled_AwardNeeded"))    soundEnabled_AwardNeeded    = iniFile.Read("soundEnabled_AwardNeeded") == "True";
                 if (iniFile.KeyExists("soundFile_AwardNeeded"))       soundFile_AwardNeeded       = iniFile.Read("soundFile_AwardNeeded");
+                if (iniFile.KeyExists("soundEnabled_SmartDropped"))   soundEnabled_SmartDropped   = iniFile.Read("soundEnabled_SmartDropped") == "True";
+                if (iniFile.KeyExists("soundFile_SmartDropped"))      soundFile_SmartDropped      = iniFile.Read("soundFile_SmartDropped");
+                if (iniFile.KeyExists("soundEnabled_SmartListEmpty")) soundEnabled_SmartListEmpty = iniFile.Read("soundEnabled_SmartListEmpty") == "True";
+                if (iniFile.KeyExists("soundFile_SmartListEmpty"))    soundFile_SmartListEmpty    = iniFile.Read("soundFile_SmartListEmpty");
                 if (iniFile.KeyExists("soundsEnabled"))               soundsEnabled               = iniFile.Read("soundsEnabled") != "False";
                 alertRegions = AlertRegions.Parse(iniFile.Read("alertRegions")).Format();
 
@@ -1106,6 +1123,9 @@ namespace WSJTX_Controller
                 if (iniFile.KeyExists("hrdLogUploadRealtime"))   hrdLogUploadRealtime  = iniFile.Read("hrdLogUploadRealtime")   == "True";
                 if (iniFile.KeyExists("hrdLogUploadCode"))       hrdLogUploadCode      = CredentialProtector.Unprotect(iniFile.Read("hrdLogUploadCode"));
                 if (iniFile.KeyExists("hrdLogUploadCallsign"))   hrdLogUploadCallsign  = iniFile.Read("hrdLogUploadCallsign")   ?? "";
+                if (iniFile.KeyExists("n3fjpUploadEnabled"))     n3fjpUploadEnabled    = iniFile.Read("n3fjpUploadEnabled")     == "True";
+                if (iniFile.KeyExists("n3fjpHost") && !string.IsNullOrWhiteSpace(iniFile.Read("n3fjpHost"))) n3fjpHost = iniFile.Read("n3fjpHost").Trim();
+                if (int.TryParse(iniFile.Read("n3fjpPort"), out int n3Port) && n3Port > 0 && n3Port <= 65535) n3fjpPort = n3Port;
                 if (iniFile.KeyExists("eqslUploadEnabled"))  eqslUploadEnabled  = iniFile.Read("eqslUploadEnabled")  == "True";
                 if (iniFile.KeyExists("eqslUploadRealtime")) eqslUploadRealtime = iniFile.Read("eqslUploadRealtime") == "True";
                 if (iniFile.KeyExists("eqslUsername"))       eqslUsername       = iniFile.Read("eqslUsername") ?? "";
@@ -1372,6 +1392,11 @@ namespace WSJTX_Controller
                     if (_announcedLogbookLoading) { _announcedLogbookLoading = false; ShowMsg(Wording.Get("Msg.LogbookReady"), false); }
                 });
                 NexusLogbook.LogBecameReady += _logBecameReadyHandler;
+                // AD9CA 2026-12-03: whenever the read copy catches up with Nexus (the upkeep timer,
+                // a download, a save that came back other than "saved"), "still needed" is judged
+                // again -- a worked state must not keep saying WAS Needed until the next contact.
+                _projectionChangedHandler = () => SafeBeginInvoke(RefreshStillNeedCache);
+                NexusLogbook.ProjectionChanged += _projectionChangedHandler;
                 if (!NexusLogbook.LogReady)
                 {
                     _announcedLogbookLoading = true;
@@ -1924,6 +1949,10 @@ namespace WSJTX_Controller
                 iniFile.Write("soundFile_OppositePeriod",    soundFile_OppositePeriod    ?? "");
                 iniFile.Write("soundEnabled_AwardNeeded",    soundEnabled_AwardNeeded.ToString());
                 iniFile.Write("soundFile_AwardNeeded",       soundFile_AwardNeeded       ?? "");
+                iniFile.Write("soundEnabled_SmartDropped",   soundEnabled_SmartDropped.ToString());
+                iniFile.Write("soundFile_SmartDropped",      soundFile_SmartDropped      ?? "");
+                iniFile.Write("soundEnabled_SmartListEmpty", soundEnabled_SmartListEmpty.ToString());
+                iniFile.Write("soundFile_SmartListEmpty",    soundFile_SmartListEmpty    ?? "");
                 iniFile.Write("soundsEnabled",               soundsEnabled.ToString());
                 iniFile.Write("alertRegions",                alertRegions ?? "");
                 iniFile.Write("txOddOffset",  wsjtxClient.cachedOddOffset.ToString());
@@ -1954,6 +1983,9 @@ namespace WSJTX_Controller
                 iniFile.Write("hrdLogUploadRealtime",    hrdLogUploadRealtime.ToString());
                 iniFile.Write("hrdLogUploadCode",        CredentialProtector.Protect(hrdLogUploadCode));
                 iniFile.Write("hrdLogUploadCallsign",    hrdLogUploadCallsign     ?? "");
+                iniFile.Write("n3fjpUploadEnabled",      n3fjpUploadEnabled.ToString());
+                iniFile.Write("n3fjpHost",               n3fjpHost                ?? "");
+                iniFile.Write("n3fjpPort",               n3fjpPort.ToString());
                 iniFile.Write("eqslUploadEnabled",       eqslUploadEnabled.ToString());
                 iniFile.Write("eqslUploadRealtime",      eqslUploadRealtime.ToString());
                 iniFile.Write("eqslUsername",            eqslUsername             ?? "");
@@ -3354,6 +3386,10 @@ namespace WSJTX_Controller
             iniFile.Write("soundFile_OppositePeriod",    soundFile_OppositePeriod    ?? "");
             iniFile.Write("soundEnabled_AwardNeeded",    soundEnabled_AwardNeeded.ToString());
             iniFile.Write("soundFile_AwardNeeded",       soundFile_AwardNeeded       ?? "");
+            iniFile.Write("soundEnabled_SmartDropped",   soundEnabled_SmartDropped.ToString());
+            iniFile.Write("soundFile_SmartDropped",      soundFile_SmartDropped      ?? "");
+            iniFile.Write("soundEnabled_SmartListEmpty", soundEnabled_SmartListEmpty.ToString());
+            iniFile.Write("soundFile_SmartListEmpty",    soundFile_SmartListEmpty    ?? "");
             iniFile.Write("soundsEnabled",               soundsEnabled.ToString());
             iniFile.Write("alertRegions",                alertRegions ?? "");
         }
@@ -3385,6 +3421,9 @@ namespace WSJTX_Controller
             iniFile.Write("hrdLogUploadRealtime",    hrdLogUploadRealtime.ToString());
             iniFile.Write("hrdLogUploadCode",        CredentialProtector.Protect(hrdLogUploadCode));
             iniFile.Write("hrdLogUploadCallsign",    hrdLogUploadCallsign     ?? "");
+            iniFile.Write("n3fjpUploadEnabled",      n3fjpUploadEnabled.ToString());
+            iniFile.Write("n3fjpHost",               n3fjpHost                ?? "");
+            iniFile.Write("n3fjpPort",               n3fjpPort.ToString());
             iniFile.Write("eqslUploadEnabled",       eqslUploadEnabled.ToString());
             iniFile.Write("eqslUploadRealtime",      eqslUploadRealtime.ToString());
             iniFile.Write("eqslUsername",            eqslUsername             ?? "");
@@ -3481,6 +3520,7 @@ namespace WSJTX_Controller
                 nativeEngineClient?.Dispose();   // also stops the native engine host this session launched (and force-releases PTT, if held -- run_radio's own SHUTDOWN handling / the process exit path); last-resort backstop if the graceful halt above didn't confirm
             nativeEngineClient = null;
             if (_logBecameReadyHandler != null) NexusLogbook.LogBecameReady -= _logBecameReadyHandler;
+            if (_projectionChangedHandler != null) NexusLogbook.ProjectionChanged -= _projectionChangedHandler;
             NexusLogbook.StopWorker();   // its log output belongs to this window; a next window starts its own
             // Independent audit finding 9, 2026-08-23 (CONFIRMED bug, LOW/MEDIUM PRIORITY):
             // neither background service was ever disposed during shutdown -- both implement

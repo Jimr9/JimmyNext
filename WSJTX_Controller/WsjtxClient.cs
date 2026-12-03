@@ -1091,6 +1091,9 @@ namespace WSJTX_Controller
                     EqslUploadRealtime = ctrl.eqslUploadRealtime,
                     EqslUsername = ctrl.eqslUsername,
                     EqslPassword = ctrl.eqslPassword,
+                    N3fjpUploadEnabled = ctrl.n3fjpUploadEnabled,
+                    N3fjpHost = ctrl.n3fjpHost,
+                    N3fjpPort = ctrl.n3fjpPort,
                 },
                 notifyImported: () => ctrl.BeginInvoke(new Action(() =>
                 {
@@ -3288,6 +3291,7 @@ namespace WSJTX_Controller
             {
                 if (_liveLogWriteFailedCall == call) _liveLogWriteFailedCall = null;   // this call's write landed (or was already committed)
                 Sounds.PlaySoundEvent(ctrl.soundEnabled_Logged, ctrl.soundFile_Logged);
+                SmartListEmptiedByLog(call);   // Smart Mode's last station worked: "list empty" sound
             }
             // Removed 2026-08-10: this used to also Notify.Publish(QsoCompletedEvent(...))
             // here ("Logged QSO with {call}"), as a standalone announcement independent of

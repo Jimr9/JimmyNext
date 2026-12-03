@@ -6,7 +6,14 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# Upgraded 2026-11-25 to STABLE v1.25.1 (annotated tag object 56b9bbaa, commit f6f3e6bc) from
+# TESTER BUILD 2026-12-02 (operator's request): pinned PRE-RELEASE v1.26.0-beta.3 (2026-12-02, a
+# LIGHTWEIGHT tag, commit 08e54289) from stable v1.25.1, for the #583 decoder fixes (the preset
+# steps back up once decodes are on time; Easy on several cores) and the decode-cost readout.
+# Move to v1.26.0 stable when it ships. Eight patches, same payload: tempo-app-engine.patch
+# re-anchored by hand at both hound_split calls (1.26 adds `let dual_frames = ...` above each);
+# settings hunk 2 checked (lands in Settings' Default), engine hunk 2 and the service test hunk
+# fuzz into the right place. Rollback: commit 1117b36 (v1.25.1).
+# Was: upgraded 2026-11-25 to STABLE v1.25.1 (annotated tag object 56b9bbaa, commit f6f3e6bc) from
 # v1.25.0: the Rig-split wrong-band safety release (VFO B written before every key; Fake It/None
 # turn a left split off; slow radios key late; a late over stays inside its period). Eight
 # patches, same payload. tempo-audio-slot.patch re-anchored by hand (1.25.1 rewrote
@@ -71,10 +78,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.25.1
-NEXUS_COMMIT=f6f3e6bc5ce4029873f155c6fa2193ddedee65f9
+NEXUS_TAG=v1.26.0-beta.3
+NEXUS_COMMIT=08e542897c682661550baeebd5b910c80cbad355
 
-# DISPOSITION: 2026-11-25 -- pinned AT stable v1.25.1 (operator asked for the upgrade), nothing from main.
+# DISPOSITION: 2026-12-02 -- pinned AT pre-release v1.26.0-beta.3 for a tester build (operator asked), nothing from main.
+# Was: 2026-11-25 -- pinned AT stable v1.25.1 (operator asked for the upgrade), nothing from main.
 # Was: 2026-11-22 -- pinned AT stable v1.25.0 (operator asked for the upgrade), nothing from main.
 # Was: 2026-11-20 -- pinned AT pre-release v1.25.0-beta.2 for a tester build (operator asked), nothing from main.
 # Was: 2026-11-12 -- pinned AT stable v1.24.0 (operator asked for the upgrade), nothing from main.

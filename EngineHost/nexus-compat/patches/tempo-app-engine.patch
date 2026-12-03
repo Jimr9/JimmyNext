@@ -1,8 +1,8 @@
 diff --git a/src/engine.rs b/src/engine.rs
-index decf606..1defd11 100644
+index 6563ba0..fb5b66f 100644
 --- a/src/engine.rs
 +++ b/src/engine.rs
-@@ -4668,6 +4668,13 @@ pub struct Engine {
+@@ -4907,6 +4907,13 @@ pub struct Engine {
      /// The last ingest's decodes as they were ON AIR (pre hound-split/rewrite)
      /// — what UDP consumers receive. Identical to `last_decodes` outside Hound.
      last_wire_decodes: Vec<modes::Decode>,
@@ -16,9 +16,9 @@ index decf606..1defd11 100644
      /// Directed-CQ token for CQ runs ("DX", "NA", "POTA", …): applied to the
      /// run's CQ message at start AND on the return-to-CQ after each pileup
      /// contact. None = plain CQ. Sticky until the operator starts a plain run
-@@ -7983,6 +7990,9 @@ impl Engine {
-             hrd_link_up: None,
-             cq_dir: None,
+@@ -8345,6 +8352,9 @@ impl Engine {
+             activation_cq: None,
+             cq_typed: None,
              last_wire_decodes: Vec::new(),
 +            last_decodes_multiplexed: Vec::new(),
 +            last_decodes_counted: Vec::new(),
@@ -26,7 +26,7 @@ index decf606..1defd11 100644
              tx_dial_shift_hz: 0,
              prebuilt_over: None,
              tx_gate_gen: 0,
-@@ -12942,6 +12952,15 @@ impl Engine {
+@@ -13493,6 +13503,15 @@ impl Engine {
      /// The mode the radio loop should COMMAND: the operator's transient Phone override when set,
      /// else the band-derived policy (`settings.rig_mode`). Write-side canon for the rig `M` verb.
      pub fn rig_mode_effective(&self) -> String {
@@ -42,7 +42,7 @@ index decf606..1defd11 100644
          // APRS parks the rig in FM regardless of the operating section it was navigated from — a
          // 2 m packet signal demodulated as USB is garbage, so this is a correctness gate, not a
          // preference. Gated on STILL being on 2 m: a knob-QSY (`observe_rig_freq`) or a manual
-@@ -13912,6 +13931,14 @@ impl Engine {
+@@ -14480,6 +14499,14 @@ impl Engine {
          self.settings.decode_depth = depth.clamp(1, 3);
      }
  
@@ -57,7 +57,7 @@ index decf606..1defd11 100644
      /// Operator CW decode sensitivity in [0, 1] (0.5 = the original gates; higher catches
      /// weaker/off-pitch marks like the skimmer, lower rejects more noise).
      pub fn set_cw_sensitivity(&mut self, s: f32) {
-@@ -35544,6 +35571,8 @@ contact yourself."
+@@ -37212,6 +37239,8 @@ contact yourself."
          }
          self.last_wire_decodes = checked;
          self.note_band_activity(slot);
@@ -66,16 +66,16 @@ index decf606..1defd11 100644
          self.last_decodes = fresh;
          n
      }
-@@ -35740,7 +35769,7 @@ contact yourself."
-         );
+@@ -37409,7 +37438,7 @@ contact yourself."
          let wire_copy: Option<Vec<modes::Decode>> =
              hound_active.then(|| self.error_checked(&decodes, slot).into_owned());
+         let dual_frames = dual_frames(&decodes);
 -        let decodes = self.hound_split(decodes);
 +        let (decodes, multiplexed) = self.hound_split(decodes);
          let n = decodes.len();
          // Tally IR-HARQ rescues (messages recovered by combining retransmissions).
          self.harq_rescues += decodes
-@@ -35827,10 +35856,22 @@ contact yourself."
+@@ -37496,10 +37525,22 @@ contact yourself."
          }
          self.last_wire_decodes = wire_copy.unwrap_or_else(|| checked.into_owned());
          self.note_band_activity(slot);
@@ -99,7 +99,7 @@ index decf606..1defd11 100644
          }
          self.last_decode_slot = Some(slot);
          // A period shown from before a band or mode change gives way to this context's own.
-@@ -35857,7 +35898,11 @@ contact yourself."
+@@ -37526,7 +37567,11 @@ contact yourself."
      /// also keeps the blast radius small — a bystander's free text containing ';' is only
      /// ever split while we are mid-contact, and even then `reattach` fires on nothing but an
      /// exact 2-token `<call> RR73/RRR/73` half.
@@ -112,7 +112,7 @@ index decf606..1defd11 100644
          let fox_capable = self
              .tier_mode_kind(self.app.tier())
              .is_some_and(|k| modes::make_mode(k).capabilities().fox_hound);
-@@ -35871,7 +35916,8 @@ contact yourself."
+@@ -37540,7 +37585,8 @@ contact yourself."
              // Fox multiplexing is an FT8 DXpedition construct — the mode declares
              // `fox_hound` (FT8 only, matching WSJT-X). Free text may legitimately
              // contain ';' and must never be split when we are not working anybody.
@@ -122,7 +122,7 @@ index decf606..1defd11 100644
          }
          // A Fox confirm half is the SENDER-LESS 2-token "K1ABC RR73" — re-add
          // the Fox's call so it parses as a standard Rr73 and passes the
-@@ -35896,8 +35942,15 @@ contact yourself."
+@@ -37567,8 +37613,15 @@ contact yourself."
          // contact — the quiet finish, the >1000 Hz initial offset — was already captured once at
          // `call_station_ctx`; this was the one live read. A QSO in flight keeps the rules it
          // started under, and the toggle governs the NEXT one.
@@ -140,7 +140,7 @@ index decf606..1defd11 100644
                  return m;
              }
              let t: Vec<&str> = m.split_whitespace().collect();
-@@ -35909,6 +35962,7 @@ contact yourself."
+@@ -37580,6 +37633,7 @@ contact yourself."
              m
          };
          let mut out = Vec::with_capacity(decodes.len());
@@ -148,7 +148,7 @@ index decf606..1defd11 100644
          for d in decodes {
              let halves = d
                  .message
-@@ -35916,22 +35970,68 @@ contact yourself."
+@@ -37587,22 +37641,68 @@ contact yourself."
                  .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()));
              match halves {
                  Some((a, b)) if !a.is_empty() && !b.is_empty() => {
@@ -221,7 +221,7 @@ index decf606..1defd11 100644
      }
  
      /// Fold a slot's decodes into the active mode's sequencer and, in QSO mode,
-@@ -36065,6 +36165,9 @@ contact yourself."
+@@ -37739,6 +37839,9 @@ contact yourself."
                      .is_some_and(|h| *h < slot && (slot - h).is_multiple_of(2))
          };
          let all_count = decodes.iter().all(counts);
@@ -231,16 +231,16 @@ index decf606..1defd11 100644
          let kept = if all_count {
              std::borrow::Cow::Borrowed(decodes)
          } else {
-@@ -37070,7 +37173,7 @@ contact yourself."
-     #[cfg(any(test, feature = "test-util"))]
+@@ -38763,7 +38866,7 @@ contact yourself."
      pub(crate) fn ingest_decodes_for_test(&mut self, decodes: &[modes::Decode], slot: u64) {
          // Mirror the live path's Hound multi-payload split.
+         let dual_frames = dual_frames(decodes);
 -        let decodes: Vec<modes::Decode> = self.hound_split(decodes.to_vec());
 +        let (decodes, multiplexed) = self.hound_split(decodes.to_vec());
          let decodes = &decodes[..];
          for d in decodes {
              self.seen_decode = true;
-@@ -37107,6 +37210,8 @@ contact yourself."
+@@ -38800,6 +38903,8 @@ contact yourself."
              self.decode_history.pop_front();
          }
          self.last_decodes = decodes.to_vec();
@@ -249,7 +249,7 @@ index decf606..1defd11 100644
      }
  
      /// Export the Field Day log in `format` ("cabrillo" or "adif"). `Err` unless
-@@ -37565,6 +37670,25 @@ contact yourself."
+@@ -39258,6 +39363,25 @@ contact yourself."
          self.station.set_country_dxcc_resolver(number)
      }
  
@@ -275,7 +275,7 @@ index decf606..1defd11 100644
      /// See [`StationCore::set_state_resolver`].
      pub fn set_state_resolver(
          &mut self,
-@@ -54839,6 +54963,87 @@ mod tests {
+@@ -56851,6 +56975,87 @@ mod tests {
          );
      }
  

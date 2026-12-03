@@ -124,6 +124,9 @@ namespace WSJTX_Controller
         private System.Windows.Forms.CheckBox        _eqslUploadRealtimeCb;
         private System.Windows.Forms.TextBox         _eqslUsernameTb;
         private System.Windows.Forms.TextBox         _eqslPasswordTb;
+        private System.Windows.Forms.CheckBox        _n3fjpUploadEnabledCb;
+        private System.Windows.Forms.TextBox         _n3fjpHostTb;
+        private System.Windows.Forms.NumericUpDown   _n3fjpPortNum;
         private System.Windows.Forms.CheckBox        _hamQthEnabledCb;
         private System.Windows.Forms.TextBox         _hamQthUsernameTb;
         private System.Windows.Forms.TextBox         _hamQthPasswordTb;
@@ -953,6 +956,12 @@ namespace WSJTX_Controller
                 _radioTxLevelRefreshTimer.Stop();
                 _radioTxLevelRefreshTimer.Dispose();
                 _radioTxLevelRefreshTimer = null;
+            }
+            if (_decodeStatusTimer != null)
+            {
+                _decodeStatusTimer.Stop();
+                _decodeStatusTimer.Dispose();
+                _decodeStatusTimer = null;
             }
             ReparentControlsBack();
             ctrl.OptionsDlgClosed();
@@ -1826,6 +1835,8 @@ namespace WSJTX_Controller
         private System.Windows.Forms.NumericUpDown _radioEngineTxLevelUpDown;
         private AnnouncingLabel _radioEngineTxLevelStatusLabel;
         private System.Windows.Forms.Timer _radioTxLevelRefreshTimer;
+        private System.Windows.Forms.Timer _decodeStatusTimer;
+        private System.Windows.Forms.TextBox _decodeStatusBox;
         private bool _radioEngineTxLevelSuppressChange;
         private bool _radioEngineTxLevelApplying;
         private decimal _radioEngineTxLevelLastConfirmedPercent = 90m;
@@ -3516,6 +3527,42 @@ namespace WSJTX_Controller
             _decodeJtdxSwlCheckBox = MakeCheck(decodePanel,
                 "SWL mode", "SWL mode",
                 left, y, 10, ctrl.Decode.JtdxSwl, font);
+            y += 28;
+
+            // Nexus 1.26 (#583): what decoding costs this computer, live from each SNAPSHOT
+            // (WsjtxClient.DecodingStatusText). Read-only; it holds still while it has focus so a
+            // screen reader is never interrupted, and never speaks by itself.
+            var statusLabel = new System.Windows.Forms.Label
+            {
+                Text = "Decoding status:",
+                AutoSize = true,
+                Location = new System.Drawing.Point(left, y + 3),
+                Font = font,
+                TabStop = false,
+            };
+            decodePanel.Controls.Add(statusLabel);
+            _decodeStatusBox = new System.Windows.Forms.TextBox
+            {
+                ReadOnly = true,
+                Location = new System.Drawing.Point(left + 100, y),
+                Size = new System.Drawing.Size(w - 100, 21),
+                TabIndex = 10,
+                Font = font,
+                AccessibleName = "Decoding status",
+                Text = WsjtxClient.DecodingStatusText,
+            };
+            decodePanel.Controls.Add(_decodeStatusBox);
+            if (_decodeStatusTimer == null)
+            {
+                _decodeStatusTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+                _decodeStatusTimer.Tick += (s, e) =>
+                {
+                    if (_decodeStatusBox == null || _decodeStatusBox.IsDisposed || _decodeStatusBox.Focused) return;
+                    string t = WsjtxClient.DecodingStatusText;
+                    if (_decodeStatusBox.Text != t) _decodeStatusBox.Text = t;
+                };
+            }
+            _decodeStatusTimer.Start();
             y += 32;
             _decodeFt8DecoderCombo.SelectedIndexChanged += (s, e) => UpdateJtdxEnabled();
             _decodeFt4DecoderCombo.SelectedIndexChanged += (s, e) => UpdateJtdxEnabled();
@@ -5626,6 +5673,8 @@ namespace WSJTX_Controller
                 new { Key = "WantedAnywhere", Label = "Wanted call heard anywhere",       Enabled = ctrl.soundEnabled_WantedAnywhere, File = ctrl.soundFile_WantedAnywhere  },
                 new { Key = "OppositePeriod", Label = "Interesting call opposite period", Enabled = ctrl.soundEnabled_OppositePeriod, File = ctrl.soundFile_OppositePeriod  },
                 new { Key = "AwardNeeded",    Label = "Award needed (tracked award)",    Enabled = ctrl.soundEnabled_AwardNeeded,    File = ctrl.soundFile_AwardNeeded     },
+                new { Key = "SmartDropped",   Label = "Smart Mode station dropped",       Enabled = ctrl.soundEnabled_SmartDropped,   File = ctrl.soundFile_SmartDropped    },
+                new { Key = "SmartListEmpty", Label = "Smart Mode list empty",            Enabled = ctrl.soundEnabled_SmartListEmpty, File = ctrl.soundFile_SmartListEmpty  },
             };
 
             _soundsListBox = new System.Windows.Forms.CheckedListBox
@@ -5879,6 +5928,14 @@ namespace WSJTX_Controller
                     case "AwardNeeded":
                         ctrl.soundEnabled_AwardNeeded = enabled;
                         ctrl.soundFile_AwardNeeded = file;
+                        break;
+                    case "SmartDropped":
+                        ctrl.soundEnabled_SmartDropped = enabled;
+                        ctrl.soundFile_SmartDropped = file;
+                        break;
+                    case "SmartListEmpty":
+                        ctrl.soundEnabled_SmartListEmpty = enabled;
+                        ctrl.soundFile_SmartListEmpty = file;
                         break;
                 }
             }
@@ -7052,6 +7109,55 @@ namespace WSJTX_Controller
                 "Uploads QSOs to your eQSL.cc account using your normal eQSL.cc login and password.",
                 10, 116, cw, font));
 
+            // ── N3FJP Amateur Contact Log ─────────────────────────────────────────
+            // Each logged contact goes to N3FJP through its TCP API, by Nexus's own N3FJP sender
+            // (EngineHost LOG_UPLOAD "n3fjp"); the Test is Nexus's handshake and adds nothing.
+            tabIdx = 1;
+            var n3fjpBox = MakeServiceGroupBox("N3FJP Amateur Contact Log", font);
+
+            _n3fjpUploadEnabledCb = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Add each contact to N3FJP",
+                Checked        = ctrl.n3fjpUploadEnabled,
+                Location       = new System.Drawing.Point(10, 20),
+                AutoSize       = true,
+                TabIndex       = tabIdx++,
+                Font           = font,
+                AccessibleName = "Add each contact to N3FJP",
+            };
+            n3fjpBox.Controls.Add(_n3fjpUploadEnabledCb);
+
+            n3fjpBox.Controls.Add(MakeLabel("Host:", 10, 47, font));
+            _n3fjpHostTb = new System.Windows.Forms.TextBox
+            {
+                Text           = ctrl.n3fjpHost ?? "127.0.0.1",
+                Location       = new System.Drawing.Point(90, 44),
+                Size           = new System.Drawing.Size(160, 20),
+                TabIndex       = tabIdx++,
+                Font           = font,
+                AccessibleName = "N3FJP host",
+            };
+            n3fjpBox.Controls.Add(_n3fjpHostTb);
+
+            n3fjpBox.Controls.Add(MakeLabel("Port:", 10, 71, font));
+            _n3fjpPortNum = new System.Windows.Forms.NumericUpDown
+            {
+                Minimum        = 1,
+                Maximum        = 65535,
+                Value          = Math.Max(1, Math.Min(65535, ctrl.n3fjpPort)),
+                Location       = new System.Drawing.Point(90, 68),
+                Size           = new System.Drawing.Size(70, 20),
+                TabIndex       = tabIdx++,
+                Font           = font,
+                AccessibleName = "N3FJP port",
+            };
+            n3fjpBox.Controls.Add(_n3fjpPortNum);
+
+            n3fjpBox.Controls.Add(MakeWrapLabel(
+                "In N3FJP, turn on Settings, Application Program Interface, TCP API. Host 127.0.0.1 is this " +
+                "computer; port 1100 is N3FJP's default. A contact N3FJP already has is not added again.",
+                10, 94, cw, font));
+
             AddProfileOnlyCheckBox("QrzLogbook", _qrzLogbookApiKeyTb, 10, font, _qrzLogbookApiKeyTb);
             AddProfileOnlyCheckBox("Lotw", _lotwLogbookPassTb, 10, font, _lotwLogbookUserTb, _lotwLogbookPassTb);
             AddProfileOnlyCheckBox("TqslLocation", _tqslStationLocationTb, 10, font, _tqslStationLocationTb);
@@ -7059,7 +7165,7 @@ namespace WSJTX_Controller
             AddProfileOnlyCheckBox("HrdLog", _hrdLogUploadCodeTb, 10, font, _hrdLogUploadCallsignTb, _hrdLogUploadCodeTb);
             AddProfileOnlyCheckBox("Eqsl", _eqslPasswordTb, 10, font, _eqslUsernameTb, _eqslPasswordTb);
             _svcQrzLogbook = qrzLogbookBox; _svcLotwLogbook = lotwLogbookBox; _svcClubLog = clUploadBox;
-            _svcHrdLog = hrdLogBox; _svcEqsl = eqslBox;
+            _svcHrdLog = hrdLogBox; _svcEqsl = eqslBox; _svcN3fjp = n3fjpBox;
         }
 
         private void BuildLookupDataTab()
@@ -7469,7 +7575,7 @@ namespace WSJTX_Controller
         // one sentence of what it does; the settings boxes inside are the ones the two builders
         // above make, unchanged, so every field, saved setting and test keeps working.
         private System.Windows.Forms.GroupBox _svcGeneral, _svcQrzLookup, _svcQrzLogbook, _svcLotwLogbook, _svcLotwUsers,
-            _svcClubLog, _svcEqsl, _svcHrdLog, _svcHamQth, _svcCountry, _svcFcc;
+            _svcClubLog, _svcEqsl, _svcHrdLog, _svcN3fjp, _svcHamQth, _svcCountry, _svcFcc;
         private System.Windows.Forms.TextBox _servicesStatusTb;
         internal const string ServicesPageName = "Logbooks and Lookups";
 
@@ -7506,6 +7612,8 @@ namespace WSJTX_Controller
                 "eQSL.cc exchanges electronic QSL cards, using your eQSL.cc username and password.", font, "eQSL"));
             Add("HRDLog", WithIntro(_svcHrdLog,
                 "HRDLog.net keeps an online copy of your log, using your HRDLog.net upload code.", font, "HRDLog.net"));
+            Add("N3FJP", WithIntro(_svcN3fjp,
+                "N3FJP's Amateur Contact Log gets each contact as you log it, through its TCP API.", font, "N3FJP"));
             Add("HamQTH", WithIntro(_svcHamQth,
                 "HamQTH is a free alternative to QRZ for looking up callsigns.", font, "HamQTH"));
             // The data that downloads by itself.
@@ -7583,10 +7691,30 @@ namespace WSJTX_Controller
                 new ExternalDataClient().DownloadEqsl(user, pass, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out string error);
                 return error == null ? "Signed in to eQSL." : "Could not sign in to eQSL: " + error;
             });
+            AddTestRow(_svcN3fjp, "Test N3FJP", "Test the N3FJP connection", "N3FJP test result", font, () =>
+            {
+                string host = _n3fjpHostTb.Text.Trim();
+                if (host.Length == 0) return "Enter the N3FJP host first.";
+                bool ok = new ExternalDataClient().TestN3fjp(host, (int)_n3fjpPortNum.Value, out string program, out string error);
+                return N3fjpTestResult(ok, program, error);
+            });
         }
 
         // The QRZ Logbook key test's sentence. A key that opens another call's logbook is said:
         // uploads would go to that logbook.
+        // The N3FJP Test's sentence, telling apart what Nexus's handshake tells apart.
+        internal static string N3fjpTestResult(bool ok, string program, string error)
+        {
+            if (ok) return "Connected to " + (string.IsNullOrWhiteSpace(program) ? "N3FJP" : program.Trim()) + ".";
+            switch ((error ?? "").Trim())
+            {
+                case "refused": return "N3FJP refused the connection. Turn on its TCP API, and check the port.";
+                case "unreachable": return "That computer did not answer. Check the host, and the firewall on that computer.";
+                case "hostnotfound": return "That host name was not found.";
+                default: return "Could not connect to N3FJP: " + (string.IsNullOrWhiteSpace(error) ? "no reason given." : error.Trim());
+            }
+        }
+
         internal static string QrzKeyTestResult(bool ok, string owner, int count, string error, string myCall)
         {
             if (!ok) return "QRZ did not accept the key: " + (string.IsNullOrWhiteSpace(error) ? "no reason given." : error.TrimEnd('.') + ".");
@@ -7709,6 +7837,8 @@ namespace WSJTX_Controller
                 $"upload on; last download {Last("LogbookLastEqslRefresh")}."));
             lines.Add("HRDLog.net: " + (!On(_hrdLogUploadEnabledCb) ? "off." :
                 !Has(_hrdLogUploadCallsignTb) || !Has(_hrdLogUploadCodeTb) ? "on, but the callsign or upload code is missing." : "upload on."));
+            lines.Add("N3FJP: " + (!On(_n3fjpUploadEnabledCb) ? "off." :
+                !Has(_n3fjpHostTb) ? "on, but the host is missing." : $"on, {_n3fjpHostTb.Text.Trim()} port {_n3fjpPortNum?.Value}."));
             lines.Add("HamQTH: " + (!On(_hamQthEnabledCb) ? "off." : HamQthStatusText()));
             lines.Add("LoTW user list: " + LoTWStatusText());
             lines.Add("Country data: " + ClubLogStatusText());
@@ -8067,6 +8197,9 @@ namespace WSJTX_Controller
             ctrl.hrdLogUploadRealtime    = _hrdLogUploadRealtimeCb?.Checked         ?? false;
             ctrl.hrdLogUploadCallsign    = _hrdLogUploadCallsignTb?.Text.Trim().ToUpperInvariant() ?? "";
             ctrl.hrdLogUploadCode        = _hrdLogUploadCodeTb?.Text              ?? "";
+            ctrl.n3fjpUploadEnabled      = _n3fjpUploadEnabledCb?.Checked           ?? false;
+            if (_n3fjpHostTb != null && _n3fjpHostTb.Text.Trim().Length > 0) ctrl.n3fjpHost = _n3fjpHostTb.Text.Trim();
+            if (_n3fjpPortNum != null) ctrl.n3fjpPort = (int)_n3fjpPortNum.Value;
             ctrl.tqslStationLocation     = _tqslStationLocationTb?.Text.Trim()    ?? "";
             ctrl.fccUlsEnabled           = _fccUlsEnabledCb?.Checked           ?? false;
             ctrl.eqslUploadEnabled       = _eqslUploadEnabledCb?.Checked       ?? false;

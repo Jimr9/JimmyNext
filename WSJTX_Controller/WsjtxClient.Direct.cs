@@ -1585,6 +1585,7 @@ namespace WSJTX_Controller
             // TestApplyCatHealth / ApplyCatHealthNotification).
             ApplyCatTxOff(snap.CatTxOff);
             ApplyFt8StepDown(snap.Ft8StepDown);
+            DecodingStatusText = DirectDecodeLoad.StatusText(snap.DecodeLoad);
             ApplyCatHealthNotification(radio.CatOk, radio.CatDetail);
 
             // Fake It split: the radio did not go back to the operating frequency after an over
@@ -3369,15 +3370,32 @@ namespace WSJTX_Controller
         // engine starts again from no step.
         private long _ft8StepDownSeq;
 
+        // Nexus 1.26 (#583): the Decode tab's status line and the support report's "Decoding"
+        // line (DirectDecodeLoad.StatusText), from the latest SNAPSHOT. Static so the support
+        // report builder can read it; a string swap is atomic.
+        internal static volatile string DecodingStatusText = "No decodes measured yet.";
+
+        // The {Change} phrase. Nexus 1.26 (#583): under Easy, Keen or Ludicrous the step lasts only
+        // until decodes are on time again (stepping back up is silent, as in Nexus); under Custom
+        // it is for the session. A step inside Easy (to its one-core setting) comes as Easy -> Easy.
+        internal static string Ft8StepDownChange(DirectFt8StepDown stepDown)
+        {
+            bool untilKeepsUp = !string.Equals(stepDown.Chosen, "custom", StringComparison.OrdinalIgnoreCase);
+            string until = untilKeepsUp ? " until it keeps up." : ".";
+            if (string.IsNullOrEmpty(stepDown.To))
+                return " Already at Easy.";
+            if (string.Equals(stepDown.To, stepDown.From, StringComparison.OrdinalIgnoreCase))
+                return " JTDX Easy made lighter" + until;
+            return " JTDX preset now " + char.ToUpperInvariant(stepDown.To[0]) + stepDown.To.Substring(1) + until;
+        }
+
         internal void ApplyFt8StepDown(DirectFt8StepDown stepDown)
         {
             long seq = stepDown?.Seq ?? 0;
             if (seq == _ft8StepDownSeq) return;
             _ft8StepDownSeq = seq;
             if (stepDown == null || seq == 0) return;
-            string change = string.IsNullOrEmpty(stepDown.To)
-                ? " Already at Easy."
-                : " JTDX preset now " + char.ToUpperInvariant(stepDown.To[0]) + stepDown.To.Substring(1) + ".";
+            string change = Ft8StepDownChange(stepDown);
             DebugOutput($"{Time()} [DECODE] Nexus stepped JTDX down: from {stepDown.From} to {stepDown.To ?? "(floor)"}, {stepDown.DecodeMs} ms > {stepDown.BudgetMs} ms");
             Notify?.Publish(new DecoderSteppedDownEvent(change));
         }
@@ -4710,6 +4728,10 @@ namespace WSJTX_Controller
         // Nexus 1.25: the JTDX preset stepped down for a slow computer; null when it has not.
         public DirectFt8StepDown Ft8StepDown { get; set; }
 
+        // Nexus 1.26 (AppSnapshot.decode_load): what the current mode's full decode costs this
+        // computer, for the Decode tab's status line. Null until a pass has been measured.
+        public DirectDecodeLoad DecodeLoad { get; set; }
+
         // 2026-09-26: Nexus's own base call (message::base_call) of qso.dxcall -- "VA3LG/W2" ->
         // "VA3LG". EngineHost SNAPSHOT injection; null with no active QSO / older EngineHost.
         public string QsoDxcallBase { get; set; }
@@ -4853,6 +4875,46 @@ namespace WSJTX_Controller
         public string To { get; set; }
         public int DecodeMs { get; set; }
         public int BudgetMs { get; set; }
+    }
+
+    // Nexus 1.26 AppSnapshot.decodeLoad (dto::DecodeLoad): measured and shown, never acted on.
+    // Tier is "Ft8"/"Ft4"/"Ft2"; Preset is a lowercase preset name, null for the Standard
+    // decoder; Headroom is "roomToSpare"/"comfortable"/"tight"/"runningLate", FT8 JTDX only.
+    internal class DirectDecodeLoad
+    {
+        public string Tier { get; set; }
+        public string Preset { get; set; }
+        public bool SteppedDown { get; set; }
+        public int Threads { get; set; }
+        public int Cores { get; set; }
+        public int MedianMs { get; set; }
+        public string Headroom { get; set; }
+        public int DroppedCount { get; set; }
+
+        // One line for the Decode tab and the support report, e.g.
+        // "FT8, JTDX Keen, 6 of 16 cores, 0.9 seconds, room to spare."
+        internal static string StatusText(DirectDecodeLoad d)
+        {
+            if (d == null) return "No decodes measured yet.";
+            string mode = string.IsNullOrEmpty(d.Tier) ? "" : d.Tier.ToUpperInvariant() + ", ";
+            string decoder = string.IsNullOrEmpty(d.Preset)
+                ? "Standard decoder"
+                : "JTDX " + char.ToUpperInvariant(d.Preset[0]) + d.Preset.Substring(1) + (d.SteppedDown ? " (stepped down)" : "");
+            string cores = d.Threads + " of " + d.Cores + (d.Cores == 1 ? " core" : " cores");
+            string secs = (d.MedianMs / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " seconds";
+            string room;
+            switch (d.Headroom)
+            {
+                case "roomToSpare": room = ", room to spare"; break;
+                case "comfortable": room = ", comfortable"; break;
+                case "tight": room = ", tight"; break;
+                case "runningLate": room = ", running late"; break;
+                default: room = ""; break;
+            }
+            string skipped = d.DroppedCount <= 0 ? ""
+                : ", " + d.DroppedCount + (d.DroppedCount == 1 ? " period skipped" : " periods skipped");
+            return mode + decoder + ", " + cores + ", " + secs + room + skipped + ".";
+        }
     }
 
     internal class DirectRadioStatus

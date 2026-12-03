@@ -276,6 +276,8 @@ namespace WSJTX_Controller
             sb.AppendLine($"64-bit Windows:    {Safe(() => Environment.Is64BitOperatingSystem ? "Yes" : "No")}");
             sb.AppendLine($"Power:             {Safe(PowerText)}");
             sb.AppendLine($"Screen reader:     {Safe(ScreenReaderText)}");
+            // Nexus 1.26: whether the decoder keeps up on this computer (Decode tab's status line).
+            sb.AppendLine($"Decoding:          {Safe(() => WsjtxClient.DecodingStatusText)}");
         }
 
         internal static string ProcessorText()

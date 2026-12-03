@@ -56,6 +56,34 @@ namespace WSJTX_Controller
             string still = SmartStillWaitingCalls();
             var all = fields.Concat(new[] { ("StillWaiting", still) }).ToArray();
             StatusView.ShowMessage(Wording.Fill(still.Length > 0 ? droppedKey : lastKey, all), true);
+            PlaySmartListSound(listEmpty: still.Length == 0);
+        }
+
+        // Operator, 2026-12-03 (Options > Sounds): "Smart Mode station dropped" when Smart Mode
+        // gives up on a station by itself (not heard, time limit, Repeat Limit) and others still
+        // wait; "Smart Mode list empty" instead when that leaves nobody, and when the last station
+        // on it is worked and logged. Never for stations the operator takes off (Escape, the
+        // Smart Mode window, Alt+D). TestLastSmartListSound: which one was chosen ("dropped" /
+        // "empty"), for tests -- set whether or not the sound itself is on.
+        internal string TestLastSmartListSound;
+
+        // The station Smart Mode last handed to the QSO sequencer -- unlike _smartStartHandoffCall,
+        // kept when callInProg moves on, so a contact logged late still counts as Smart Mode's.
+        private string _smartLastHandedOffCall;
+
+        // At logging: Smart Mode's last station worked leaves its list empty.
+        private void SmartListEmptiedByLog(string call)
+        {
+            if (!string.Equals(call, _smartLastHandedOffCall, StringComparison.OrdinalIgnoreCase)) return;
+            _smartLastHandedOffCall = null;
+            if (SmartStationCount == 0) PlaySmartListSound(listEmpty: true);
+        }
+
+        private void PlaySmartListSound(bool listEmpty)
+        {
+            TestLastSmartListSound = listEmpty ? "empty" : "dropped";
+            if (listEmpty) Sounds?.PlaySoundEvent(ctrl.soundEnabled_SmartListEmpty, ctrl.soundFile_SmartListEmpty);
+            else Sounds?.PlaySoundEvent(ctrl.soundEnabled_SmartDropped, ctrl.soundFile_SmartDropped);
         }
 
         // Smart Start ownership survives a temporary hand-off to the normal QSO sequencer.
@@ -800,6 +828,7 @@ namespace WSJTX_Controller
         {
             _smartStartHandoffCall = target;
             _smartStartHandoffCallCount = _smartStart.TransmittedCallCount;
+            _smartLastHandedOffCall = target;
         }
 
         // Did the contact now being ceased by YieldActiveContactToOtherQso originate under Smart

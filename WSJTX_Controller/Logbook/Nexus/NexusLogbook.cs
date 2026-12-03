@@ -107,6 +107,13 @@ namespace WSJTX_Controller
         // Raised (on a worker thread) when the log goes from loading to ready.
         public static event Action LogBecameReady;
 
+        // The read copy was rebuilt with Nexus's newer log (not the first build: that is
+        // LogBecameReady). Raised on the thread that refreshed, often the upkeep timer's. AD9CA
+        // 2026-12-03: a contact that reached the log without its own "saved" refresh (an
+        // "unconfirmed" save, the outbox, a download) reached the read copy only by the upkeep
+        // timer, and the needed list never heard -- a worked state stayed "WAS Needed".
+        public static event Action ProjectionChanged;
+
         // What readers open while Nexus owns the log: the newest projection, or -- before the first
         // one exists (a first start before the engine answers) -- an EMPTY one. Never Jimmy's own
         // logbook.db: that file is frozen at the move and must not be read as if it were current.
@@ -169,6 +176,7 @@ namespace WSJTX_Controller
                 becameReady = !wasReady;
             }
             if (becameReady) { try { LogBecameReady?.Invoke(); } catch { } }
+            else { try { ProjectionChanged?.Invoke(); } catch { } }
             return true;
         }
 

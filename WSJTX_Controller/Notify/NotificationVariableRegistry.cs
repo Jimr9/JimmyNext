@@ -264,7 +264,7 @@ namespace WSJTX_Controller
             },
             [NotificationEventType.DecoderSteppedDown] = new List<NotificationVariable>
             {
-                new NotificationVariable("Change", "\" JTDX preset now Keen.\" (the preset now running), or \" Already at Easy.\""),
+                new NotificationVariable("Change", "\" JTDX preset now Keen until it keeps up.\" (the preset now running; \"until it keeps up\" left off under Custom), or \" Already at Easy.\""),
             },
             [NotificationEventType.TransmitOffCat] = new List<NotificationVariable>
             {

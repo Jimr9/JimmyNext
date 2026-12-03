@@ -1504,7 +1504,7 @@ pub fn qrz_logbook_status(args: &QrzLogbookStatusArgs) -> Result<serde_json::Val
 /// this `PROGRAMVERSION`, as eQSL asks of client programs), and since Nexus 1.20 the version in the
 /// `Nexus/<version>` User-Agent QRZ is sent. The Nexus release EngineHost is built from -- keep it
 /// with `nexus-compat/pin.txt`.
-pub const EQSL_PROGRAM_VERSION: &str = "1.25.1";
+pub const EQSL_PROGRAM_VERSION: &str = "1.26.0";
 
 /// Best times gives no answer for a station nearer than this (the Nexus desktop's
 /// `best_times::TOO_CLOSE_KM`, which lives in its app crate, not a library EngineHost links).
@@ -1749,6 +1749,26 @@ pub struct HamQthTestArgs {
 
 pub fn hamqth_test(args: &HamQthTestArgs) -> Result<(), String> {
     hamqth_login(&args.username, &args.password).map(|_| ())
+}
+
+/// N3FJP_TEST wire args: where N3FJP's TCP API listens.
+#[derive(serde::Deserialize)]
+pub struct N3fjpTestArgs {
+    pub host: String,
+    pub port: u16,
+}
+
+/// N3FJP_TEST: Nexus's own handshake (`tempo_net::n3fjp::test_connection`). Ok is the program
+/// N3FJP names ("N3FJP's Amateur Contact Log 7.0"); Err is a code Jimmy words -- "refused",
+/// "unreachable", "hostnotfound", as the Nexus desktop tells them apart -- or the reason itself.
+pub fn n3fjp_test(args: &N3fjpTestArgs) -> Result<String, String> {
+    use tempo_net::n3fjp::{ConnectFailure, TestError};
+    tempo_net::n3fjp::test_connection(args.host.trim(), args.port).map_err(|e| match &e {
+        TestError::Connect { failure: ConnectFailure::Refused, .. } => "refused".to_string(),
+        TestError::Connect { failure: ConnectFailure::Unreachable, .. } => "unreachable".to_string(),
+        TestError::Connect { failure: ConnectFailure::HostNotFound, .. } => "hostnotfound".to_string(),
+        _ => e.to_string(),
+    })
 }
 
 fn hamqth_login(username: &str, password: &str) -> Result<String, String> {

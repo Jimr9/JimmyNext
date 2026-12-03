@@ -2618,6 +2618,29 @@ fn handle_control_connection(
                 }
             }
             return;
+        } else if let Some(json) = line.strip_prefix("N3FJP_TEST ") {
+            // A TCP connect that can wait out its timeout: its own thread, like HAMQTH_TEST.
+            match serde_json::from_str::<external_data::N3fjpTestArgs>(json) {
+                Ok(args) => {
+                    std::thread::spawn(move || {
+                        let mut stream = stream;
+                        match external_data::n3fjp_test(&args) {
+                            Ok(program) => {
+                                let _ = writeln!(stream, "OK {}", program.replace(['\r', '\n'], " "));
+                            }
+                            Err(e) => {
+                                let _ = writeln!(stream, "ERR {}", e.replace(['\r', '\n'], " "));
+                            }
+                        }
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                    });
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad N3FJP_TEST args: {e}");
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
+            }
+            return;
         } else if let Some(json) = line.strip_prefix("HAMQTH_TEST ") {
             match serde_json::from_str::<external_data::HamQthTestArgs>(json) {
                 Ok(args) => {

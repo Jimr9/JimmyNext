@@ -763,7 +763,7 @@ namespace WSJTX_Controller
         {
             error = null;
             string svc = (service ?? "").ToUpperInvariant();
-            string nexusService = svc == "QRZ" ? "qrz" : svc == "CLUBLOG" ? "clublog" : svc == "EQSL" ? "eqsl" : svc == "HRDLOG" ? "hrdlog" : null;
+            string nexusService = svc == "QRZ" ? "qrz" : svc == "CLUBLOG" ? "clublog" : svc == "EQSL" ? "eqsl" : svc == "HRDLOG" ? "hrdlog" : svc == "N3FJP" ? "n3fjp" : null;
             if (nexusService == null) throw new ArgumentException("Nexus does not upload to " + service + " here");
             string nexusId = NexusIdForDedupKey(dedupKey);
             if (string.IsNullOrEmpty(nexusId)) { error = "contact not found in the logbook"; return false; }
@@ -780,6 +780,8 @@ namespace WSJTX_Controller
                 eqslPassword = nexusService == "eqsl" ? creds?.EqslPassword ?? "" : "",
                 hrdlogCallsign = nexusService == "hrdlog" ? creds?.HrdLogUploadCallsign ?? "" : "",
                 hrdlogCode = nexusService == "hrdlog" ? creds?.HrdLogUploadCode ?? "" : "",
+                n3fjpHost = nexusService == "n3fjp" ? creds?.N3fjpHost ?? "" : "",
+                n3fjpPort = nexusService == "n3fjp" ? creds?.N3fjpPort ?? 0 : 0,
             });
             if (reply.State == "stamped" || reply.State == "sent-not-stamped") NexusLogbook.Refresh();
             bool held = reply.Outcome == "accepted" || reply.Outcome == "duplicate" || reply.Outcome == "pending";
