@@ -1505,7 +1505,7 @@ pub fn log_export(engine: &Mutex<Engine>, args: LogFileArgs) -> serde_json::Valu
         let e = lock(engine);
         tempo_app::logexport::Source::of(&e)
     };
-    match tempo_app::logexport::export_logbook(&source, "adif", None, None) {
+    match tempo_app::logexport::export_logbook(&source, "adif", None, None, false) {
         Ok(x) => {
             let tmp = format!("{}.part", args.path);
             let written = std::fs::write(&tmp, x.text.as_bytes()).and_then(|_| std::fs::rename(&tmp, &args.path));

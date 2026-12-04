@@ -6,7 +6,15 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-02 (operator's request): pinned PRE-RELEASE v1.26.0-beta.3 (2026-12-02, a
+# TESTER BUILD 2026-12-04 (operator's request): pinned PRE-RELEASE v1.26.0-beta.4 (2026-12-04, a
+# LIGHTWEIGHT tag, commit 7a21ec57) from v1.26.0-beta.3, for #591 (a stopped sound card no longer
+# re-decodes its last audio every period; unchanged repeats held from UDP/PSK Reporter only --
+# EngineHost reads the screen rows, which still carry them) and the ADIF <EOH> import fixes.
+# Move to v1.26.0 stable when it ships. Eight patches, same payload, all apply by offset (settings
+# hunk 2 checked: Settings' Default; service test hunk fuzz 1 lands inside mod tests).
+# logexport::export_logbook gained a `plain` flag (EngineHost passes false: the full Nexus export).
+# Rollback: commit 94a67e9 (beta.3).
+# Was: TESTER BUILD 2026-12-02 (operator's request): pinned PRE-RELEASE v1.26.0-beta.3 (2026-12-02, a
 # LIGHTWEIGHT tag, commit 08e54289) from stable v1.25.1, for the #583 decoder fixes (the preset
 # steps back up once decodes are on time; Easy on several cores) and the decode-cost readout.
 # Move to v1.26.0 stable when it ships. Eight patches, same payload: tempo-app-engine.patch
@@ -78,10 +86,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.0-beta.3
-NEXUS_COMMIT=08e542897c682661550baeebd5b910c80cbad355
+NEXUS_TAG=v1.26.0-beta.4
+NEXUS_COMMIT=7a21ec578df3c5d05124f7d9eff789c3ea5a51d0
 
-# DISPOSITION: 2026-12-02 -- pinned AT pre-release v1.26.0-beta.3 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2026-12-04 -- pinned AT pre-release v1.26.0-beta.4 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-02 -- pinned AT pre-release v1.26.0-beta.3 for a tester build (operator asked), nothing from main.
 # Was: 2026-11-25 -- pinned AT stable v1.25.1 (operator asked for the upgrade), nothing from main.
 # Was: 2026-11-22 -- pinned AT stable v1.25.0 (operator asked for the upgrade), nothing from main.
 # Was: 2026-11-20 -- pinned AT pre-release v1.25.0-beta.2 for a tester build (operator asked), nothing from main.
