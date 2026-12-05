@@ -6,7 +6,15 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-04 (operator's request): pinned PRE-RELEASE v1.26.0-beta.4 (2026-12-04, a
+# TESTER BUILD 2026-12-05 (operator's request): pinned PRE-RELEASE v1.26.0-beta.5 (2026-12-05, a
+# LIGHTWEIGHT tag, commit dc8c435a) from v1.26.0-beta.4, for the split None/Fake It rework (WSJT-X
+# 3.0.2 parity: no split-off before every over), the FT mode set twice on a band change (#620),
+# faster Icom Po/ALC (#616) and the CI-V unfinished-frame fix. Eight patches, same payload, all
+# apply by offset (settings hunk 2 checked: Settings' Default; service test hunk fuzz 1 lands inside
+# mod tests). Mode: None stays silent on #620's re-set: reassert_mode_after_band_cross returns on
+# an empty mode, and its md is rig_mode_effective(). Move to v1.26.0 stable when it ships.
+# Rollback: commit 8982d18 (beta.4).
+# Was: TESTER BUILD 2026-12-04 (operator's request): pinned PRE-RELEASE v1.26.0-beta.4 (2026-12-04, a
 # LIGHTWEIGHT tag, commit 7a21ec57) from v1.26.0-beta.3, for #591 (a stopped sound card no longer
 # re-decodes its last audio every period; unchanged repeats held from UDP/PSK Reporter only --
 # EngineHost reads the screen rows, which still carry them) and the ADIF <EOH> import fixes.
@@ -86,10 +94,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.0-beta.4
-NEXUS_COMMIT=7a21ec578df3c5d05124f7d9eff789c3ea5a51d0
+NEXUS_TAG=v1.26.0-beta.5
+NEXUS_COMMIT=dc8c435ada8981b814703a8ec302cef6a2313189
 
-# DISPOSITION: 2026-12-04 -- pinned AT pre-release v1.26.0-beta.4 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2026-12-05 -- pinned AT pre-release v1.26.0-beta.5 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-04 -- pinned AT pre-release v1.26.0-beta.4 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-02 -- pinned AT pre-release v1.26.0-beta.3 for a tester build (operator asked), nothing from main.
 # Was: 2026-11-25 -- pinned AT stable v1.25.1 (operator asked for the upgrade), nothing from main.
 # Was: 2026-11-22 -- pinned AT stable v1.25.0 (operator asked for the upgrade), nothing from main.
