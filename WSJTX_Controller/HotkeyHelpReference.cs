@@ -61,7 +61,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.HaltTx,             "Halt transmit immediately."),
                 new Item(HotkeyAction.NextCall,           "Skip to the next available station."),
                 new Item(HotkeyAction.ManualCall,         "Enter a callsign manually to call."),
-                new Item(HotkeyAction.DeleteAllCalls,     "Delete all 'Stations calling'."),
+                new Item(HotkeyAction.DeleteAllCalls,     "Delete all 'Stations calling'. In the Raw Decodes list, clear that list only."),
                 new Item(HotkeyAction.TxPeriod,           "Toggle the transmit period."),
                 new Item(HotkeyAction.ToggleMode,         "Select operating mode (FT8 or FT4)."),
                 new Item(HotkeyAction.ToggleHound,        "Turn FT8 DXpedition Hound mode on or off (FT8 only, this session only)."),

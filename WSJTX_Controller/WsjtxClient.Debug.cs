@@ -22,7 +22,12 @@ namespace WSJTX_Controller
             {
                 try
                 {
-                    if (logSw != null) logSw.WriteLine(s);
+                    if (logSw != null)
+                    {
+                        long perfStart = PerfStats.Start();
+                        logSw.WriteLine(s);
+                        PerfStats.Add(PerfStats.Part.Log, perfStart);
+                    }
                 }
                 catch (Exception e)
                 {

@@ -901,6 +901,7 @@ dependencies = [
  "ft8",
  "modes",
  "propagation",
+ "reqwest",
  "serde",
  "serde_json",
  "tempo-app",
@@ -1447,6 +1448,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9d1ecdf206421bc74343ab3bb2f30ad2abbfee41fa341f7181fecbaf957769a"
 dependencies = [
  "cmake",
+]
+
+[[package]]
+name = "osn-outcome"
+version = "0.1.0"
+source = "git+https://github.com/kd9taw/open-spotting-network?rev=38de3056b31a12f04a9c13e98a4adb483eee38c2#38de3056b31a12f04a9c13e98a4adb483eee38c2"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -2140,6 +2149,7 @@ dependencies = [
  "js8",
  "jtty",
  "modes",
+ "osn-outcome",
  "ring",
  "serde",
  "serde_json",

@@ -95,6 +95,15 @@ namespace WSJTX_Controller
                         AddTextEntry(zip, "jimmy_settings_contests.ini", File.ReadAllText(contestIniPath));
                     }
 
+                    // 2026-12-07: the engine's own crash report, when it has written one.
+                    try
+                    {
+                        string crashPath = EngineCrashReportPath();
+                        if (crashPath != null)
+                            AddTextEntry(zip, "engine_crash_report.txt", File.ReadAllText(crashPath));
+                    }
+                    catch { }
+
                     try { AddFocusedData(zip, dataRoot, plan, includeLogbook, EngineLogbookExport); }
                     catch (Exception ex) { AddTextEntry(zip, "00_START_HERE.txt", "The data folder could not be collected: " + ex.Message); }
                 }
@@ -258,6 +267,25 @@ namespace WSJTX_Controller
             sb.AppendLine($"File version:          {fileVer}");
             sb.AppendLine($"Executable path:       {exePath}");
             sb.AppendLine($"Build timestamp:       {buildTs}");
+            // 2026-12-07: the engine is built on its own, so a tester build can change only it.
+            sb.AppendLine($"Engine build:          {Safe(() => { string p = Path.Combine(EngineHostDir(), "jimmy-engine-host.exe"); return File.Exists(p) ? File.GetLastWriteTime(p).ToString("yyyy-MM-dd HH:mm:ss") : "not found"; })}");
+            sb.AppendLine($"Engine crash report:   {Safe(() => { string p = EngineCrashReportPath(); return p == null ? "none" : File.GetLastWriteTime(p).ToString("yyyy-MM-dd HH:mm:ss") + " (in the ZIP as engine_crash_report.txt)"; })}");
+        }
+
+        // The engine's folder: Resources\EngineHost beside Jimmy Next.dll.
+        private static string EngineHostDir() =>
+            Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? "", "Resources", "EngineHost");
+
+        // The engine writes nexus-crash.txt beside its exe when it crashes (main.rs crashlog),
+        // or in %TEMP% when it cannot write there; each crash replaces the last. The newer of
+        // the two, or null.
+        private static string EngineCrashReportPath()
+        {
+            string best = null;
+            foreach (string p in new[] { Path.Combine(EngineHostDir(), "nexus-crash.txt"), Path.Combine(Path.GetTempPath(), "nexus-crash.txt") })
+                if (File.Exists(p) && (best == null || File.GetLastWriteTimeUtc(p) > File.GetLastWriteTimeUtc(best)))
+                    best = p;
+            return best;
         }
 
         private static void BuildWindowsSection(StringBuilder sb)

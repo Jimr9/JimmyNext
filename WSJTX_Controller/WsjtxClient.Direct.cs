@@ -470,6 +470,8 @@ namespace WSJTX_Controller
         // connect, same "one-shot" shape as _directStartupBandResolved. Reset per connection in
         // ConnectDirectEngine.
         private bool _startupTxLevelRestored;
+        // Open Spotting Network switches handed to this engine connection yet (OSN_SET).
+        private bool _osnSentThisConnection;
 
         // 2026-09-23: has the hidden per-application Engine Host OUTPUT (render) session level
         // (ctrl.NativeEngine.EngineAudioOutputAppLevel) been applied at least once this
@@ -897,6 +899,7 @@ namespace WSJTX_Controller
             _directFirstStatusShown = false;
             _directStartupBandResolved = false;
             _startupTxLevelRestored = false;
+            _osnSentThisConnection = false;
             _engineOutputAppLevelApplied = false;
             _houndSentThisConnection = false;   // a restarted engine comes up with Hound off
             _startupRestoreCaptured = false;
@@ -1044,15 +1047,43 @@ namespace WSJTX_Controller
             {
                 DirectSnapshot snap = null;
                 string failMessage = null;
+                string pollNote = null;
                 try
                 {
-                    string json = DirectSendCommand("SNAPSHOT");
-                    if (json == null || json.Length == 0 || json.StartsWith("ERR"))
-                        failMessage = "empty or ERR response";
+                    // Measuring build (PerfStats): the old way or the kept-open new way, by the
+                    // clock's half hour. The new way only with the engine this session launched
+                    // (never a test stub), and never again this session once it failed while the
+                    // old way worked.
+                    bool newWay = !string.IsNullOrEmpty(_directExpectedSessionToken)
+                        && PerfStats.NewWayOffReason == null
+                        && PerfStats.NewWayTurn(DateTime.UtcNow);
+                    if (newWay != _pollLastWayNew)
+                    {
+                        _pollLastWayNew = newWay;
+                        pollNote = $"[DIRECT] SNAPSHOT poll now the {(newWay ? "new (kept-open)" : "old")} way";
+                    }
+                    if (newWay)
+                    {
+                        string streamFail = null;
+                        for (int attempt = 0; attempt < 2 && snap == null; attempt++)
+                        {
+                            try { snap = DirectPollStream(epoch); }
+                            catch (Exception ex) { streamFail = ex.Message; ClosePollStream(); }
+                        }
+                        if (snap == null)
+                        {
+                            snap = DirectPollOldWay(out failMessage);
+                            if (snap != null)
+                            {
+                                PerfStats.NewWayOffReason = streamFail ?? "no answer";
+                                pollNote = $"[DIRECT] SNAPSHOT poll: new way failed ({PerfStats.NewWayOffReason}), old way for the rest of this session";
+                            }
+                        }
+                    }
                     else
                     {
-                        snap = JsonSerializer.Deserialize<DirectSnapshot>(json, DirectJsonOptions);
-                        if (snap == null) failMessage = "null snapshot";
+                        ClosePollStream();
+                        snap = DirectPollOldWay(out failMessage);
                     }
                 }
                 catch (Exception ex)
@@ -1066,6 +1097,7 @@ namespace WSJTX_Controller
                 ctrl.BeginInvoke(new Action(() =>
                 {
                     _directPollInFlight = false;
+                    if (pollNote != null) DebugOutput($"{Time()} {pollNote}");
                     // A fresh snapshot was requested while this one was out: queue exactly one
                     // more poll, to run after this result has been applied.
                     if (_directPollAgain)
@@ -1169,10 +1201,122 @@ namespace WSJTX_Controller
                     // decode processing in the log.
                     DirectCheckSemanticEnvelopeContract(snap);
 
+                    long applyStart = PerfStats.Start();
                     DirectApplyStatus(snap);
                     DirectApplyDecodes(snap);
+                    PerfStats.Add(PerfStats.Part.Apply, applyStart);
+                    string perf = PerfStats.TakeSummaryIfDue(DateTime.UtcNow, snap.Pid);
+                    if (perf != null) DebugOutput($"{Time()} {perf}");
                 }));
             });
+        }
+
+        // ── Measuring build, 2026-12-06 (PerfStats): the two poll ways. Both run only on the
+        //    single-flight poll task, so these fields have one user at a time.
+        private bool _pollLastWayNew;
+        private TcpClient _pollStreamClient;
+        private System.IO.StreamReader _pollStreamReader;
+        private System.Net.Sockets.NetworkStream _pollStream;
+        private int _pollStreamEpoch;
+        private string _pollStreamHash;
+        private DirectSnapshot _pollStreamSnap;
+
+        // The old way, exactly as before: a new connection, the whole snapshot unpacked.
+        private DirectSnapshot DirectPollOldWay(out string failMessage)
+        {
+            failMessage = null;
+            long wireStart = PerfStats.Start();
+            string json = DirectSendCommand("SNAPSHOT");
+            PerfStats.Add(PerfStats.Part.Wire, wireStart);
+            if (json == null || json.Length == 0 || json.StartsWith("ERR"))
+            {
+                failMessage = "empty or ERR response";
+                return null;
+            }
+            long parseStart = PerfStats.Start();
+            var snap = JsonSerializer.Deserialize<DirectSnapshot>(json, DirectJsonOptions);
+            PerfStats.Add(PerfStats.Part.Parse, parseStart);
+            if (snap == null)
+            {
+                failMessage = "null snapshot";
+                return null;
+            }
+            PerfStats.CountPoll(false, false, json.Length);
+            PerfStats.NoteSnapshot(json, 0);
+            return snap;
+        }
+
+        // The new way: one kept-open connection (EngineHost SNAPSHOT_STREAM). "SAME" means the
+        // engine built exactly the snapshot Jimmy already holds, so that one is applied again --
+        // what the old way does too, minus the sending and unpacking. Throws on anything else
+        // unexpected; the caller then falls back to the old way.
+        private DirectSnapshot DirectPollStream(int epoch)
+        {
+            if (_pollStreamClient != null && _pollStreamEpoch != epoch) ClosePollStream();
+            if (_pollStreamClient == null)
+            {
+                var client = new TcpClient();
+                var connectTask = client.ConnectAsync(System.Net.IPAddress.Loopback, _directControlPort).ObserveFault();
+                if (!connectTask.Wait(1000) || !client.Connected)
+                {
+                    client.Close();
+                    throw new System.IO.IOException("connect failed");
+                }
+                var stream = client.GetStream();
+                stream.WriteTimeout = 1000;
+                stream.ReadTimeout = 3000;
+                _pollStreamClient = client;
+                _pollStream = stream;
+                _pollStreamReader = new System.IO.StreamReader(stream, new UTF8Encoding(false), false, 65536);
+                _pollStreamEpoch = epoch;
+                _pollStreamHash = "0";
+                _pollStreamSnap = null;
+                byte[] hello = Encoding.UTF8.GetBytes("SNAPSHOT_STREAM\n");
+                stream.Write(hello, 0, hello.Length);
+            }
+            long wireStart = PerfStats.Start();
+            byte[] ask = Encoding.UTF8.GetBytes("SNAPSHOT " + _pollStreamHash + "\n");
+            _pollStream.Write(ask, 0, ask.Length);
+            string line = _pollStreamReader.ReadLine();
+            PerfStats.Add(PerfStats.Part.Wire, wireStart);
+            var answer = ParseStreamAnswer(line);
+            if (answer.Same)
+            {
+                if (_pollStreamSnap == null) throw new System.IO.InvalidDataException("SAME before any snapshot");
+                PerfStats.CountPoll(true, true, line.Length + 1);
+                return _pollStreamSnap;
+            }
+            long parseStart = PerfStats.Start();
+            var snap = JsonSerializer.Deserialize<DirectSnapshot>(line.AsSpan(answer.JsonStart), DirectJsonOptions);
+            PerfStats.Add(PerfStats.Part.Parse, parseStart);
+            if (snap == null) throw new System.IO.InvalidDataException("null snapshot");
+            _pollStreamHash = answer.Hash;
+            _pollStreamSnap = snap;
+            PerfStats.CountPoll(true, false, line.Length + 1);
+            PerfStats.NoteSnapshot(line, answer.JsonStart);
+            return snap;
+        }
+
+        // One kept-open answer line: "SAME", or "SNAP <hash> <json>". Anything else throws.
+        internal static (bool Same, string Hash, int JsonStart) ParseStreamAnswer(string line)
+        {
+            if (line == null) throw new System.IO.IOException("connection closed");
+            if (line == "SAME") return (true, null, 0);
+            int space = line.StartsWith("SNAP ") ? line.IndexOf(' ', 5) : -1;
+            if (space <= 5 || space + 1 >= line.Length)
+                throw new System.IO.InvalidDataException("unexpected answer: " + (line.Length > 40 ? line.Substring(0, 40) : line));
+            return (false, line.Substring(5, space - 5), space + 1);
+        }
+
+        private void ClosePollStream()
+        {
+            if (_pollStreamClient == null) return;
+            try { _pollStreamClient.Close(); } catch { /* best-effort */ }
+            _pollStreamClient = null;
+            _pollStream = null;
+            _pollStreamReader = null;
+            _pollStreamSnap = null;
+            _pollStreamHash = "0";
         }
 
         // ── Post-Stage-12 cleanup S2 (2026-09-08): one-shot semantic-envelope contract check.
@@ -1586,6 +1730,13 @@ namespace WSJTX_Controller
             ApplyCatTxOff(snap.CatTxOff);
             ApplyFt8StepDown(snap.Ft8StepDown);
             DecodingStatusText = DirectDecodeLoad.StatusText(snap.DecodeLoad);
+            // Open Spotting Network: the switches once per connection, then this band's scores.
+            if (!_osnSentThisConnection)
+            {
+                _osnSentThisConnection = true;
+                DirectSendOpenSpotting();
+            }
+            OpenSpotting.ApplyScores(snap.OsnScores);
             ApplyCatHealthNotification(radio.CatOk, radio.CatDetail);
 
             // Fake It split: the radio did not go back to the operating frequency after an over
@@ -2850,7 +3001,42 @@ namespace WSJTX_Controller
             return true;
         }
 
-        private void DirectApplyDecodes(DirectSnapshot snap)
+        // The lists are drawn once per snapshot, not once per new decode or call in it
+        // (2026-12-06, KB0UZT's measuring reports: on a busy band the repeated redraws were the
+        // largest single cost of applying a snapshot). While this is above zero, Raw Decodes and
+        // the call list wait whole, and TX1/TX2 keep their snapshots current (the status line
+        // and its speech count them) but wait to be drawn. The wrapper below draws each list
+        // that changed once at the end.
+        private int _listBatchDepth;
+        private bool _rawDecodesDirty, _callQueueDirty, _tx1DrawDirty, _tx2DrawDirty;
+
+        private void DirectApplyDecodes(DirectSnapshot snap) => InListBatch(() => DirectApplyDecodesBody(snap));
+
+        private void InListBatch(Action work)
+        {
+            _listBatchDepth++;
+            try { work(); }
+            finally
+            {
+                _listBatchDepth--;
+                if (_listBatchDepth == 0)
+                {
+                    if (_callQueueDirty) { _callQueueDirty = false; ShowQueue(); }
+                    if (_tx1DrawDirty || _tx2DrawDirty)
+                    {
+                        long perfStart = PerfStats.Start();   // measuring build: counted as "grid"
+                        if (_tx1DrawDirty) { _tx1DrawDirty = false; DrawTx1List(); }
+                        if (_tx2DrawDirty) { _tx2DrawDirty = false; DrawTx2List(); }
+                        PerfStats.Add(PerfStats.Part.Grid, perfStart);
+                    }
+                    if (_rawDecodesDirty) { _rawDecodesDirty = false; ShowRawDecodes(); }
+                }
+            }
+        }
+
+        internal void TestInListBatch(Action work) => InListBatch(work);
+
+        private void DirectApplyDecodesBody(DirectSnapshot snap)
         {
             _directReceiveCycleCompletedThisTick = false;
             if (snap.RecentDecodes == null || myCall == null) { FireAfterRxIfDue(force: false); return; }
@@ -3873,6 +4059,16 @@ namespace WSJTX_Controller
             EnqueueDirectCommand("SET_DECODERS " + spec, null);
         }
 
+        // Options > General's Open Spotting Network switches (OpenSpotting), at every connect and
+        // whenever they change. The version names Jimmy Next to the network.
+        public void DirectSendOpenSpotting()
+        {
+            string version = ((System.Reflection.AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+                System.Reflection.Assembly.GetExecutingAssembly(),
+                typeof(System.Reflection.AssemblyInformationalVersionAttribute)))?.InformationalVersion;
+            EnqueueDirectCommand(OpenSpotting.Command(OpenSpotting.TakePart, OpenSpotting.ShowScores, version), null);
+        }
+
         // "Use best Tx frequency" apply step, restored 2026-08-18 -- see CalcBestOffset's own
         // comment (WsjtxClient.BandAudio.cs) for the full investigation/restoration history.
         // Called from SetupCq (before calling CQ) and ReplyTo (before replying), same two real
@@ -4732,6 +4928,10 @@ namespace WSJTX_Controller
         // computer, for the Decode tab's status line. Null until a pass has been measured.
         public DirectDecodeLoad DecodeLoad { get; set; }
 
+        // 2026-12-06: Open Spotting Network scores Jimmy may show, on the engine's band only
+        // (EngineHost osn_host.rs). Empty unless Show scores is on; null from an older EngineHost.
+        public List<DirectOsnScore> OsnScores { get; set; }
+
         // 2026-09-26: Nexus's own base call (message::base_call) of qso.dxcall -- "VA3LG/W2" ->
         // "VA3LG". EngineHost SNAPSHOT injection; null with no active QSO / older EngineHost.
         public string QsoDxcallBase { get; set; }
@@ -4880,6 +5080,14 @@ namespace WSJTX_Controller
     // Nexus 1.26 AppSnapshot.decodeLoad (dto::DecodeLoad): measured and shown, never acted on.
     // Tier is "Ft8"/"Ft4"/"Ft2"; Preset is a lowercase preset name, null for the Standard
     // decoder; Headroom is "roomToSpare"/"comfortable"/"tight"/"runningLate", FT8 JTDX only.
+    // One EngineHost osnScores entry: a station's base call, the band and its chance (0..1).
+    internal class DirectOsnScore
+    {
+        public string Call { get; set; }
+        public string Band { get; set; }
+        public double P { get; set; }
+    }
+
     internal class DirectDecodeLoad
     {
         public string Tier { get; set; }

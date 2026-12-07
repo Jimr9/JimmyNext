@@ -654,6 +654,19 @@ crates/tempo-app/src/engine.rs` (does upstream reattach an ordinary QSO's roger 
 own sender?); `grep -n "fn last_decodes_multiplexed\|fn hound_split"` (does upstream keep split
 provenance?).
 
+### `patches/tempo-app-osn-app.patch` -- `Osn::shared_for_app`, `crates/tempo-app/src/osn.rs` (added 2026-12-06, Nexus 1.26.0-beta.6)
+
+The Open Spotting Network counts records per program by their `app` field, and Nexus's client
+always writes `nexus/<version>` (`osn_outcome::app_name`). Jimmy Next takes part through
+EngineHost (osn_host.rs) and must name itself, `jimmynext/<version>`, not pose as Nexus. The patch
+adds one constructor that sets `app`; every rule of the client is upstream's, unchanged.
+
+**Retire** when upstream lets a caller give the program name (an `Osn` constructor or
+`app_name` taking it): use that in osn_host.rs and delete this patch and its `$PatchTargets` line.
+
+**How to check:** `grep -n "fn shared\|app_name(" crates/tempo-app/src/osn.rs` -- upstream without
+this patch builds `app` only from `app_name(version)`.
+
 ### `patches/tempo-app-settings.patch` -- 1 field (`dont_set_mode`; the other two retired 2026-10-04), `crates/tempo-app/src/settings.rs`
 
 Adds `Settings.ptt_data_source`, `Settings.dont_set_mode`, and `Settings.disable_rfpower_probe`,

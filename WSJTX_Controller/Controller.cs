@@ -985,6 +985,9 @@ namespace WSJTX_Controller
                         periodComboBox.SelectedIndex = i;
                 }
                 usePskReporter = iniFile.Read("usePskReporter") != "False";              //default: true
+                // Open Spotting Network (2026-12-06): both off unless the operator turned them on.
+                OpenSpotting.TakePart = iniFile.Read(OpenSpotting.TakePartKey) == "True";
+                OpenSpotting.ShowScores = iniFile.Read(OpenSpotting.ShowScoresKey) == "True";
                 showUsStateCheckBox.Checked = iniFile.Read("showUsState") == "True";
                 Settings.LoadFromIni(iniFile);
                 AppLook.LoadBounds(key => iniFile.Read(key));   // where the other windows were last closed
@@ -3291,6 +3294,8 @@ namespace WSJTX_Controller
             Decode.SaveToIni(iniFile);
             Frequencies.SaveToIni(iniFile);
             Notifications.SaveToIni(iniFile);
+            iniFile.Write(OpenSpotting.TakePartKey, OpenSpotting.TakePart.ToString());
+            iniFile.Write(OpenSpotting.ShowScoresKey, OpenSpotting.ShowScores.ToString());
             NativeEngine.SaveToIni(iniFile);
             Station.SaveToIni(iniFile);
 
@@ -3774,6 +3779,13 @@ namespace WSJTX_Controller
 
             if (keyData == hotkeyConfig[HotkeyAction.DeleteAllCalls])
             {
+                // 2026-12-07 (operator): in the Raw Decodes list it empties that list only.
+                if (advRawListBox.Focused)
+                {
+                    wsjtxClient.ClearRawDecodes();
+                    ShowMsg(Wording.Get("Msg.RawCleared"), true);
+                    return true;
+                }
                 return wsjtxClient.ClearCallQueue();
             }
 
@@ -6475,8 +6487,20 @@ namespace WSJTX_Controller
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
                 ?.InformationalVersion ?? string.Empty;
 
+            // 2026-12-07 (operator): when this build was made, so testers can tell one copy of a
+            // version from the next -- the newer of Jimmy Next and its engine, which is built on its own.
+            string built = "";
+            try
+            {
+                DateTime t = File.GetLastWriteTime(Assembly.GetExecutingAssembly().Location);
+                string engineExe = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? "", "Resources", "EngineHost", "jimmy-engine-host.exe");
+                if (File.Exists(engineExe) && File.GetLastWriteTime(engineExe) > t) t = File.GetLastWriteTime(engineExe);
+                built = ", built " + t.ToString("MMMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
+            }
+            catch { }
+
             var sb = new System.Text.StringBuilder();
-            sb.Append($"{friendlyName} {ver}");
+            sb.Append($"{friendlyName} {ver}{built}");
             sb.Append($"{nl}{nl}{friendlyName} processes 'QSO's by selecting one of two modes:");
             sb.Append($"{nl}'Call CQ' mode, and 'Listen for calls' mode.");
             sb.Append($"{nl}Stations you haven't worked yet are added to the 'Stations calling' list.");
@@ -7156,9 +7180,17 @@ namespace WSJTX_Controller
             var currentCallWaitingOrder = wsjtxClient.callWaitingRowOrderFields;
             var currentRawDecodeOrder = wsjtxClient.rawDecodeRowOrderFields;
             var currentSpotWatchOrder = spotWatchRowOrderFields;
-            using (var dlg = new RowDisplayOrderDlg(currentCallWaitingOrder, currentRawDecodeOrder, currentSpotWatchOrder, wsjtxClient.debug))
+            // The whole order of each list, unchecked fields included (display only: rows are
+            // built from the checked lists above).
+            List<string> AllOrder(string key) => (iniFile.Read(key) ?? "").Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToList();
+            using (var dlg = new RowDisplayOrderDlg(currentCallWaitingOrder, currentRawDecodeOrder, currentSpotWatchOrder, wsjtxClient.debug,
+                AllOrder("callWaitingRowOrderAll"), AllOrder("rawDecodeRowOrderAll"), AllOrder("spotWatchRowOrderAll")))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                iniFile.Write("callWaitingRowOrderAll", string.Join(",", dlg.AllCallWaitingFields));
+                iniFile.Write("rawDecodeRowOrderAll", string.Join(",", dlg.AllRawDecodeFields));
+                iniFile.Write("spotWatchRowOrderAll", string.Join(",", dlg.AllSpotWatchFields));
 
                 iniFile.Write("callWaitingRowOrder", string.Join(",", dlg.SelectedCallWaitingFields));
                 wsjtxClient.callWaitingRowOrderFields = new List<string>(dlg.SelectedCallWaitingFields);
@@ -7215,12 +7247,24 @@ namespace WSJTX_Controller
         {
             if (iniFile == null || wsjtxClient == null) return;
 
+            // The whole order of each list, unchecked items included (display only: ranking and
+            // Alt+N use the checked lists, rankOrder and callingPriorities).
+            var allSort = new List<WsjtxClient.RankMethods>();
+            foreach (var tok in (iniFile.Read("rankOrderAll") ?? "").Split(','))
+                if (RankIdToMethod(tok.Trim(), out var m) && !allSort.Contains(m)) allSort.Add(m);
+            var allCalling = new List<WsjtxClient.CallCategory>();
+            foreach (var tok in (iniFile.Read("callingPrioritiesAll") ?? "").Split(','))
+                if (System.Enum.TryParse(tok.Trim(), out WsjtxClient.CallCategory c) && !allCalling.Contains(c)) allCalling.Add(c);
             using (var dlg = new RankOrderDlg(
                 wsjtxClient.Ranker.rankOrderList,
                 wsjtxClient.Ranker.rankBeamMethod,
-                wsjtxClient.Ranker.callingEnabled))
+                wsjtxClient.Ranker.callingEnabled,
+                allSort, allCalling))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                iniFile.Write("rankOrderAll",         string.Join(",", dlg.AllSortOrder.Select(m => MethodToRankId(m))));
+                iniFile.Write("callingPrioritiesAll", FormatCallingPriorities(dlg.AllCallingOrder));
 
                 wsjtxClient.ApplySortOrder(dlg.SelectedOrder, dlg.SelectedBeam);
                 wsjtxClient.ApplyCategoryWeights(dlg.SelectedCategoryWeights);
@@ -7291,6 +7335,7 @@ namespace WSJTX_Controller
                 case "dist_far":    method = WsjtxClient.RankMethods.DIST_DECR;   return true;
                 case "snr_weak":    method = WsjtxClient.RankMethods.SNR_INCR;    return true;
                 case "snr_strong":  method = WsjtxClient.RankMethods.SNR_DECR;    return true;
+                case "osn_chance":  method = WsjtxClient.RankMethods.SCORE_DECR;  return true;
                 default:            method = default;                              return false;
             }
         }
@@ -7323,6 +7368,7 @@ namespace WSJTX_Controller
                 case WsjtxClient.RankMethods.DIST_DECR:   return "dist_far";
                 case WsjtxClient.RankMethods.SNR_INCR:    return "snr_weak";
                 case WsjtxClient.RankMethods.SNR_DECR:    return "snr_strong";
+                case WsjtxClient.RankMethods.SCORE_DECR:  return "osn_chance";
                 default:                                   return "most_recent";
             }
         }

@@ -46,6 +46,11 @@ namespace WSJTX_Controller
         private System.Windows.Forms.NumericUpDown _maxQueuedCallsNumeric;
         private System.Windows.Forms.CheckBox _clockCheckCheckBox;
         private System.Windows.Forms.CheckBox _logSpaceWeatherCheckBox;
+        // Open Spotting Network (2026-12-06), Options > General.
+        private System.Windows.Forms.CheckBox _osnTakePartCheckBox;
+        private System.Windows.Forms.CheckBox _osnShowScoresCheckBox;
+        private System.Windows.Forms.TextBox _osnStatusBox;
+        private System.Windows.Forms.Button _osnDeleteButton;
         private System.Windows.Forms.CheckBox _pathModelFullCheckBox;
         private System.Windows.Forms.ComboBox _distanceUnitsCombo;
         private System.Windows.Forms.NumericUpDown _stationPowerUpDown;
@@ -625,6 +630,60 @@ namespace WSJTX_Controller
                 Font           = font,
             };
             generalPanel.Controls.Add(_ampInlineCheckBox);
+
+            // 2026-12-06: the Open Spotting Network (Nexus 1.26), both off by default. What is sent
+            // and when is Nexus's own rule (EngineHost osn_host.rs); the description says it once.
+            _osnTakePartCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Take part in the Open Spotting Network",
+                AccessibleName = "Take part in the Open Spotting Network",
+                AccessibleDescription = "About once a minute sends your call, 4-character grid, band, mode and the calls you decode, "
+                                      + "and how each call you make ends, with your power. FT8 and FT4 only, never during a contest. "
+                                      + "No audio, logbook or exact location.",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 380),
+                TabIndex       = 14,
+                Checked        = OpenSpotting.TakePart,
+                Font           = font,
+            };
+            generalPanel.Controls.Add(_osnTakePartCheckBox);
+            _osnShowScoresCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Show contact chance scores",
+                AccessibleName = "Show contact chance scores",
+                AccessibleDescription = "Adds Contact chance to Row Display Order and Best contact chance first to the sort order.",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 404),
+                TabIndex       = 15,
+                Checked        = OpenSpotting.ShowScores,
+                Font           = font,
+            };
+            generalPanel.Controls.Add(_osnShowScoresCheckBox);
+            _osnStatusBox = new System.Windows.Forms.TextBox
+            {
+                AccessibleName = "Open Spotting Network status",
+                ReadOnly       = true,
+                TabStop        = true,
+                Location       = new System.Drawing.Point(10, 430),
+                Size           = new System.Drawing.Size(420, 20),
+                TabIndex       = 16,
+                Font           = font,
+                Text           = "Off",
+            };
+            generalPanel.Controls.Add(_osnStatusBox);
+            _osnDeleteButton = new System.Windows.Forms.Button
+            {
+                Text           = "Delete unsent records",
+                AccessibleName = "Delete unsent records",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 456),
+                TabIndex       = 17,
+                Font           = font,
+            };
+            _osnDeleteButton.Click += OsnDeleteButton_Click;
+            generalPanel.Controls.Add(_osnDeleteButton);
+            RefreshOsnStatus();
+
             // The tab is now taller than the dialog at larger text sizes: scroll rather than clip,
             // as receiveReplyPanel does.
             generalPanel.AutoScroll = true;
@@ -941,8 +1000,68 @@ namespace WSJTX_Controller
                 ctrl.TryApplyLogSpaceWeatherLive();
             }
 
+            bool osnTakePart = _osnTakePartCheckBox?.Checked ?? OpenSpotting.TakePart;
+            bool osnShowScores = _osnShowScoresCheckBox?.Checked ?? OpenSpotting.ShowScores;
+            if (osnTakePart != OpenSpotting.TakePart || osnShowScores != OpenSpotting.ShowScores)
+            {
+                OpenSpotting.TakePart = osnTakePart;
+                OpenSpotting.ShowScores = osnShowScores;
+                if (!osnShowScores) OpenSpotting.ApplyScores(null);   // nothing shown from now on
+                wsjtxClient.DirectSendOpenSpotting();
+                wsjtxClient.RefreshCallWaitingRows();
+                wsjtxClient.RefreshAdvancedLists();
+            }
+
             ctrl.alwaysOnTop = udpOnTopCheckBox.Checked;
             wsjtxClient.LogModeChanged(udpDiagLogCheckBox.Checked);
+        }
+
+        // The status box: what the engine host's client says, read off the UI thread. "Off" while
+        // neither switch is on.
+        private void RefreshOsnStatus()
+        {
+            if (_osnStatusBox == null) return;
+            if (!OpenSpotting.TakePart && !OpenSpotting.ShowScores) { _osnStatusBox.Text = "Off"; return; }
+            System.Threading.Tasks.Task.Run(() => new ExternalDataClient().GetOsnView()).ContinueWith(t =>
+            {
+                if (IsDisposed || !IsHandleCreated || _osnStatusBox.IsDisposed) return;
+                var v = t.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? t.Result : null;
+                BeginInvoke((Action)(() =>
+                {
+                    if (_osnStatusBox.IsDisposed) return;
+                    _osnStatusBox.Text = OsnStatusText(v);
+                }));
+            });
+        }
+
+        // "Last sent 14:02 UTC. Accepted 12, waiting 3." -- or the engine's silence said plainly.
+        internal static string OsnStatusText(ExternalDataClient.OsnViewResult v)
+        {
+            if (v == null) return "The engine did not answer.";
+            string status = string.IsNullOrWhiteSpace(v.Status) ? "Starting" : v.Status.Trim().TrimEnd('.');
+            return $"{status}. Accepted {v.CountedSent}, waiting {v.Waiting}.";
+        }
+
+        private void OsnDeleteButton_Click(object sender, EventArgs e)
+        {
+            System.Threading.Tasks.Task.Run(() => new ExternalDataClient().DeleteOsnUnsent()).ContinueWith(t =>
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                bool ok = t.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && t.Result;
+                BeginInvoke((Action)(() =>
+                {
+                    if (_osnDeleteButton.IsDisposed) return;
+                    try
+                    {
+                        _osnDeleteButton.AccessibilityObject.RaiseAutomationNotification(
+                            System.Windows.Forms.Automation.AutomationNotificationKind.Other,
+                            System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
+                            ok ? "Unsent records deleted." : "The engine did not answer.");
+                    }
+                    catch { }
+                    RefreshOsnStatus();
+                }));
+            });
         }
 
         private void OptionsDlg_FormClosing(object sender, FormClosingEventArgs e)

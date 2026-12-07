@@ -122,9 +122,22 @@
          Path includes the x86_64-pc-windows-gnu triple segment because EngineHost\.cargo\
          config.toml pins that target explicitly (native libtempo linking needs MinGW, not
          MSVC); cargo therefore never uses the plain target\release\ path, even on a host
-         where that triple is also the default. -->
-    <None Include="..\EngineHost\target\x86_64-pc-windows-gnu\release\jimmy-engine-host.exe;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libfftw3f-3.dll;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libgcc_s_seh-1.dll;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libgfortran-5.dll;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libquadmath-0.dll;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libstdc++-6.dll;&#xD;&#xA;                    ..\EngineHost\target\x86_64-pc-windows-gnu\release\libwinpthread-1.dll">
+         where that triple is also the default.
+
+         2026-12-07: the exe is now built the way Nexus builds its Windows release
+         (scripts/build-engine-cross.sh: MinGW cross toolchain in WSL, every runtime and FFTW
+         linked in), so no runtime DLLs go beside it any more: libfftw3f-3, libgcc_s_seh-1,
+         libgfortran-5, libquadmath-0, libstdc++-6 and libwinpthread-1 were dropped from this
+         list. Resources\EngineHost\hamlib\ keeps its own copies for rigctld. -->
+    <None Include="..\EngineHost\target\x86_64-pc-windows-gnu\release\jimmy-engine-host.exe">
       <Link>Resources\EngineHost\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- 2026-12-07: the JTDX-style decoder's callsign database, as Nexus ships it
+         (tauri.conf.json: ../libtempo/vendor/wsjtx/ALLCALL7.TXT). jimmy-engine-host loads it from
+         its own folder at start; without it the decoder filters no false decodes against it. -->
+    <None Include="..\EngineHost\.nexus-src\libtempo\vendor\wsjtx\ALLCALL7.TXT">
+      <Link>Resources\EngineHost\ALLCALL7.TXT</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <!-- A second physical on-disk copy of Resources\hamlib\ (see the ItemGroup above), landed

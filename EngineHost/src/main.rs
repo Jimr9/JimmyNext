@@ -325,6 +325,7 @@ mod live_feeds;
 mod logbook_host;
 mod log_tools;
 mod lotw_batch;
+mod osn_host;
 mod wsjtx_out;
 
 use tempo_app::engine::Engine;
@@ -820,6 +821,9 @@ fn parse_args() -> Args {
 /// timeout/length that keeps one stalled or incomplete connection from blocking every command
 /// behind it:
 ///   LIST_DEVICES / LIST_OUTPUT_DEVICES  -- unchanged: one device name per line, then EOF.
+///   SNAPSHOT_STREAM                     -- measuring build 2026-12-06: the connection stays
+///                                          open for `SNAPSHOT <hash>` lines, each answered
+///                                          `SAME` or `SNAP <hash> <json>` (snapshot_stream).
 ///   SNAPSHOT                            -- one line: engine.snapshot() as JSON (AppSnapshot,
 ///                                          already Serialize for Nexus's own Tauri IPC -- same
 ///                                          data Nexus's own UI renders from, reused verbatim),
@@ -872,7 +876,12 @@ fn parse_args() -> Args {
 ///                                          current band's level at its next quiet tick and each
 ///                                          band/mode change after. off: empties it. "OK" or
 ///                                          "ERR <message>".
-///   SET_LOG_SPACE_WX on|off              -- save K_INDEX/A_INDEX/SFI with each logged contact
+///   OSN_SET <0|1> <0|1> <version>        -- Open Spotting Network: Take part, Show scores (Nexus's
+///                                          Settings.osn), Jimmy's version for the program name.
+///                                          The first with a switch on starts the client. "OK".
+///   OSN_VIEW                             -- {status, countedSent, outbox} as JSON.
+///   OSN_DELETE_UNSENT                    -- empties the outbox. "OK" or "ERR <message>".
+///   SET_LOG_SPACE_WX on|off             -- save K_INDEX/A_INDEX/SFI with each logged contact
 ///                                          (Nexus's Settings.log_space_weather).
 ///   GET_FT_DRIVE                         -- "OK <band>[/<mode>]=<level>;..." -- the active radio's
 ///                                          FT drive memory, for Jimmy to keep in its profile
@@ -1295,13 +1304,29 @@ fn read_one_control_line(
     timeout: std::time::Duration,
     max_bytes: u64,
 ) -> Option<String> {
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::Read;
     stream.set_read_timeout(Some(timeout)).ok()?;
-    let cloned = stream.try_clone().ok()?;
-    let mut reader = BufReader::new(cloned.take(max_bytes));
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    if line.ends_with('\n') { Some(line) } else { None }
+    // One byte at a time, never past the newline: whatever the client sent after the command
+    // line stays in the socket for the command's own reader. SNAPSHOT_STREAM's first request
+    // follows its command line at once, and a read-ahead buffer here used to swallow it, so the
+    // engine waited for a request it had already received (measuring build, 2026-12-06).
+    let mut bytes = Vec::new();
+    let mut one = [0u8; 1];
+    let mut reader = stream;
+    while (bytes.len() as u64) < max_bytes {
+        match reader.read(&mut one) {
+            Ok(0) => return None,
+            Ok(_) => {
+                bytes.push(one[0]);
+                if one[0] == b'\n' {
+                    return String::from_utf8(bytes).ok();
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Codex Audit 03 finding 5, 2026-08-21: `run_control_server` used to process one accepted
@@ -1547,134 +1572,10 @@ fn handle_control_connection(
                     let _ = writeln!(stream, "off");
                 }
             }
+        } else if line == "SNAPSHOT_STREAM" {
+            snapshot_stream(&mut stream, &engine, &live_feeds_cache, &session_token, &contest_bridge_state, &log_host);
         } else if line == "SNAPSHOT" {
-            // Poisoned-lock tolerant, same reasoning as Nexus's own src-tauri: a panic
-            // elsewhere while holding this lock must not also take the control channel's
-            // ability to report state down with it.
-            // split_provenance is read under the SAME lock as the snapshot, so its flags line up
-            // with this snapshot's recent_decodes rows (built 1:1, in order, from last_decodes).
-            let (mut snap, special_op, mut split_provenance, counted, all_txt) = {
-                let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
-                // Nexus-owned logbook only (logbook_host.rs): Nexus's own resend of a change the
-                // disk refused for a reason that can pass -- where the Nexus desktop makes the same
-                // call, on the snapshot poll. No I/O.
-                if log_host.is_some() {
-                    eng.log_resend_due();
-                }
-                (
-                    eng.snapshot(),
-                    special_op_wire(&eng),
-                    eng.last_decodes_multiplexed().to_vec(),
-                    eng.last_decodes_counted().to_vec(),
-                    // ALL.TXT, as Nexus desktop's get_snapshot drains it: taken under the lock,
-                    // written after it is released so the poll never waits on the disk.
-                    eng.take_all_txt_pending(),
-                )
-            };
-            flush_all_txt(&all_txt);
-            // Nexus 1.25 JTDX-style decoder: Jimmy gets only the rows Nexus's own automation acts
-            // on. An unchecked `^` row is dropped unless Nexus counted it (a repeat of a checked
-            // message); with no verdict in step, every unchecked row is dropped.
-            drop_uncounted_rows(&mut snap.recent_decodes, &mut split_provenance, &counted, |r| r.unchecked);
-            // Independent audit finding, 2026-08-23 (EngineHost ownership / session identity):
-            // sessionToken/pid are injected at the JSON level, AFTER AppSnapshot (a pinned
-            // Nexus/tempo-app type) has already been serialized normally -- this never touches
-            // the pinned struct itself, only wraps its own output with two extra top-level
-            // fields via serde_json::Value. Jimmy's DirectSnapshot (WsjtxClient.Direct.cs)
-            // compares sessionToken against the value it generated before launching this exact
-            // process and never marks Direct connected/sends TX-capable commands without a
-            // match -- see that file's own comment. pid is informational only (support-report/
-            // diagnostic cross-check), not itself required for the match.
-            //
-            // Nexus modernization Stage 4 (2026-09-08): `decodeSemantics` is injected the same
-            // way -- one entry per `recent_decodes` entry, SAME order -- carrying the typed
-            // FT8/FT4 facts (`to` call, directed-CQ target, numeric report, R-report vs
-            // report, RRR/RR73/73 subtype, call form, active-QSO relationship) that
-            // `DecodeRow` does not expose and Jimmy re-derives with its own parser. Built from
-            // `tempo_core::message::Msg::parse` -- Nexus's OWN public parser, not a reparse --
-            // and never touching the pinned `AppSnapshot` struct. Jimmy shadow-compares it
-            // against `WsjtxMessage` (Stage 5); nothing acts on it until proven equal. See
-            // EngineHost/src/decode_semantics.rs and C:\chat gpt\nexus plan.txt Section 7.
-            let partner = snap.qso.as_ref().and_then(|q| q.dxcall.as_deref());
-            let mut decode_semantics: Vec<decode_semantics::DecodeSemantics> = snap
-                .recent_decodes
-                .iter()
-                .map(|row| {
-                    decode_semantics::DecodeSemantics::from_decode(&row.message, &snap.mycall, partner)
-                })
-                .collect();
-            // Multi-answer halves the engine already split: from the engine's own record of the
-            // split (Jimmy compat patch), never reconstructed from matching measurements.
-            decode_semantics::DecodeSemantics::apply_split_provenance(&split_provenance, &mut decode_semantics);
-            // The island a recent cluster spot of the sender named (2026-11-09), for IOTA award tags.
-            decode_semantics::DecodeSemantics::apply_iota(&mut decode_semantics, &live_feeds_cache.iota_by_call());
-            // Stage 10: the same envelope for the QSO's own "now sending" text, so Jimmy's
-            // completion / TX-tracking path reads a typed kind instead of re-parsing
-            // qso.txNow with WsjtxMessage. Same Msg::parse -- no Nexus patch. `None` when
-            // listening / no active QSO.
-            let qso_tx_semantics: Option<decode_semantics::DecodeSemantics> = snap
-                .qso
-                .as_ref()
-                .and_then(|q| q.tx_now.as_deref())
-                .filter(|t| !t.is_empty())
-                .map(|t| decode_semantics::DecodeSemantics::from_decode(t, &snap.mycall, partner));
-            match serde_json::to_value(&snap) {
-                Ok(serde_json::Value::Object(mut obj)) => {
-                    obj.insert("sessionToken".to_string(), serde_json::Value::String(session_token.to_string()));
-                    obj.insert("pid".to_string(), serde_json::Value::Number(std::process::id().into()));
-                    obj.insert(
-                        "decodeSemantics".to_string(),
-                        serde_json::to_value(&decode_semantics)
-                            .unwrap_or(serde_json::Value::Array(Vec::new())),
-                    );
-                    obj.insert(
-                        "qsoTxSemantics".to_string(),
-                        serde_json::to_value(&qso_tx_semantics).unwrap_or(serde_json::Value::Null),
-                    );
-                    // The engine's ACTUAL Hound state ("none" | "hound") -- Jimmy shows this, not
-                    // its own request, so an engine restart (Nexus drops Hound at launch) or a
-                    // tier switch away from FT8 is visible immediately. See set_special_op.
-                    obj.insert("specialOp".to_string(), serde_json::Value::String(special_op.to_string()));
-                    // Nexus 1.24: a lost CAT link turned transmit off, and it stays off (CAT back
-                    // or not) until transmit is turned on again. See cat_tx_off.
-                    obj.insert("catTxOff".to_string(), serde_json::Value::Bool(cat_tx_off(&snap.radio.cat_detail)));
-                    // Nexus's OWN base call of the engine's QSO partner (`message::base_call`:
-                    // "VA3LG/W2" -> "VA3LG", "KH8/W1AW" -> "W1AW"), so Jimmy can tell that the
-                    // station it started the contact with is the engine's partner under a
-                    // portable spelling, without re-implementing the rule (live 2026-09-26: a
-                    // directed "CQ POTA VA3LG" answered as "VA3LG/W2"; the engine completed it,
-                    // Jimmy never logged it).
-                    if let Some(dx) = partner {
-                        obj.insert(
-                            "qsoDxcallBase".to_string(),
-                            serde_json::Value::String(tempo_core::message::base_call(dx)),
-                        );
-                    }
-                    // Nexus contesting foundation, phase 3: same injection pattern as
-                    // sessionToken/pid above -- never touches the pinned AppSnapshot struct.
-                    // Lets Jimmy confirm a contest session is active (and which durable instance
-                    // id to expect completions under) without waiting for the first completion.
-                    let contest_session_instance_id = contest_bridge_state
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .active_session_instance_id()
-                        .map(|s| s.to_string());
-                    obj.insert(
-                        "contestSessionInstanceId".to_string(),
-                        match contest_session_instance_id {
-                            Some(id) => serde_json::Value::String(id),
-                            None => serde_json::Value::Null,
-                        },
-                    );
-                    let _ = writeln!(stream, "{}", serde_json::Value::Object(obj));
-                }
-                Ok(_) => {
-                    let _ = writeln!(stream, "ERR snapshot serialize failed: not a JSON object");
-                }
-                Err(e) => {
-                    let _ = writeln!(stream, "ERR snapshot serialize failed: {e}");
-                }
-            }
+            let _ = writeln!(stream, "{}", snapshot_line(&engine, &live_feeds_cache, &session_token, &contest_bridge_state, &log_host, None));
         } else if let Some(json) = line.strip_prefix("REPLY ") {
             match serde_json::from_str::<ReplyArgs>(json) {
                 Ok(a) => {
@@ -1823,6 +1724,46 @@ fn handle_control_connection(
                 }
                 Err(e) => {
                     let _ = writeln!(stream, "ERR bad SET_FT_DRIVE_MEMORY: {e}");
+                }
+            }
+        } else if let Some(v) = line.strip_prefix("OSN_SET ") {
+            // "OSN_SET <takePart 0|1> <showScores 0|1> <Jimmy version>" (2026-12-06): Jimmy's
+            // Open Spotting Network switches, into Nexus's own Settings.osn (both off by default).
+            // The first one with a switch on starts the client (osn_host.rs); before that nothing
+            // of it exists.
+            let parts: Vec<&str> = v.split_whitespace().collect();
+            let flag = |t: Option<&&str>| match t.copied() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            };
+            match (flag(parts.first()), flag(parts.get(1)), parts.get(2)) {
+                (Some(take_part), Some(show_scores), Some(version)) => {
+                    {
+                        let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut s = eng.settings().clone();
+                        s.osn = tempo_app::settings::OsnSettings { take_part, show_scores };
+                        eng.apply_settings(s);
+                    }
+                    if take_part || show_scores {
+                        osn_host::start(&engine, version);
+                    }
+                    let _ = writeln!(stream, "OK");
+                }
+                _ => {
+                    let _ = writeln!(stream, "ERR expected 'OSN_SET <0|1> <0|1> <version>', got '{v}'");
+                }
+            }
+        } else if line == "OSN_VIEW" {
+            // {status, countedSent, outbox}: the outbox exactly as it will be sent.
+            let _ = writeln!(stream, "{}", osn_host::view_json());
+        } else if line == "OSN_DELETE_UNSENT" {
+            match osn_host::delete_unsent() {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
                 }
             }
         } else if line == "GET_FT_DRIVE" {
@@ -2669,6 +2610,236 @@ fn handle_control_connection(
         let _ = stream.shutdown(std::net::Shutdown::Write);
 }
 
+/// One SNAPSHOT answer line (no newline): AppSnapshot JSON plus Jimmy's injected fields, or an
+/// "ERR ..." line. `sem_cache` is the kept-open poll's envelope cache (SNAPSHOT_STREAM); None
+/// for the one-shot SNAPSHOT command, which builds every envelope fresh as before.
+fn snapshot_line(
+    engine: &Arc<Mutex<Engine>>,
+    live_feeds_cache: &Arc<live_feeds::LiveFeedsCache>,
+    session_token: &Arc<str>,
+    contest_bridge_state: &Arc<Mutex<contest_bridge::ContestBridge>>,
+    log_host: &Option<Arc<logbook_host::LogHost>>,
+    sem_cache: Option<&mut std::collections::HashMap<String, decode_semantics::DecodeSemantics>>,
+) -> String {
+    // Poisoned-lock tolerant, same reasoning as Nexus's own src-tauri: a panic
+    // elsewhere while holding this lock must not also take the control channel's
+    // ability to report state down with it.
+    // split_provenance is read under the SAME lock as the snapshot, so its flags line up
+    // with this snapshot's recent_decodes rows (built 1:1, in order, from last_decodes).
+    let (mut snap, special_op, mut split_provenance, counted, all_txt, band) = {
+        let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+        // Nexus-owned logbook only (logbook_host.rs): Nexus's own resend of a change the
+        // disk refused for a reason that can pass -- where the Nexus desktop makes the same
+        // call, on the snapshot poll. No I/O.
+        if log_host.is_some() {
+            eng.log_resend_due();
+        }
+        (
+            eng.snapshot(),
+            special_op_wire(&eng),
+            eng.last_decodes_multiplexed().to_vec(),
+            eng.last_decodes_counted().to_vec(),
+            // ALL.TXT, as Nexus desktop's get_snapshot drains it: taken under the lock,
+            // written after it is released so the poll never waits on the disk.
+            eng.take_all_txt_pending(),
+            eng.settings().band.clone(),
+        )
+    };
+    flush_all_txt(&all_txt);
+    // Nexus 1.25 JTDX-style decoder: Jimmy gets only the rows Nexus's own automation acts
+    // on. An unchecked `^` row is dropped unless Nexus counted it (a repeat of a checked
+    // message); with no verdict in step, every unchecked row is dropped.
+    drop_uncounted_rows(&mut snap.recent_decodes, &mut split_provenance, &counted, |r| r.unchecked);
+    // 2026-12-07: Jimmy never reads Nexus's Stations roster (DirectSnapshot has no field for
+    // it), and Nexus clears it only on a band or mode change, so after a night on one band it
+    // held ~570 stations -- about 90% of every snapshot, built and sent several times a second
+    // for nothing. Sent empty; the key stays so the shape is unchanged.
+    snap.stations.clear();
+    // Independent audit finding, 2026-08-23 (EngineHost ownership / session identity):
+    // sessionToken/pid are injected at the JSON level, AFTER AppSnapshot (a pinned
+    // Nexus/tempo-app type) has already been serialized normally -- this never touches
+    // the pinned struct itself, only wraps its own output with two extra top-level
+    // fields via serde_json::Value. Jimmy's DirectSnapshot (WsjtxClient.Direct.cs)
+    // compares sessionToken against the value it generated before launching this exact
+    // process and never marks Direct connected/sends TX-capable commands without a
+    // match -- see that file's own comment. pid is informational only (support-report/
+    // diagnostic cross-check), not itself required for the match.
+    //
+    // Nexus modernization Stage 4 (2026-09-08): `decodeSemantics` is injected the same
+    // way -- one entry per `recent_decodes` entry, SAME order -- carrying the typed
+    // FT8/FT4 facts (`to` call, directed-CQ target, numeric report, R-report vs
+    // report, RRR/RR73/73 subtype, call form, active-QSO relationship) that
+    // `DecodeRow` does not expose and Jimmy re-derives with its own parser. Built from
+    // `tempo_core::message::Msg::parse` -- Nexus's OWN public parser, not a reparse --
+    // and never touching the pinned `AppSnapshot` struct. Jimmy shadow-compares it
+    // against `WsjtxMessage` (Stage 5); nothing acts on it until proven equal. See
+    // EngineHost/src/decode_semantics.rs and C:\chat gpt\nexus plan.txt Section 7.
+    let partner = snap.qso.as_ref().and_then(|q| q.dxcall.as_deref());
+    // Kept-open poll (SNAPSHOT_STREAM): each decode's envelope is built once and reused
+    // while the decode stays in the list, instead of on every poll. A row with a hashed
+    // call ('<') is always rebuilt: Nexus may learn that call later (Msg::unhashed).
+    let mut decode_semantics: Vec<decode_semantics::DecodeSemantics> = match sem_cache {
+        None => snap
+            .recent_decodes
+            .iter()
+            .map(|row| decode_semantics::DecodeSemantics::from_decode(&row.message, &snap.mycall, partner))
+            .collect(),
+        Some(cache) => {
+            let mut next = std::collections::HashMap::new();
+            let built: Vec<decode_semantics::DecodeSemantics> = snap
+                .recent_decodes
+                .iter()
+                .map(|row| {
+                    if row.message.contains('<') {
+                        return decode_semantics::DecodeSemantics::from_decode(&row.message, &snap.mycall, partner);
+                    }
+                    let key = format!("{}\u{1}{}\u{1}{}", snap.mycall, partner.unwrap_or(""), row.message);
+                    let sem = match cache.get(&key) {
+                        Some(s) => s.clone(),
+                        None => decode_semantics::DecodeSemantics::from_decode(&row.message, &snap.mycall, partner),
+                    };
+                    next.insert(key, sem.clone());
+                    sem
+                })
+                .collect();
+            *cache = next;
+            built
+        }
+    };
+    // Multi-answer halves the engine already split: from the engine's own record of the
+    // split (Jimmy compat patch), never reconstructed from matching measurements.
+    decode_semantics::DecodeSemantics::apply_split_provenance(&split_provenance, &mut decode_semantics);
+    // The island a recent cluster spot of the sender named (2026-11-09), for IOTA award tags.
+    decode_semantics::DecodeSemantics::apply_iota(&mut decode_semantics, &live_feeds_cache.iota_by_call());
+    // Stage 10: the same envelope for the QSO's own "now sending" text, so Jimmy's
+    // completion / TX-tracking path reads a typed kind instead of re-parsing
+    // qso.txNow with WsjtxMessage. Same Msg::parse -- no Nexus patch. `None` when
+    // listening / no active QSO.
+    let qso_tx_semantics: Option<decode_semantics::DecodeSemantics> = snap
+        .qso
+        .as_ref()
+        .and_then(|q| q.tx_now.as_deref())
+        .filter(|t| !t.is_empty())
+        .map(|t| decode_semantics::DecodeSemantics::from_decode(t, &snap.mycall, partner));
+    match serde_json::to_value(&snap) {
+        Ok(serde_json::Value::Object(mut obj)) => {
+            obj.insert("sessionToken".to_string(), serde_json::Value::String(session_token.to_string()));
+            obj.insert("pid".to_string(), serde_json::Value::Number(std::process::id().into()));
+            obj.insert(
+                "decodeSemantics".to_string(),
+                serde_json::to_value(&decode_semantics)
+                    .unwrap_or(serde_json::Value::Array(Vec::new())),
+            );
+            obj.insert(
+                "qsoTxSemantics".to_string(),
+                serde_json::to_value(&qso_tx_semantics).unwrap_or(serde_json::Value::Null),
+            );
+            // The engine's ACTUAL Hound state ("none" | "hound") -- Jimmy shows this, not
+            // its own request, so an engine restart (Nexus drops Hound at launch) or a
+            // tier switch away from FT8 is visible immediately. See set_special_op.
+            obj.insert("specialOp".to_string(), serde_json::Value::String(special_op.to_string()));
+            // Nexus 1.24: a lost CAT link turned transmit off, and it stays off (CAT back
+            // or not) until transmit is turned on again. See cat_tx_off.
+            obj.insert("catTxOff".to_string(), serde_json::Value::Bool(cat_tx_off(&snap.radio.cat_detail)));
+            // Open Spotting Network scores Jimmy may show ([] unless Show scores is on), on
+            // the engine's band only: {call (base call), band, p (0..1), until}. osn_host.rs.
+            obj.insert("osnScores".to_string(), osn_host::scores_json(&band));
+            // Nexus's OWN base call of the engine's QSO partner (`message::base_call`:
+            // "VA3LG/W2" -> "VA3LG", "KH8/W1AW" -> "W1AW"), so Jimmy can tell that the
+            // station it started the contact with is the engine's partner under a
+            // portable spelling, without re-implementing the rule (live 2026-09-26: a
+            // directed "CQ POTA VA3LG" answered as "VA3LG/W2"; the engine completed it,
+            // Jimmy never logged it).
+            if let Some(dx) = partner {
+                obj.insert(
+                    "qsoDxcallBase".to_string(),
+                    serde_json::Value::String(tempo_core::message::base_call(dx)),
+                );
+            }
+            // Nexus contesting foundation, phase 3: same injection pattern as
+            // sessionToken/pid above -- never touches the pinned AppSnapshot struct.
+            // Lets Jimmy confirm a contest session is active (and which durable instance
+            // id to expect completions under) without waiting for the first completion.
+            let contest_session_instance_id = contest_bridge_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_session_instance_id()
+                .map(|s| s.to_string());
+            obj.insert(
+                "contestSessionInstanceId".to_string(),
+                match contest_session_instance_id {
+                    Some(id) => serde_json::Value::String(id),
+                    None => serde_json::Value::Null,
+                },
+            );
+            serde_json::Value::Object(obj).to_string()
+        }
+        Ok(_) => {
+            "ERR snapshot serialize failed: not a JSON object".to_string()
+        }
+        Err(e) => {
+            format!("ERR snapshot serialize failed: {e}")
+        }
+    }
+}
+
+/// Measuring build, 2026-12-06: the kept-open SNAPSHOT poll. After the first line
+/// (SNAPSHOT_STREAM) Jimmy sends `SNAPSHOT <hash>` lines on this one connection, one at a time,
+/// with the hash of the last snapshot it holds ("0" for none). The answer is `SAME` when the
+/// snapshot built now is exactly that one, else `SNAP <hash> <json>`. The snapshot is built
+/// exactly as for SNAPSHOT every time (its ALL.TXT drain and logbook resend run on every poll
+/// either way); only the bytes sent and Jimmy's unpacking are saved. Ends on EOF, an idle
+/// minute, or anything unexpected.
+fn snapshot_stream(
+    stream: &mut std::net::TcpStream,
+    engine: &Arc<Mutex<Engine>>,
+    live_feeds_cache: &Arc<live_feeds::LiveFeedsCache>,
+    session_token: &Arc<str>,
+    contest_bridge_state: &Arc<Mutex<contest_bridge::ContestBridge>>,
+    log_host: &Option<Arc<logbook_host::LogHost>>,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    if stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).is_err() {
+        return;
+    }
+    let Ok(read_half) = stream.try_clone() else { return };
+    let mut reader = BufReader::new(read_half);
+    let mut sem_cache = std::collections::HashMap::new();
+    loop {
+        let mut req = String::new();
+        match reader.read_line(&mut req) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if req.len() > 200 || !req.ends_with('\n') {
+            return;
+        }
+        let Some(have) = req.trim().strip_prefix("SNAPSHOT ") else { return };
+        let line = snapshot_line(engine, live_feeds_cache, session_token, contest_bridge_state, log_host, Some(&mut sem_cache));
+        let answer = stream_answer(&line, have.trim());
+        if stream.write_all(answer.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+/// The kept-open poll's answer for one built snapshot line (see snapshot_stream), newline
+/// included. An ERR line is passed on as it is.
+fn stream_answer(line: &str, have: &str) -> String {
+    if line.starts_with("ERR") {
+        return format!("{line}\n");
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    line.hash(&mut h);
+    let hash = format!("{:016x}", h.finish());
+    if hash == have {
+        "SAME\n".to_string()
+    } else {
+        format!("SNAP {hash} {line}\n")
+    }
+}
+
 /// Accepts connections and hands each one to its own thread (handle_control_connection) --
 /// see that function's own doc comment (Codex Audit 03 finding 5) for why this changed from
 /// fully serial, inline handling.
@@ -3221,6 +3392,24 @@ fn main() {
         drop(cfg);
         wait_for_shutdown(None);
     }
+    // 2026-12-07: what Nexus's own app does at launch (src-tauri/src/lib.rs) and this process
+    // never did, each on a thread of its own, off the startup path: (1) start the FT8 decoder's
+    // OpenMP runtime (its self-check), and (2) load the JTDX-style decoder's callsign database,
+    // ALLCALL7.TXT, shipped next to this exe. Without (2) the decoder filtered no false decodes
+    // against it ("ALLCALL7.TXT is too short or broken?" at the first decode, laptop 2026-12-06).
+    let _ = std::thread::Builder::new().name("openmp-check".into()).spawn(|| {
+        let c = tempo_core::modes::ft8_openmp_selfcheck(4);
+        log!("jimmy-engine-host: OpenMP runtime: {}/{} threads ran the check (default team {})", c.ran, c.requested, c.max_threads);
+    });
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+        let _ = std::thread::Builder::new().name("allcall-load".into()).spawn(move || {
+            if tempo_core::modes::jtdx::load_callsign_db(&dir) {
+                log!("jimmy-engine-host: FT8 callsign database loaded from {}", dir.display());
+            } else {
+                log!("jimmy-engine-host: FT8 callsign database NOT loaded ({} missing or short)", dir.join("ALLCALL7.TXT").display());
+            }
+        });
+    }
     RADIO_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
     let radio_handle = std::thread::spawn(move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_radio(engine, cfg)))
@@ -3675,6 +3864,17 @@ mod tests {
     // a live Engine/audio stack, same reasoning as reply_wire_response's own extraction above.
 
     #[test]
+    fn stream_answer_says_same_only_for_the_snapshot_jimmy_holds() {
+        let first = stream_answer("{\"a\":1}", "0");
+        assert!(first.starts_with("SNAP "), "{first}");
+        let hash = first.split(' ').nth(1).unwrap().to_string();
+        assert_eq!(first, format!("SNAP {hash} {{\"a\":1}}\n"));
+        assert_eq!(stream_answer("{\"a\":1}", &hash), "SAME\n");
+        assert!(stream_answer("{\"a\":2}", &hash).starts_with("SNAP "));
+        assert_eq!(stream_answer("ERR x", &hash), "ERR x\n");
+    }
+
+    #[test]
     fn read_one_control_line_times_out_instead_of_blocking_forever() {
         use std::net::{TcpListener, TcpStream};
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3706,6 +3906,25 @@ mod tests {
         let result = read_one_control_line(&server_side, std::time::Duration::from_secs(2), 8192);
 
         assert_eq!(result.as_deref(), Some("SNAPSHOT\n"), "a normal, promptly-sent command line must be read unchanged");
+    }
+
+    #[test]
+    fn read_one_control_line_leaves_what_follows_for_the_next_reader() {
+        use std::io::{BufRead, BufReader, Write as _};
+        use std::net::{TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(addr).unwrap();
+        let (server_side, _) = listener.accept().unwrap();
+
+        // Jimmy's kept-open poll sends its command line and its first request in one go.
+        client.write_all(b"SNAPSHOT_STREAM\nSNAPSHOT 0\n").unwrap();
+        let first = read_one_control_line(&server_side, std::time::Duration::from_secs(2), 8192);
+        assert_eq!(first.as_deref(), Some("SNAPSHOT_STREAM\n"));
+
+        let mut next = String::new();
+        BufReader::new(server_side.try_clone().unwrap()).read_line(&mut next).unwrap();
+        assert_eq!(next, "SNAPSHOT 0\n", "the request after the command line must still be there");
     }
 
     #[test]

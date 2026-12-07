@@ -1,0 +1,20 @@
+diff --git a/src/osn.rs b/src/osn.rs
+index 7907146d1..23e920f28 100644
+--- a/src/osn.rs
++++ b/src/osn.rs
+@@ -539,6 +539,15 @@ impl Osn {
+         Arc::new(Mutex::new(Self::new(version)))
+     }
+ 
++    /// JIMMY COMPAT (see EngineHost/nexus-compat/README.md): the shared form for another program,
++    /// whose records name it as `app` (`<program>/<version>`), so the network counts it as itself
++    /// and not as Nexus. Everything else is [`Self::shared`]'s.
++    pub fn shared_for_app(app: &str) -> OsnShared {
++        let mut o = Self::new("");
++        o.app = app.to_string();
++        Arc::new(Mutex::new(o))
++    }
++
+     /// The switches as they are now, effective.
+     pub fn switches(&self) -> Switches {
+         self.ctx.switches

@@ -621,6 +621,36 @@ namespace WSJTX_Controller
             return r != null && r.StartsWith("on ") && long.TryParse(r.Substring(3), out long s) ? s : (long?)null;
         }
 
+        // Open Spotting Network (EngineHost OSN_VIEW / OSN_DELETE_UNSENT): the status line, the
+        // records the server has accepted and the outbox as it will be sent. Null when the engine
+        // did not answer.
+        public OsnViewResult GetOsnView()
+        {
+            string json = SendCommand("OSN_VIEW", FastTimeoutMs);
+            if (json == null) return null;
+            try { return JsonSerializer.Deserialize<OsnViewResult>(json, JsonOptions); }
+            catch { return null; }
+        }
+        public bool DeleteOsnUnsent() => SendCommand("OSN_DELETE_UNSENT", FastTimeoutMs)?.Trim() == "OK";
+
+        public class OsnViewResult
+        {
+            public string Status { get; set; }
+            public int CountedSent { get; set; }
+            public string Outbox { get; set; }
+            // Records waiting to go: one per line of the outbox.
+            public int Waiting
+            {
+                get
+                {
+                    int n = 0;
+                    foreach (var line in (Outbox ?? "").Split('\n'))
+                        if (line.Trim().Length > 0) n++;
+                    return n;
+                }
+            }
+        }
+
         public BestTimesResult GetBestTimes(string grid, string mode, bool fullModel, out string error)
         {
             error = null;

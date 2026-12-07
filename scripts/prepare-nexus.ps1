@@ -155,6 +155,7 @@ Write-Host "Verified: $($Pin.NEXUS_TAG) = $actualCommit"
 $PatchTargets = @{
     "tempo-app-cq-none.patch"                    = "crates\tempo-app"
     "tempo-app-engine.patch"                     = "crates\tempo-app"
+    "tempo-app-osn-app.patch"                    = "crates\tempo-app"
     "tempo-app-settings.patch"                   = "crates\tempo-app"
     "tempo-app-station.patch"                    = "crates\tempo-app"
     "tempo-audio-service.patch"                  = "crates\tempo-audio"

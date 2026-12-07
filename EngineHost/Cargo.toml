@@ -63,6 +63,9 @@ propagation = { path = ".nexus-src/crates/propagation", features = ["live"] }
 # Pure std (TcpStream only) -- no new native/transitive dependencies, unlike a real MQTT crate
 # would pull in; matches the low-risk bar every other Nexus reuse in this file was held to.
 tempo-net = { path = ".nexus-src/crates/tempo-net" }
+# The Open Spotting Network client's HTTP (src/osn_host.rs), the same spec as the Nexus desktop's
+# (src-tauri/Cargo.toml): rustls, never native-tls. Already in the tree through propagation's "live".
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
 
 [dev-dependencies]
 # Not needed by main.rs itself (Engine calls the native FT8 encoder/decoder internally) -- only

@@ -14,6 +14,11 @@ namespace WSJTX_Controller
         public WsjtxClient.RankMethods?                   SelectedBeam               { get; private set; }
         public Dictionary<WsjtxClient.CallCategory, int>  SelectedCategoryWeights    { get; private set; }
         public List<WsjtxClient.CallCategory>              SelectedCallingPriorities  { get; private set; }
+        // The whole order of each list, checked and unchecked, so an unchecked item keeps its
+        // place next time (OrderedListMigration.ArrangeChecked). Display only: Jimmy acts on the
+        // checked lists above, never on these.
+        public List<WsjtxClient.RankMethods>              AllSortOrder               { get; private set; }
+        public List<WsjtxClient.CallCategory>              AllCallingOrder            { get; private set; }
 
         // ── Static data ────────────────────────────────────────────────────────
         private static readonly SortEntry[] DefaultSortEntries = new SortEntry[]
@@ -28,7 +33,18 @@ namespace WSJTX_Controller
             new SortEntry(WsjtxClient.RankMethods.DIST_DECR,    "Farthest callers first"),
             new SortEntry(WsjtxClient.RankMethods.SNR_INCR,     "Weakest signal first"),
             new SortEntry(WsjtxClient.RankMethods.SNR_DECR,     "Strongest signal first"),
+            // Open Spotting Network (2026-12-06): listed only while Show scores is on (IsHiddenSort).
+            new SortEntry(WsjtxClient.RankMethods.SCORE_DECR,   "Best contact chance first"),
         };
+
+        // A sort entry the list does not show right now: Best contact chance first while Show
+        // scores is off. It keeps its place and its check for when it is shown again.
+        private static bool IsHiddenSort(string name) =>
+            !OpenSpotting.ShowScores && name == WsjtxClient.RankMethods.SCORE_DECR.ToString();
+
+        // The sort list as it was filled, hidden entry included: all of it, and the checked ones.
+        private List<string> _sortAllAtOpen = new List<string>();
+        private List<string> _sortCheckedAtOpen = new List<string>();
 
         private static readonly BeamEntry[] BeamEntries = new BeamEntry[]
         {
@@ -93,11 +109,13 @@ namespace WSJTX_Controller
         public RankOrderDlg(
             List<WsjtxClient.RankMethods> currentOrder,
             WsjtxClient.RankMethods? currentBeam,
-            List<WsjtxClient.CallCategory> currentCallingPriorities)
+            List<WsjtxClient.CallCategory> currentCallingPriorities,
+            List<WsjtxClient.RankMethods> allSortOrder = null,
+            List<WsjtxClient.CallCategory> allCallingOrder = null)
         {
             InitializeComponent();
-            PopulateCallingList(currentCallingPriorities);
-            PopulateSortList(currentOrder);
+            PopulateCallingList(currentCallingPriorities, allCallingOrder);
+            PopulateSortList(currentOrder, allSortOrder);
             PopulateBeamCombo(currentBeam);
             AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
@@ -119,7 +137,8 @@ namespace WSJTX_Controller
             WsjtxClient.CallCategory.DEFAULT,
         };
 
-        private void PopulateCallingList(List<WsjtxClient.CallCategory> currentCallingPriorities)
+        private void PopulateCallingList(List<WsjtxClient.CallCategory> currentCallingPriorities,
+            List<WsjtxClient.CallCategory> allCallingOrder = null)
         {
             var calling = (currentCallingPriorities != null && currentCallingPriorities.Count > 0)
                 ? currentCallingPriorities
@@ -127,21 +146,16 @@ namespace WSJTX_Controller
 
             callingCheckedListBox.Items.Clear();
 
-            // 1. Checked (enabled) items in their saved order — this order drives Alt+N.
-            foreach (var cat in calling)
+            // Checked (enabled) items in their saved order — this order drives Alt+N — and
+            // unchecked ones where they were left (fallback order when never saved).
+            var known = AllFilterCategories.Where(c => !HiddenCategories.Contains(c)).Select(c => c.ToString()).ToList();
+            var arranged = OrderedListMigration.ArrangeChecked(
+                allCallingOrder?.Select(c => c.ToString()), calling.Select(c => c.ToString()), known);
+            foreach (var name in arranged)
             {
-                if (HiddenCategories.Contains(cat)) continue;
+                var cat = (WsjtxClient.CallCategory)Enum.Parse(typeof(WsjtxClient.CallCategory), name);
                 string label = CategoryLabels.ContainsKey(cat) ? CategoryLabels[cat] : cat.ToString();
-                callingCheckedListBox.Items.Add(new CategoryEntry(cat, label), true);
-            }
-
-            // 2. Unchecked items: categories not in the enabled list, in fallback order.
-            foreach (var cat in AllFilterCategories)
-            {
-                if (HiddenCategories.Contains(cat)) continue;
-                if (calling.Contains(cat)) continue;
-                string label = CategoryLabels.ContainsKey(cat) ? CategoryLabels[cat] : cat.ToString();
-                callingCheckedListBox.Items.Add(new CategoryEntry(cat, label), false);
+                callingCheckedListBox.Items.Add(new CategoryEntry(cat, label), calling.Contains(cat));
             }
 
             if (callingCheckedListBox.Items.Count > 0)
@@ -216,25 +230,22 @@ namespace WSJTX_Controller
 
         // ── Tab 3: Normal Sort Order logic ─────────────────────────────────────
 
-        private void PopulateSortList(List<WsjtxClient.RankMethods> currentOrder)
+        private void PopulateSortList(List<WsjtxClient.RankMethods> currentOrder,
+            List<WsjtxClient.RankMethods> allSortOrder = null)
         {
             var activeSet      = new HashSet<WsjtxClient.RankMethods>(
                 currentOrder ?? Enumerable.Empty<WsjtxClient.RankMethods>());
-            var orderedEntries = new List<SortEntry>();
 
-            if (currentOrder != null)
-            {
-                foreach (var m in currentOrder)
-                {
-                    var entry = Array.Find(DefaultSortEntries, e => e.Method == m);
-                    if (entry != null) orderedEntries.Add(entry);
-                }
-            }
-            foreach (var entry in DefaultSortEntries)
-            {
-                if (!orderedEntries.Exists(e => e.Method == entry.Method))
-                    orderedEntries.Add(entry);
-            }
+            // Checked methods in their saved order, unchecked ones where they were left.
+            var known = DefaultSortEntries.Select(e => e.Method.ToString()).ToList();
+            var arranged = OrderedListMigration.ArrangeChecked(
+                    allSortOrder?.Select(m => m.ToString()), currentOrder?.Select(m => m.ToString()), known);
+            _sortAllAtOpen = arranged;
+            _sortCheckedAtOpen = arranged.Where(n => activeSet.Any(m => m.ToString() == n)).ToList();
+            var orderedEntries = arranged
+                .Where(name => !IsHiddenSort(name))
+                .Select(name => Array.Find(DefaultSortEntries, e => e.Method.ToString() == name))
+                .ToList();
 
             sortCheckedListBox.Items.Clear();
             foreach (var entry in orderedEntries)
@@ -342,7 +353,14 @@ namespace WSJTX_Controller
                 return;
             }
 
-            SelectedOrder = selected;
+            // A hidden entry (Best contact chance first with Show scores off) keeps its place and
+            // its check; while hidden it sorts nothing (OpenSpotting.SortScore is 0 for everyone).
+            WsjtxClient.RankMethods ToMethod(string n) => (WsjtxClient.RankMethods)Enum.Parse(typeof(WsjtxClient.RankMethods), n);
+            SelectedOrder = RowDisplayOrderDlg.KeepHiddenFields(_sortCheckedAtOpen,
+                selected.Select(m => m.ToString()).ToList(), IsHiddenSort).Select(ToMethod).ToList();
+            AllSortOrder  = RowDisplayOrderDlg.KeepHiddenFields(_sortAllAtOpen,
+                sortCheckedListBox.Items.Cast<SortEntry>().Select(en => en.Method.ToString()).ToList(), IsHiddenSort).Select(ToMethod).ToList();
+            AllCallingOrder = callingCheckedListBox.Items.Cast<CategoryEntry>().Select(en => en.Category).ToList();
             SelectedBeam  = ((BeamEntry)beamComboBox.SelectedItem)?.Method;
 
             // Single list drives both outputs, so they can never disagree the way the old

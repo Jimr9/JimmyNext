@@ -152,6 +152,16 @@ namespace WSJTX_Controller
 
         internal void ShowQueue()
         {
+            // Inside a snapshot's decode pass: draw once when the pass ends (DirectApplyDecodes).
+            if (_listBatchDepth > 0) { _callQueueDirty = true; return; }
+            long perfStart = PerfStats.Start();
+            try { ShowQueueBody(); }
+            finally { PerfStats.Add(PerfStats.Part.Queue, perfStart); }
+        }
+
+        // Measuring build (PerfStats): the body, timed by the wrapper above.
+        private void ShowQueueBody()
+        {
             int q = callQueue.Count;
             bool callInProgInQueue = callInProg != null && callQueue.Contains(callInProg);
             int displayQ = callInProgInQueue ? q - 1 : q;
@@ -217,6 +227,14 @@ namespace WSJTX_Controller
         }
 
         internal void ShowAdvancedQueue(bool? evenSide = null)
+        {
+            long perfStart = PerfStats.Start();
+            try { ShowAdvancedQueueBody(evenSide); }
+            finally { PerfStats.Add(PerfStats.Part.Grid, perfStart); }
+        }
+
+        // Measuring build (PerfStats): the body, timed by the wrapper above.
+        private void ShowAdvancedQueueBody(bool? evenSide)
         {
             // evenSide==true  → only TX1 (even) snapshot is rebuilt (AddCall for TX1).
             // evenSide==false → only TX2 (odd)  snapshot is rebuilt (AddCall for TX2).
@@ -301,7 +319,20 @@ namespace WSJTX_Controller
                 }
             }
 
+            // Inside a snapshot's decode pass the snapshots above are already current; only the
+            // drawing waits for the pass to end (DirectApplyDecodes).
             if (ctrl.advShowTx1 && rebuildTx1)
+            {
+                if (_listBatchDepth > 0) _tx1DrawDirty = true; else DrawTx1List();
+            }
+            if (ctrl.advShowTx2 && rebuildTx2)
+            {
+                if (_listBatchDepth > 0) _tx2DrawDirty = true; else DrawTx2List();
+            }
+        }
+
+        private void DrawTx1List()
+        {
             {
                 bool tx1HasItems = _tx1SnapshotRows.Count > 0;
                 string tx1Prefix = Wording.Get(txFirst ? "Side.TX1" : "Side.RX1");
@@ -317,8 +348,10 @@ namespace WSJTX_Controller
                     : new List<CallCategory> { CallCategory.DEFAULT };
                 QueueView.RenderAdvancedList(true, tx1Name, display, keys, categories);
             }
+        }
 
-            if (ctrl.advShowTx2 && rebuildTx2)
+        private void DrawTx2List()
+        {
             {
                 bool tx2HasItems = _tx2SnapshotRows.Count > 0;
                 string tx2Prefix = Wording.Get(txFirst ? "Side.RX2" : "Side.TX2");
@@ -408,7 +441,9 @@ namespace WSJTX_Controller
             {
                 { "callp", callp }, { "pri", pri }, { "tag", tagStr }, { "grid", grid }, { "snr", snr },
                 { "freq", freq }, { "country", country }, { "distAz", distAz }, { "age", age }, { "oe", oe },
-                { "descr", descr }, { "rankStr", rankStr }, { "cqType", cqType }
+                { "descr", descr }, { "rankStr", rankStr }, { "cqType", cqType },
+                // Open Spotting Network chance, ", 34%" (nothing without a score or Show scores off).
+                { "score", OpenSpotting.RowText(call) }
             };
             return RowFormatter.BuildOrderedRow(fieldMap, callWaitingRowOrderFields, fallback);
         }
@@ -453,7 +488,25 @@ namespace WSJTX_Controller
             { CallCategory.ZONE_NEEDED,         "Tag.ZoneNeeded" },
         };
 
+        // Alt+D with the Raw Decodes list focused (operator, 2026-12-07): empty that list only. The
+        // call queue, TX1/TX2 and any contact in progress are left alone; new decodes refill it.
+        public void ClearRawDecodes()
+        {
+            _rawDecodeHistory.Clear();
+            ShowRawDecodes();
+        }
+
         private void ShowRawDecodes()
+        {
+            // Inside a snapshot's decode pass: draw once when the pass ends (DirectApplyDecodes).
+            if (_listBatchDepth > 0) { _rawDecodesDirty = true; return; }
+            long perfStart = PerfStats.Start();
+            try { ShowRawDecodesBody(); }
+            finally { PerfStats.Add(PerfStats.Part.Raw, perfStart); }
+        }
+
+        // Measuring build (PerfStats): the body, timed by the wrapper above.
+        private void ShowRawDecodesBody()
         {
             var items = new List<string>();
             // Parallel to items; a decode's callsign alone isn't a unique-enough identity here
@@ -555,6 +608,7 @@ namespace WSJTX_Controller
                 {
                     { "tag", tag }, { "side", $", {side}" }, { "callsign", callsign }, { "message", message },
                     { "snr", snr }, { "freq", freq }, { "grid", grid }, { "country", country }, { "distAz", distAz },
+                    { "score", OpenSpotting.RowText(rawDeCall) },
                 };
                 items.Add(RowFormatter.BuildOrderedRow(fieldMap, rawDecodeRowOrderFields, fallback));
                 keys.Add($"{rawDeCall}|{d.Message}|{d.SinceMidnight.Ticks}");
@@ -722,16 +776,16 @@ namespace WSJTX_Controller
         // Maps a filtered display index (advRawListBox.SelectedIndex) to the
         // corresponding entry in _rawDecodeHistory, skipping items that do not
         // pass the current filter.  Returns null when out of range.
+        // Counts in the order the list is shown: newest first reverses it (ShowRawDecodesBody),
+        // so the line picked is the line on screen (2026-12-06: it picked the other end).
         private EnqueueDecodeMessage GetFilteredRawDecode(int listIdx)
         {
-            int count = 0;
+            if (listIdx < 0) return null;
+            var shown = new List<EnqueueDecodeMessage>();
             foreach (var d in _rawDecodeHistory)
-            {
-                if (!PassesRawDecodeFilter(d)) continue;
-                if (count == listIdx) return d;
-                count++;
-            }
-            return null;
+                if (PassesRawDecodeFilter(d)) shown.Add(d);
+            if (ctrl.rawNewestFirst) shown.Reverse();
+            return listIdx < shown.Count ? shown[listIdx] : null;
         }
 
         public void NextCallFromRawDecode(int listIdx)
@@ -1075,6 +1129,14 @@ namespace WSJTX_Controller
         private bool _statusForegroundLast;
 
         private void ShowStatus()
+        {
+            long perfStart = PerfStats.Start();
+            try { ShowStatusBody(); }
+            finally { PerfStats.Add(PerfStats.Part.Status, perfStart); }
+        }
+
+        // Measuring build (PerfStats): the body, timed by the wrapper above.
+        private void ShowStatusBody()
         {
             _clauseTextsThisRender.Clear();
             if (loggedCall == null && _loggedCarry.call != null && _loggedCarry.poll == _directPollSeq)

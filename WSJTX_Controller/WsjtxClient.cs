@@ -877,7 +877,10 @@ namespace WSJTX_Controller
             // at 6..13 for the beam-heading arithmetic (CalcAzRank) and the "not a beam
             // method" range checks. OLDEST_FIRST is the single opposite of MOST_RECENT:
             // same authoritative last-heard value, oldest station first.
-            OLDEST_FIRST
+            OLDEST_FIRST,
+            // 2026-12-06: Open Spotting Network chance, best first (OpenSpotting.SortScore).
+            // Appended for the same reason as OLDEST_FIRST.
+            SCORE_DECR
         }
         // Ranking config (category weights, calling priorities, sort/rank-method state) now
         // lives in Ranker (CallQueueRanker.cs) so it's unit-testable outside a live Form.

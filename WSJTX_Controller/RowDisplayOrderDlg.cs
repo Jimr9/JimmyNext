@@ -16,7 +16,7 @@ namespace WSJTX_Controller
         // list in this dialog. Never trimmed -- shrinking it would silently strip fields an
         // existing operator has already chosen.
         public static readonly string[] CallWaitingDefaultFields =
-            { "callp", "pri", "tag", "cqType", "grid", "snr", "freq", "country", "distAz", "age", "oe", "descr", "rankStr" };
+            { "callp", "pri", "tag", "cqType", "grid", "snr", "freq", "country", "distAz", "age", "oe", "descr", "rankStr", "score" };
 
         // The DEFAULT ORDER (which fields are checked, and in what order) for a fresh install,
         // a missing INI key, and the "Restore Default" button. Must stay identical to
@@ -36,7 +36,10 @@ namespace WSJTX_Controller
             { "age", "Age" }, { "oe", "Decode time" }, { "descr", "Reason" }, { "rankStr", "Rank" },
             // "cqType" (2026-10-04): the CQ the station is calling, as received -- "CQ DX",
             // "CQ POTA", "CQ" -- or nothing when it is not calling CQ. Optional, unchecked by default.
-            { "cqType", "CQ type" }
+            { "cqType", "CQ type" },
+            // "score" (2026-12-06): the Open Spotting Network's chance that a call to the station
+            // ends in a contact, ", 34%". Listed only while Show scores is on; unchecked by default.
+            { "score", "Contact chance" }
         };
 
         // ── Raw Decodes row fields ────────────────────────────────────────────────
@@ -44,7 +47,7 @@ namespace WSJTX_Controller
         // Decodes list land on a callsign instead of always hitting the TX1:/TX2: side
         // label every row otherwise starts with.
         public static readonly string[] RawDecodeDefaultFields =
-            { "callsign", "side", "tag", "message", "snr", "freq", "grid", "country", "distAz" };
+            { "callsign", "side", "tag", "message", "snr", "freq", "grid", "country", "distAz", "score" };
 
         // Default order for fresh install / missing key / Restore Default -- see
         // CallWaitingDefaultOrder's comment. Matches WsjtxClient.rawDecodeRowOrderFields and
@@ -56,7 +59,7 @@ namespace WSJTX_Controller
         {
             { "callsign", "Call Sign" }, { "side", "TX1/TX2" }, { "tag", "Alert" },
             { "message", "Raw Message" }, { "snr", "SNR" }, { "freq", "Audio Frequency" }, { "grid", "Grid" },
-            { "country", "Country/State" }, { "distAz", "Distance and Direction" }
+            { "country", "Country/State" }, { "distAz", "Distance and Direction" }, { "score", "Contact chance" }
         };
 
         // ── Spot Watch row fields ─────────────────────────────────────────────────
@@ -89,19 +92,26 @@ namespace WSJTX_Controller
         public List<string> SelectedRawDecodeFields { get; private set; }
         public List<string> SelectedSpotWatchFields { get; private set; }
 
+        // The whole order of each list, checked and unchecked, hidden fields included, so an
+        // unchecked field keeps its place next time (OrderedListMigration.ArrangeChecked).
+        public List<string> AllCallWaitingFields { get; private set; }
+        public List<string> AllRawDecodeFields { get; private set; }
+        public List<string> AllSpotWatchFields { get; private set; }
+
         private readonly bool _debug;
 
         public RowDisplayOrderDlg(List<string> currentCallWaitingOrder, List<string> currentRawDecodeOrder,
-            List<string> currentSpotWatchOrder, bool debug)
+            List<string> currentSpotWatchOrder, bool debug,
+            List<string> allCallWaitingOrder = null, List<string> allRawDecodeOrder = null, List<string> allSpotWatchOrder = null)
         {
             _debug = debug;
             InitializeComponent();
             PopulateList(callWaitingListBox, CallWaitingDefaultFields, CallWaitingFieldLabels, currentCallWaitingOrder,
-                callWaitingMoveUpButton, callWaitingMoveDownButton);
+                callWaitingMoveUpButton, callWaitingMoveDownButton, allCallWaitingOrder);
             PopulateList(rawDecodeListBox, RawDecodeDefaultFields, RawDecodeFieldLabels, currentRawDecodeOrder,
-                rawDecodeMoveUpButton, rawDecodeMoveDownButton);
+                rawDecodeMoveUpButton, rawDecodeMoveDownButton, allRawDecodeOrder);
             PopulateList(spotWatchListBox, SpotWatchDefaultFields, SpotWatchFieldLabels, currentSpotWatchOrder,
-                spotWatchMoveUpButton, spotWatchMoveDownButton);
+                spotWatchMoveUpButton, spotWatchMoveDownButton, allSpotWatchOrder);
             AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
 
@@ -114,35 +124,26 @@ namespace WSJTX_Controller
 
         private void PopulateList(CheckedListBox listBox, string[] defaultFields,
             Dictionary<string, string> fieldLabels, List<string> currentOrder,
-            Button moveUpButton, Button moveDownButton)
+            Button moveUpButton, Button moveDownButton, List<string> allOrder = null)
         {
             var selectedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var orderedFields = new List<string>();
-
             if (currentOrder != null)
-            {
                 foreach (var field in currentOrder)
-                {
-                    if (string.IsNullOrWhiteSpace(field)) continue;
-                    if (!defaultFields.Contains(field, StringComparer.OrdinalIgnoreCase)) continue;
-                    if (orderedFields.Exists(s => string.Equals(s, field, StringComparison.OrdinalIgnoreCase))) continue;
-                    orderedFields.Add(field);
-                    selectedSet.Add(field);
-                }
-            }
+                    if (!string.IsNullOrWhiteSpace(field) && defaultFields.Contains(field.Trim(), StringComparer.OrdinalIgnoreCase))
+                        selectedSet.Add(field.Trim());
 
-            foreach (var field in defaultFields)
-            {
-                if (!orderedFields.Exists(s => string.Equals(s, field, StringComparison.OrdinalIgnoreCase)))
-                    orderedFields.Add(field);
-            }
+            // Checked fields in their saved order, unchecked ones where they were left.
+            var orderedFields = OrderedListMigration.ArrangeChecked(allOrder, currentOrder, defaultFields);
+
+            // The order as it stands, hidden fields included, so OK can put a hidden field back
+            // where it was (KeepHiddenFields).
+            _savedOrder[listBox] = orderedFields.Where(f => selectedSet.Contains(f)).ToList();
+            _savedAll[listBox] = orderedFields;
 
             listBox.Items.Clear();
             foreach (var field in orderedFields)
             {
-                if (!_debug && (string.Equals(field, "descr", StringComparison.OrdinalIgnoreCase)
-                             || string.Equals(field, "oe", StringComparison.OrdinalIgnoreCase)
-                             || string.Equals(field, "rankStr", StringComparison.OrdinalIgnoreCase))) continue;
+                if (IsHidden(field)) continue;
                 listBox.Items.Add(new FieldItem(field, fieldLabels), selectedSet.Contains(field));
             }
 
@@ -170,12 +171,56 @@ namespace WSJTX_Controller
             listBox.SelectedIndex = targetIndex;
         }
 
-        private static List<string> CheckedFields(CheckedListBox listBox)
+        // The checked order each list was filled from, hidden fields included.
+        private readonly Dictionary<CheckedListBox, List<string>> _savedOrder = new Dictionary<CheckedListBox, List<string>>();
+        // The whole order each list was filled from, checked and unchecked, hidden fields included.
+        private readonly Dictionary<CheckedListBox, List<string>> _savedAll = new Dictionary<CheckedListBox, List<string>>();
+
+        // A field the dialog does not list right now: the debug-only fields while Debug is off, and
+        // Contact chance while Open Spotting Network's Show scores is off. It stays in the saved
+        // order, in its place, and is listed again when shown.
+        private bool IsHidden(string field) =>
+            (!_debug && (string.Equals(field, "descr", StringComparison.OrdinalIgnoreCase)
+                      || string.Equals(field, "oe", StringComparison.OrdinalIgnoreCase)
+                      || string.Equals(field, "rankStr", StringComparison.OrdinalIgnoreCase)))
+            || (!OpenSpotting.ShowScores && string.Equals(field, OpenSpotting.RowField, StringComparison.OrdinalIgnoreCase));
+
+        private List<string> CheckedFields(CheckedListBox listBox)
         {
             var result = new List<string>();
             for (int i = 0; i < listBox.Items.Count; i++)
                 if (listBox.GetItemChecked(i))
                     result.Add(((FieldItem)listBox.Items[i]).Id);
+            return _savedOrder.TryGetValue(listBox, out var saved) ? KeepHiddenFields(saved, result, IsHidden) : result;
+        }
+
+        // Every field in the list's order, checked or not, hidden fields put back in their place.
+        private List<string> AllFields(CheckedListBox listBox)
+        {
+            var result = new List<string>();
+            for (int i = 0; i < listBox.Items.Count; i++)
+                result.Add(((FieldItem)listBox.Items[i]).Id);
+            return _savedAll.TryGetValue(listBox, out var saved) ? KeepHiddenFields(saved, result, IsHidden) : result;
+        }
+
+        // Puts each hidden field of `savedOrder` back into `visibleChecked` (the fields the operator
+        // left checked in the list), right after the nearest field before it in `savedOrder` that is
+        // still there, or first when there is none. Visible fields keep the operator's new order.
+        public static List<string> KeepHiddenFields(IList<string> savedOrder, IList<string> visibleChecked, Func<string, bool> isHidden)
+        {
+            var result = new List<string>(visibleChecked);
+            for (int i = 0; i < savedOrder.Count; i++)
+            {
+                string field = savedOrder[i];
+                if (!isHidden(field) || result.Contains(field, StringComparer.OrdinalIgnoreCase)) continue;
+                int insertAt = 0;
+                for (int j = i - 1; j >= 0; j--)
+                {
+                    int at = result.FindIndex(s => string.Equals(s, savedOrder[j], StringComparison.OrdinalIgnoreCase));
+                    if (at >= 0) { insertAt = at + 1; break; }
+                }
+                result.Insert(insertAt, field);
+            }
             return result;
         }
 
@@ -256,6 +301,9 @@ namespace WSJTX_Controller
             SelectedCallWaitingFields = callWaitingFields;
             SelectedRawDecodeFields = rawDecodeFields;
             SelectedSpotWatchFields = spotWatchFields;
+            AllCallWaitingFields = AllFields(callWaitingListBox);
+            AllRawDecodeFields = AllFields(rawDecodeListBox);
+            AllSpotWatchFields = AllFields(spotWatchListBox);
             this.DialogResult = DialogResult.OK;
             this.Close();
         }

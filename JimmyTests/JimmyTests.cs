@@ -1963,6 +1963,10 @@ static class JimmyTests
         RowFormatterBuildOrderedRowTests();
         ParseRowOrderTests();
         RowOrderDefaultsSyncTests();
+        RowOrderHiddenFieldsKeptTests();
+        CheckedListKeepsPlaceTests();
+        OpenSpottingTests();
+        PollWayTests();
         HotkeyConfigNewActionConflictTests();
         HotkeyHelpReferenceParityTests();
         TxLevelPerBandDurablePersistenceTests();
@@ -23852,6 +23856,55 @@ static class JimmyTests
             Check("FT8: a directed reply (not addressed to myCall) made it through -- not filtered to 'to me' only",
                 wc.TestRawDecodeHistory.Exists(d => d.Message == "K2ABC KB0UZT -10"), true);
             Check("FT8: the second CQ made it through too", wc.TestRawDecodeHistory.Exists(d => d.Message == "CQ VE3XYZ FN25"), true);
+            // 2026-12-06: the list is drawn once, after the snapshot's decodes are all in.
+            Check("FT8: the Raw Decodes list shows all 3 once the snapshot is applied",
+                ctrl.advRawListBox.Items.Count == 3, true);
+            // 2026-12-06: Enter/Ctrl+C on a Raw Decodes line act on the line shown there, in
+            // either order (newest first used to pick the line at the other end).
+            Check("Raw order: oldest first, the top line is the oldest decode (W1AW)",
+                wc.GetCallAtRawIndex(0) == "W1AW", true);
+            ctrl.rawNewestFirst = true;
+            wc.TestShowRawDecodes();
+            Check("Raw order: newest first, the top line shown is the newest decode (VE3XYZ)",
+                ctrl.advRawListBox.Items[0].ToString().Replace(" ", "").Contains("VE3XYZ"), true);
+            Check("Raw order: newest first, the top line picks the newest decode (VE3XYZ), not the oldest",
+                wc.GetCallAtRawIndex(0) == "VE3XYZ", true);
+            Check("Raw order: newest first, the bottom line picks the oldest decode (W1AW)",
+                wc.GetCallAtRawIndex(2) == "W1AW", true);
+            ctrl.rawNewestFirst = false;
+            wc.TestShowRawDecodes();
+
+            // The call list and TX1/TX2: inside a batch the TX1/TX2 snapshots (which the status
+            // line and its speech count) change at once, and every list is drawn at the end.
+            ctrl.advShowTx1 = true; ctrl.advShowTx2 = true;
+            wc.callDict["W6H"] = new EnqueueDecodeMessage
+                { Message = "CQ W6H EM12", Snr = -10, RxDate = DateTime.UtcNow.Date, SinceMidnight = TimeSpan.Zero };
+            wc.callQueue.Enqueue("W6H");
+            wc.callDict["K1ABC"] = new EnqueueDecodeMessage
+                { Message = "CQ K1ABC EM12", Snr = -8, RxDate = DateTime.UtcNow.Date, SinceMidnight = TimeSpan.FromSeconds(15) };
+            wc.callQueue.Enqueue("K1ABC");
+            bool Shows(System.Windows.Forms.ListBox lb, string call) => lb.Items.Cast<object>().Any(i => i.ToString().Replace(" ", "").Contains(call));   // rows may space callsigns out
+            bool drawnInside = true, snapshotsInside = false;
+            wc.TestInListBatch(() =>
+            {
+                wc.ShowQueue();
+                wc.ShowAdvancedQueue();
+                drawnInside = Shows(ctrl.callListBox, "W6H") || Shows(ctrl.advTx1ListBox, "W6H") || Shows(ctrl.advTx2ListBox, "K1ABC");
+                snapshotsInside = wc.TestTx1SnapshotCalls.Contains("W6H") && wc.TestTx2SnapshotCalls.Contains("K1ABC");
+            });
+            Check("Batch: no list is redrawn in the middle of the batch", drawnInside, false);
+            Check("Batch: the TX1/TX2 snapshots are current in the middle of the batch", snapshotsInside, true);
+            Check("Batch: the call list shows both stations once the batch ends",
+                Shows(ctrl.callListBox, "W6H") && Shows(ctrl.callListBox, "K1ABC"), true);
+            Check("Batch: TX1 and TX2 each show their station once the batch ends",
+                Shows(ctrl.advTx1ListBox, "W6H") && Shows(ctrl.advTx2ListBox, "K1ABC"), true);
+
+            // Alt+D in the Raw Decodes list (2026-12-07): empties that list only.
+            wc.ClearRawDecodes();
+            Check("Clear raw: the Raw Decodes list shows only its empty line",
+                ctrl.advRawListBox.Items.Count == 1 && ctrl.advRawListBox.Items[0].ToString().Contains("No decodes"), true);
+            Check("Clear raw: the call list still shows both stations",
+                Shows(ctrl.callListBox, "W6H") && Shows(ctrl.callListBox, "K1ABC"), true);
 
             var ctrl2 = new Controller();
             ctrl2.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
@@ -26559,6 +26612,125 @@ static class JimmyTests
 
     // ── Controller.ParseRowOrder: INI parsing for both row-order settings ─────────
     // ── 2.0.58: fresh-install / missing-key fallback / Restore Defaults / master file agree ──
+    // 2026-12-06: Row Display Order's OK saved only the fields it listed, so a checked field the
+    // dialog hides (debug-only Reason / Decode time / Rank while Debug is off) was dropped. It
+    // now stays in the saved order, in its place.
+    static void RowOrderHiddenFieldsKeptTests()
+    {
+        Console.WriteLine("\n── Row Display Order: hidden fields keep their place ──");
+        Func<string, bool> hidden = f => f == "descr" || f == "rankStr";
+        string Keep(string saved, string visible) => string.Join(",",
+            RowDisplayOrderDlg.KeepHiddenFields(saved.Split(','), visible.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), hidden));
+
+        CheckStr("nothing changed -> saved order back as it was",
+            Keep("tag,descr,callp,snr", "tag,callp,snr"), "tag,descr,callp,snr");
+        CheckStr("visible fields reordered -> hidden one stays after its neighbour",
+            Keep("tag,descr,callp,snr", "callp,snr,tag"), "callp,snr,tag,descr");
+        CheckStr("hidden field first -> stays first",
+            Keep("descr,tag,callp", "callp,tag"), "descr,callp,tag");
+        CheckStr("neighbour unchecked -> hidden one goes after the next earlier field still there",
+            Keep("tag,callp,descr,snr", "tag,snr"), "tag,descr,snr");
+        CheckStr("two hidden fields keep their own order",
+            Keep("tag,descr,rankStr,snr", "tag,snr"), "tag,descr,rankStr,snr");
+        CheckStr("a hidden field that was not saved is not added",
+            Keep("tag,snr", "tag,snr"), "tag,snr");
+        CheckStr("a field that is not hidden and was unchecked stays out",
+            Keep("tag,callp,snr", "tag,snr"), "tag,snr");
+    }
+
+    // 2026-12-06 (operator): in Row Display Order and both sort tabs, an unchecked item keeps the
+    // place it was put in. The checked list (what Jimmy acts on) is never reordered.
+    static void CheckedListKeepsPlaceTests()
+    {
+        Console.WriteLine("\n── Checked lists: unchecked items keep their place ──");
+        string[] known = { "a", "b", "c", "d", "e" };
+        string Arr(string all, string chk) => string.Join(",", OrderedListMigration.ArrangeChecked(
+            all?.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
+            chk.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), known));
+
+        CheckStr("never saved -> checked first, rest in known order (as before)", Arr(null, "c,a"), "c,a,b,d,e");
+        CheckStr("unchecked item stays where it was put", Arr("b,a,c,d,e", "a,c"), "b,a,c,d,e");
+        CheckStr("checked order wins when the two disagree", Arr("a,b,c,d,e", "c,a"), "c,b,a,d,e");
+        CheckStr("checked item missing from the whole order goes after it", Arr("a,b", "e"), "a,b,e,c,d");
+        CheckStr("unknown ids dropped, case ignored, known spelling kept", Arr("B,zz,a", "A"), "b,a,c,d,e");
+        CheckStr("nothing checked -> whole order as saved", Arr("e,d,c,b,a", ""), "e,d,c,b,a");
+    }
+
+    // Measuring build 2026-12-06 (PerfStats): the kept-open poll's answers, and the half-hour turns.
+    static void PollWayTests()
+    {
+        Console.WriteLine("\n── Poll ways (measuring build) ──");
+        var same = WsjtxClient.ParseStreamAnswer("SAME");
+        Check("SAME -> nothing new", same.Same, true);
+        var snap = WsjtxClient.ParseStreamAnswer("SNAP 00ab {\"mycall\":\"K1ABC\"}");
+        Check("SNAP -> new snapshot", snap.Same, false);
+        CheckStr("SNAP -> its hash", snap.Hash, "00ab");
+        CheckStr("SNAP -> the JSON after it", "SNAP 00ab {\"mycall\":\"K1ABC\"}".Substring(snap.JsonStart), "{\"mycall\":\"K1ABC\"}");
+        foreach (var bad in new[] { null, "", "ERR snapshot serialize failed", "SNAP", "SNAP 00ab", "{\"a\":1}" })
+        {
+            bool threw = false;
+            try { WsjtxClient.ParseStreamAnswer(bad); } catch (Exception) { threw = true; }
+            Check($"unexpected answer '{bad}' -> throws (old way takes over)", threw, true);
+        }
+        Check("00:10 UTC -> old way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 0, 10, 0, DateTimeKind.Utc)), false);
+        Check("00:40 UTC -> new way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 0, 40, 0, DateTimeKind.Utc)), true);
+        Check("01:05 UTC -> old way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 1, 5, 0, DateTimeKind.Utc)), false);
+        string big = "SNAP 00ab {\"mycall\":\"K1ABC\",\"recentDecodes\":[\"" + new string('x', 3000) + "\",\"y\"],\"qso\":{\"a\":1,\"b\":2}}";
+        string parts = PerfStats.BiggestParts(big, 10, 2) ?? "";
+        Check("snapshot parts: the biggest first, with its item count", parts.Contains("biggest: recentDecodes 2.9 KB (2), "), true);
+        Check("snapshot parts: an object counts its fields", parts.Contains("qso 0.0 KB (2)"), true);
+        Check("snapshot parts: not JSON -> nothing", PerfStats.BiggestParts("SAME", 0, 3) == null, true);
+    }
+
+    // 2026-12-06: Open Spotting Network -- base calls as Nexus makes them, the Contact chance row
+    // text, the sort score, the OSN_SET command, and nothing at all while Show scores is off.
+    static void OpenSpottingTests()
+    {
+        Console.WriteLine("\n── Open Spotting Network ──");
+        bool takeWas = OpenSpotting.TakePart, showWas = OpenSpotting.ShowScores;
+        try
+        {
+            CheckStr("base call: plain", OpenSpotting.BaseCall("k1abc"), "K1ABC");
+            CheckStr("base call: prefix portable", OpenSpotting.BaseCall("KH8/W1AW"), "W1AW");
+            CheckStr("base call: suffix portable", OpenSpotting.BaseCall("W9XYZ/P"), "W9XYZ");
+            CheckStr("base call: area suffix", OpenSpotting.BaseCall("VA3LG/W2"), "VA3LG");
+            CheckStr("base call: hashed", OpenSpotting.BaseCall("<K1ABC>"), "K1ABC");
+            CheckStr("base call: no full part -> last of the longest", OpenSpotting.BaseCall("AB/CD"), "CD");
+
+            OpenSpotting.ShowScores = true;
+            OpenSpotting.ApplyScores(new[]
+            {
+                new DirectOsnScore { Call = "K1ABC", Band = "20m", P = 0.344 },
+                new DirectOsnScore { Call = "W1AW", Band = "20m", P = 0.9 },
+            });
+            CheckStr("row text rounds to a whole percent", OpenSpotting.RowText("K1ABC"), ", 34%");
+            CheckStr("row text by base call", OpenSpotting.RowText("KH8/W1AW"), ", 90%");
+            CheckStr("no score -> nothing in the row", OpenSpotting.RowText("N0NE"), "");
+            Check("sort: higher chance first", OpenSpotting.SortScore("W1AW") > OpenSpotting.SortScore("K1ABC"), true);
+            Check("sort: no score after every scored station", OpenSpotting.SortScore("N0NE") < OpenSpotting.SortScore("K1ABC"), true);
+
+            OpenSpotting.ShowScores = false;
+            CheckStr("Show scores off -> nothing in the row", OpenSpotting.RowText("K1ABC"), "");
+            Check("Show scores off -> sorting changes nothing", OpenSpotting.SortScore("W1AW") == OpenSpotting.SortScore("N0NE"), true);
+
+            CheckStr("command, both on", OpenSpotting.Command(true, true, "2.0.93+abc123"), "OSN_SET 1 1 2.0.93");
+            CheckStr("command, off", OpenSpotting.Command(false, false, null), "OSN_SET 0 0 0");
+
+            Check("sort id round trip", Controller.RankIdToMethod(Controller.MethodToRankId(WsjtxClient.RankMethods.SCORE_DECR), out var m)
+                && m == WsjtxClient.RankMethods.SCORE_DECR, true);
+            Check("'score' is a Stations Available field, unchecked by default",
+                RowDisplayOrderDlg.CallWaitingDefaultFields.Contains("score") && !RowDisplayOrderDlg.CallWaitingDefaultOrder.Contains("score"), true);
+            Check("'score' is a Raw Decodes field, unchecked by default",
+                RowDisplayOrderDlg.RawDecodeDefaultFields.Contains("score") && !RowDisplayOrderDlg.RawDecodeDefaultOrder.Contains("score"), true);
+        }
+        finally
+        {
+            OpenSpotting.ApplyScores(null);
+            OpenSpotting.TakePart = takeWas;
+            OpenSpotting.ShowScores = showWas;
+        }
+    }
+
     static void RowOrderDefaultsSyncTests()
     {
         Console.WriteLine("\n── Row-order defaults: every layer agrees ──");

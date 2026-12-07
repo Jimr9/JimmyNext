@@ -344,7 +344,9 @@ namespace WSJTX_Controller
         // recently spoke.
         private void SpeakNow(string text, AlertCue cue)
         {
+            long perfStart = PerfStats.Start();
             _speak(text, cue);
+            PerfStats.Add(PerfStats.Part.Speech, perfStart);
             _lastSpeechElapsedMs = _clock.ElapsedMilliseconds;
         }
 

@@ -94,7 +94,7 @@ namespace WSJTX_Controller
         };
         private static readonly string[] ListDisplayKeys =
         {
-            "rawNewestFirst", "rawMaxRows", "callWaitingRowOrder", "rawDecodeRowOrder", "spotWatchRowOrder",
+            "rawNewestFirst", "rawMaxRows", "callWaitingRowOrder", "rawDecodeRowOrder", "spotWatchRowOrder", "callWaitingRowOrderAll", "rawDecodeRowOrderAll", "spotWatchRowOrderAll",
             "spotWatchSortKey", "listFontSize", "listBackColor", "listForeColor", "listAltRowColor", "appTheme", "appTextPercent", "rowSpacing", "showUsState",
             "editLogRowOrder", "smartWindowRowOrder", "potaSpotsRowOrder", "dxSpotsRowOrder", "whoHearsMeRowOrder", "advCallLayout", "advShowTx1", "advShowTx2", "advShowRaw", "showSpotWatch",
             "keepTransmitListDuringTx", "moveFocusToStatusOnCallSelect",
@@ -108,8 +108,8 @@ namespace WSJTX_Controller
             "useAlertDirected", "alertDirecteds", "exceptCalls", "enableReplyDx", "enableReplyLocal", "replyOnlyDxcc",
             "autoReplyNewCq", "replyRR73", "useRR73", "skipGrid", "logEarly", "cqOnly", "cqGrid", "anyMsg", "newOnBand",
             "callCqDx", "callNonDirCq", "ignoreNonDx", "ignoreWeakSnr", "minSnr", "removeOnWeakSnr", "timeout",
-            "maxQueuedCalls", "maxCallQueueAgePeriods", "optimizeTx", "skipLevelPrompt", "rankMethod", "rankOrder",
-            "rankBeam", "categoryWeights", "callingPriorities", "rawPriorityTags", "otherStationRepliesBeforeYielding",
+            "maxQueuedCalls", "maxCallQueueAgePeriods", "optimizeTx", "skipLevelPrompt", "rankMethod", "rankOrder", "rankOrderAll",
+            "rankBeam", "categoryWeights", "callingPriorities", "callingPrioritiesAll", "rawPriorityTags", "otherStationRepliesBeforeYielding",
             "smartQsoStartEnabled", "smartStartSilencePeriods", "smartStartBusyQuietPeriods", "smartStartMaxStandbyRounds", "smartStartTimeLimitMinutes", "smartStartCallsBeforeSwitch", "smartModeStations",
             "txFreqMode", "freqStepHz", "offsetLoLimit", "offsetHiLimit",
             "usePskReporter",

@@ -22,12 +22,12 @@ namespace WSJTX_Controller
         {
             if (!upload)
             {
-                MessageBox.Show(owner, $"Support report saved:\n{zipPath}", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowSaved(owner, "Support report saved.", zipPath);
                 return true;
             }
             if (!SupportService.Available)
             {
-                MessageBox.Show(owner, SupportService.NotAvailable + $" Your report is saved:\n{zipPath}", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowSaved(owner, SupportService.NotAvailable, zipPath);
                 return false;
             }
             byte[] bytes;
@@ -44,16 +44,41 @@ namespace WSJTX_Controller
                 if (r.Ok)
                 {
                     try { SupportLocal.SenderName = name; SupportLocal.SenderEmail = email; } catch { }
-                    MessageBox.Show(owner,
-                        $"Support request sent.\n\nThe report is also saved on this computer:\n{zipPath}\n\n" +
-                        "Press Control C to copy this message.",
-                        Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    ShowSaved(owner, "Support request sent.", zipPath);
                     return true;
                 }
                 if (MessageBox.Show(owner,
                         $"The report was not sent: {r.Error}\n\nIt is saved on this computer:\n{zipPath}\n\nTry sending it again?",
                         Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Retry)
                     return false;
+            }
+        }
+
+        // The last screen (operator, 2026-12-07): the message, then where the report is saved in a
+        // read-only field the screen reader can read and Control+C can copy, then Close. Focus
+        // starts in that field with the location selected. Enter or Escape closes.
+        private static void ShowSaved(IWin32Window owner, string message, string zipPath)
+        {
+            using (var dlg = new Form
+            {
+                Text = Title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, ClientSize = new System.Drawing.Size(520, 140),
+                AccessibleDescription = message,
+            })
+            {
+                var msg = new Label { Text = message, Location = new System.Drawing.Point(12, 12), AutoSize = true, MaximumSize = new System.Drawing.Size(496, 0) };
+                var where = new Label { Text = "Saved on this computer:", Location = new System.Drawing.Point(12, 52), AutoSize = true };
+                var path = new TextBox
+                {
+                    ReadOnly = true, TabStop = true, TabIndex = 0, Text = zipPath,
+                    Location = new System.Drawing.Point(12, 72), Width = 496, AccessibleName = "Saved on this computer",
+                };
+                var close = new Button { Text = "Close", DialogResult = DialogResult.OK, TabIndex = 1, Location = new System.Drawing.Point(433, 104), Width = 75 };
+                dlg.Controls.AddRange(new Control[] { msg, where, path, close });
+                dlg.AcceptButton = close;
+                dlg.CancelButton = close;
+                dlg.Shown += (s, e) => { path.Focus(); path.SelectAll(); };
+                dlg.ShowDialog(owner);
             }
         }
     }

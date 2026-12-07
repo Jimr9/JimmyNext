@@ -195,6 +195,8 @@ namespace WSJTX_Controller
                 case WsjtxClient.RankMethods.DIST_INCR:   { int dist = d.EffectiveClassification().Distance; return dist < 0 ? dist : EarthDiameter - dist; }
                 case WsjtxClient.RankMethods.SNR_DECR:    return d.Snr;
                 case WsjtxClient.RankMethods.SNR_INCR:    return d.Snr * -1;
+                // Open Spotting Network chance, best first; no score after every scored station.
+                case WsjtxClient.RankMethods.SCORE_DECR:  return OpenSpotting.SortScore(d.Semantic?.From ?? d.DeCall());
                 default:                                  return 0;
             }
         }

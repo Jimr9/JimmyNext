@@ -93,6 +93,39 @@ namespace WSJTX_Controller
             return result;
         }
 
+        // The order a checked list is SHOWN in (operator, 2026-12-06: an unchecked item keeps the
+        // place it was put in). `allOrder` is the whole list as last saved, checked and unchecked;
+        // `checkedOrder` is the checked items, which drive Jimmy and are never reordered here:
+        // they fill the checked places of `allOrder` in their own order. Ids outside `knownIds`
+        // are dropped; a known id in neither list goes last, in `knownIds` order. With no
+        // `allOrder` (never saved) this is the checked items first, then the rest, as before.
+        // Case is ignored, and each id comes back spelled as in `knownIds`.
+        public static List<string> ArrangeChecked(IEnumerable<string> allOrder, IEnumerable<string> checkedOrder,
+            IReadOnlyList<string> knownIds)
+        {
+            var cmp = System.StringComparer.OrdinalIgnoreCase;
+            string Known(string id) => id == null ? null : knownIds.FirstOrDefault(k => cmp.Equals(k, id.Trim()));
+
+            var checkedList = new List<string>();
+            foreach (var id in checkedOrder ?? Enumerable.Empty<string>())
+            {
+                var k = Known(id);
+                if (k != null && !checkedList.Contains(k)) checkedList.Add(k);
+            }
+            var all = new List<string>();
+            foreach (var id in allOrder ?? Enumerable.Empty<string>())
+            {
+                var k = Known(id);
+                if (k != null && !all.Contains(k)) all.Add(k);
+            }
+            foreach (var k in checkedList) if (!all.Contains(k)) all.Add(k);
+            foreach (var k in knownIds) if (!all.Contains(k)) all.Add(k);
+
+            var checkedSet = new HashSet<string>(checkedList);
+            int next = 0;
+            return all.Select(k => checkedSet.Contains(k) ? checkedList[next++] : k).ToList();
+        }
+
         private static int IndexOf(IReadOnlyList<string> list, string value)
         {
             for (int i = 0; i < list.Count; i++) if (list[i] == value) return i;

@@ -64,6 +64,7 @@ namespace WSJTX_Controller
             ("Tag.DirCq",             "Dir CQ",                    "raw decodes tag: a directed CQ you want"),
             ("Tag.FoxHound",          "Possible F/H",              "raw decodes tag: possibly a Fox/Hound station"),
             ("Msg.TxHalted", "Tx halted", "Escape / Alt+H stopped transmitting"),
+            ("Msg.RawCleared", "Raw decodes cleared", "Alt+D in the Raw Decodes list emptied that list"),
             ("Msg.SmartModeStopped", "Smart Mode stopped", "Escape / Alt+H stopped Smart Mode"),
             ("Msg.SmartModeStoppedFor", "Smart Mode stopped, {Call}", "Escape / Alt+H stopped Smart Mode for a station"),
             ("Msg.SmartModeOff", "Smart Mode is off.", "Smart Mode status hotkey: the option is off"),
