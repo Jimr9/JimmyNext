@@ -26656,10 +26656,10 @@ static class JimmyTests
         CheckStr("nothing checked -> whole order as saved", Arr("e,d,c,b,a", ""), "e,d,c,b,a");
     }
 
-    // Measuring build 2026-12-06 (PerfStats): the kept-open poll's answers, and the half-hour turns.
+    // The kept-open poll's answers (2026-12-06).
     static void PollWayTests()
     {
-        Console.WriteLine("\n── Poll ways (measuring build) ──");
+        Console.WriteLine("\n── Poll ways ──");
         var same = WsjtxClient.ParseStreamAnswer("SAME");
         Check("SAME -> nothing new", same.Same, true);
         var snap = WsjtxClient.ParseStreamAnswer("SNAP 00ab {\"mycall\":\"K1ABC\"}");
@@ -26670,16 +26670,8 @@ static class JimmyTests
         {
             bool threw = false;
             try { WsjtxClient.ParseStreamAnswer(bad); } catch (Exception) { threw = true; }
-            Check($"unexpected answer '{bad}' -> throws (old way takes over)", threw, true);
+            Check($"unexpected answer '{bad}' -> throws (one-shot way takes over)", threw, true);
         }
-        Check("00:10 UTC -> old way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 0, 10, 0, DateTimeKind.Utc)), false);
-        Check("00:40 UTC -> new way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 0, 40, 0, DateTimeKind.Utc)), true);
-        Check("01:05 UTC -> old way", PerfStats.NewWayTurn(new DateTime(2026, 12, 6, 1, 5, 0, DateTimeKind.Utc)), false);
-        string big = "SNAP 00ab {\"mycall\":\"K1ABC\",\"recentDecodes\":[\"" + new string('x', 3000) + "\",\"y\"],\"qso\":{\"a\":1,\"b\":2}}";
-        string parts = PerfStats.BiggestParts(big, 10, 2) ?? "";
-        Check("snapshot parts: the biggest first, with its item count", parts.Contains("biggest: recentDecodes 2.9 KB (2), "), true);
-        Check("snapshot parts: an object counts its fields", parts.Contains("qso 0.0 KB (2)"), true);
-        Check("snapshot parts: not JSON -> nothing", PerfStats.BiggestParts("SAME", 0, 3) == null, true);
     }
 
     // 2026-12-06: Open Spotting Network -- base calls as Nexus makes them, the Contact chance row

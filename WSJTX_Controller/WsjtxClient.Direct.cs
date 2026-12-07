@@ -1050,18 +1050,13 @@ namespace WSJTX_Controller
                 string pollNote = null;
                 try
                 {
-                    // Measuring build (PerfStats): the old way or the kept-open new way, by the
-                    // clock's half hour. The new way only with the engine this session launched
-                    // (never a test stub), and never again this session once it failed while the
-                    // old way worked.
-                    bool newWay = !string.IsNullOrEmpty(_directExpectedSessionToken)
-                        && PerfStats.NewWayOffReason == null
-                        && PerfStats.NewWayTurn(DateTime.UtcNow);
-                    if (newWay != _pollLastWayNew)
-                    {
-                        _pollLastWayNew = newWay;
-                        pollNote = $"[DIRECT] SNAPSHOT poll now the {(newWay ? "new (kept-open)" : "old")} way";
-                    }
+                    // The kept-open poll (measured against the one-connection-per-poll way on
+                    // testers' computers, 2026-12-06/07: less work, nothing lost). Only with the
+                    // engine this session launched (never a test stub). If it fails while a
+                    // one-shot poll works, the one-shot way is used until the next engine
+                    // connection.
+                    if (_pollStreamOffEpoch != epoch) _pollStreamOffReason = null;
+                    bool newWay = !string.IsNullOrEmpty(_directExpectedSessionToken) && _pollStreamOffReason == null;
                     if (newWay)
                     {
                         string streamFail = null;
@@ -1075,8 +1070,9 @@ namespace WSJTX_Controller
                             snap = DirectPollOldWay(out failMessage);
                             if (snap != null)
                             {
-                                PerfStats.NewWayOffReason = streamFail ?? "no answer";
-                                pollNote = $"[DIRECT] SNAPSHOT poll: new way failed ({PerfStats.NewWayOffReason}), old way for the rest of this session";
+                                _pollStreamOffReason = streamFail ?? "no answer";
+                                _pollStreamOffEpoch = epoch;
+                                pollNote = $"[DIRECT] SNAPSHOT poll: kept-open way failed ({_pollStreamOffReason}), one-shot way until the next engine connection";
                             }
                         }
                     }
@@ -1201,19 +1197,16 @@ namespace WSJTX_Controller
                     // decode processing in the log.
                     DirectCheckSemanticEnvelopeContract(snap);
 
-                    long applyStart = PerfStats.Start();
                     DirectApplyStatus(snap);
                     DirectApplyDecodes(snap);
-                    PerfStats.Add(PerfStats.Part.Apply, applyStart);
-                    string perf = PerfStats.TakeSummaryIfDue(DateTime.UtcNow, snap.Pid);
-                    if (perf != null) DebugOutput($"{Time()} {perf}");
                 }));
             });
         }
 
-        // ── Measuring build, 2026-12-06 (PerfStats): the two poll ways. Both run only on the
-        //    single-flight poll task, so these fields have one user at a time.
-        private bool _pollLastWayNew;
+        // ── The two poll ways. Both run only on the single-flight poll task, so these fields
+        //    have one user at a time.
+        private string _pollStreamOffReason;
+        private int _pollStreamOffEpoch;
         private TcpClient _pollStreamClient;
         private System.IO.StreamReader _pollStreamReader;
         private System.Net.Sockets.NetworkStream _pollStream;
@@ -1221,28 +1214,22 @@ namespace WSJTX_Controller
         private string _pollStreamHash;
         private DirectSnapshot _pollStreamSnap;
 
-        // The old way, exactly as before: a new connection, the whole snapshot unpacked.
+        // The one-shot way: a new connection, the whole snapshot unpacked.
         private DirectSnapshot DirectPollOldWay(out string failMessage)
         {
             failMessage = null;
-            long wireStart = PerfStats.Start();
             string json = DirectSendCommand("SNAPSHOT");
-            PerfStats.Add(PerfStats.Part.Wire, wireStart);
             if (json == null || json.Length == 0 || json.StartsWith("ERR"))
             {
                 failMessage = "empty or ERR response";
                 return null;
             }
-            long parseStart = PerfStats.Start();
             var snap = JsonSerializer.Deserialize<DirectSnapshot>(json, DirectJsonOptions);
-            PerfStats.Add(PerfStats.Part.Parse, parseStart);
             if (snap == null)
             {
                 failMessage = "null snapshot";
                 return null;
             }
-            PerfStats.CountPoll(false, false, json.Length);
-            PerfStats.NoteSnapshot(json, 0);
             return snap;
         }
 
@@ -1274,26 +1261,19 @@ namespace WSJTX_Controller
                 byte[] hello = Encoding.UTF8.GetBytes("SNAPSHOT_STREAM\n");
                 stream.Write(hello, 0, hello.Length);
             }
-            long wireStart = PerfStats.Start();
             byte[] ask = Encoding.UTF8.GetBytes("SNAPSHOT " + _pollStreamHash + "\n");
             _pollStream.Write(ask, 0, ask.Length);
             string line = _pollStreamReader.ReadLine();
-            PerfStats.Add(PerfStats.Part.Wire, wireStart);
             var answer = ParseStreamAnswer(line);
             if (answer.Same)
             {
                 if (_pollStreamSnap == null) throw new System.IO.InvalidDataException("SAME before any snapshot");
-                PerfStats.CountPoll(true, true, line.Length + 1);
                 return _pollStreamSnap;
             }
-            long parseStart = PerfStats.Start();
             var snap = JsonSerializer.Deserialize<DirectSnapshot>(line.AsSpan(answer.JsonStart), DirectJsonOptions);
-            PerfStats.Add(PerfStats.Part.Parse, parseStart);
             if (snap == null) throw new System.IO.InvalidDataException("null snapshot");
             _pollStreamHash = answer.Hash;
             _pollStreamSnap = snap;
-            PerfStats.CountPoll(true, false, line.Length + 1);
-            PerfStats.NoteSnapshot(line, answer.JsonStart);
             return snap;
         }
 
@@ -3022,13 +3002,8 @@ namespace WSJTX_Controller
                 if (_listBatchDepth == 0)
                 {
                     if (_callQueueDirty) { _callQueueDirty = false; ShowQueue(); }
-                    if (_tx1DrawDirty || _tx2DrawDirty)
-                    {
-                        long perfStart = PerfStats.Start();   // measuring build: counted as "grid"
-                        if (_tx1DrawDirty) { _tx1DrawDirty = false; DrawTx1List(); }
-                        if (_tx2DrawDirty) { _tx2DrawDirty = false; DrawTx2List(); }
-                        PerfStats.Add(PerfStats.Part.Grid, perfStart);
-                    }
+                    if (_tx1DrawDirty) { _tx1DrawDirty = false; DrawTx1List(); }
+                    if (_tx2DrawDirty) { _tx2DrawDirty = false; DrawTx2List(); }
                     if (_rawDecodesDirty) { _rawDecodesDirty = false; ShowRawDecodes(); }
                 }
             }

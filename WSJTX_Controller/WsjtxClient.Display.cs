@@ -154,14 +154,6 @@ namespace WSJTX_Controller
         {
             // Inside a snapshot's decode pass: draw once when the pass ends (DirectApplyDecodes).
             if (_listBatchDepth > 0) { _callQueueDirty = true; return; }
-            long perfStart = PerfStats.Start();
-            try { ShowQueueBody(); }
-            finally { PerfStats.Add(PerfStats.Part.Queue, perfStart); }
-        }
-
-        // Measuring build (PerfStats): the body, timed by the wrapper above.
-        private void ShowQueueBody()
-        {
             int q = callQueue.Count;
             bool callInProgInQueue = callInProg != null && callQueue.Contains(callInProg);
             int displayQ = callInProgInQueue ? q - 1 : q;
@@ -227,14 +219,6 @@ namespace WSJTX_Controller
         }
 
         internal void ShowAdvancedQueue(bool? evenSide = null)
-        {
-            long perfStart = PerfStats.Start();
-            try { ShowAdvancedQueueBody(evenSide); }
-            finally { PerfStats.Add(PerfStats.Part.Grid, perfStart); }
-        }
-
-        // Measuring build (PerfStats): the body, timed by the wrapper above.
-        private void ShowAdvancedQueueBody(bool? evenSide)
         {
             // evenSide==true  → only TX1 (even) snapshot is rebuilt (AddCall for TX1).
             // evenSide==false → only TX2 (odd)  snapshot is rebuilt (AddCall for TX2).
@@ -500,14 +484,6 @@ namespace WSJTX_Controller
         {
             // Inside a snapshot's decode pass: draw once when the pass ends (DirectApplyDecodes).
             if (_listBatchDepth > 0) { _rawDecodesDirty = true; return; }
-            long perfStart = PerfStats.Start();
-            try { ShowRawDecodesBody(); }
-            finally { PerfStats.Add(PerfStats.Part.Raw, perfStart); }
-        }
-
-        // Measuring build (PerfStats): the body, timed by the wrapper above.
-        private void ShowRawDecodesBody()
-        {
             var items = new List<string>();
             // Parallel to items; a decode's callsign alone isn't a unique-enough identity here
             // (the same station can appear in several rows -- CQ, reply, report, ...), so the
@@ -1129,14 +1105,6 @@ namespace WSJTX_Controller
         private bool _statusForegroundLast;
 
         private void ShowStatus()
-        {
-            long perfStart = PerfStats.Start();
-            try { ShowStatusBody(); }
-            finally { PerfStats.Add(PerfStats.Part.Status, perfStart); }
-        }
-
-        // Measuring build (PerfStats): the body, timed by the wrapper above.
-        private void ShowStatusBody()
         {
             _clauseTextsThisRender.Clear();
             if (loggedCall == null && _loggedCarry.call != null && _loggedCarry.poll == _directPollSeq)
