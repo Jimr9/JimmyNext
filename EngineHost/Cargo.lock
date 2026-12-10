@@ -1452,8 +1452,8 @@ dependencies = [
 
 [[package]]
 name = "osn-outcome"
-version = "0.1.0"
-source = "git+https://github.com/kd9taw/open-spotting-network?rev=38de3056b31a12f04a9c13e98a4adb483eee38c2#38de3056b31a12f04a9c13e98a4adb483eee38c2"
+version = "0.2.1"
+source = "git+https://github.com/kd9taw/open-spotting-network?rev=efc1e425c61da7d6bec84aedcec02bd1fa68d0a9#efc1e425c61da7d6bec84aedcec02bd1fa68d0a9"
 dependencies = [
  "serde",
 ]

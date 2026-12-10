@@ -6,7 +6,17 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-06 (operator's request): pinned PRE-RELEASE v1.26.0-beta.6 (2026-12-06, an
+# TESTER BUILD 2026-12-09 (operator's request): pinned PRE-RELEASE v1.26.0-beta.8 (2026-12-09, an
+# ANNOTATED tag, object 0199295f, commit 078dc50b) from v1.26.0-beta.6, skipping beta.7: #583 (the
+# first slow FT8 decode after start, a band/mode change or a preset pick no longer steps the
+# preset down; a stepped preset comes back once decodes are on time), PSK Reporter spot times
+# (#591), CAT-loss diagnostic lines (#632), and the Open Spotting Network's consent rule (nothing
+# leaves until OsnSettings.consented; EngineHost sets it when the operator ticks a switch in
+# Jimmy's Options), per band+mode scores, 429 Retry-After and no redirects (osn_host.rs follows
+# src-tauri/src/osn.rs at beta.8). Nine patches, same payload, all apply by offset (settings hunk
+# 2 checked: Settings' Default; service test hunk fuzz 1 lands inside mod tests). Move to v1.26.1
+# stable when it ships. Rollback: commit 4626437 (beta.6).
+# Was: TESTER BUILD 2026-12-06 (operator's request): pinned PRE-RELEASE v1.26.0-beta.6 (2026-12-06, an
 # ANNOTATED tag, object 0c8ae911, commit edc2c5df) from v1.26.0-beta.5, for FT8/FT4 contest logging
 # (#625: signal reports and the on-air frequency logged, a double-clicked caller worked in the
 # contest) and the Open Spotting Network client (tempo-app osn*, both switches off by default; the
@@ -101,10 +111,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.0-beta.6
-NEXUS_COMMIT=edc2c5df85179f07715f499f472a9f7f1cca039a
+NEXUS_TAG=v1.26.0-beta.8
+NEXUS_COMMIT=078dc50bd8c885cc8236e3e85cd872da24a797d6
 
-# DISPOSITION: 2026-12-06 -- pinned AT pre-release v1.26.0-beta.6 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-06 -- pinned AT pre-release v1.26.0-beta.6 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-05 -- pinned AT pre-release v1.26.0-beta.5 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-04 -- pinned AT pre-release v1.26.0-beta.4 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-02 -- pinned AT pre-release v1.26.0-beta.3 for a tester build (operator asked), nothing from main.

@@ -276,6 +276,17 @@ namespace WSJTX_Controller
                 Template = "Decoding running late.{Change}",
             },
 
+            // 2026-12-09 (KC1QXL / KO3B): the station signed off before any signal report was
+            // exchanged. Nexus sends its 73 and does not log such a contact; Jimmy says so once.
+            [NotificationEventType.QsoNotLoggedNoReport] = new NotificationPolicy
+            {
+                Enabled = true,
+                Priority = NotificationPriority.Normal,
+                RepeatSeconds = 0,
+                ThrottleMilliseconds = 0,
+                Template = "{Callsign} signed off with no report; not logged.",
+            },
+
             // Added 2026-09-02 (2.0.58): the rig's CAT link going down, as its own typed event
             // instead of a generic ErrorWarningEvent carrying Nexus/Hamlib's raw cat_detail
             // ("RPRT -20", escaped newlines, rigctld backend wording) straight into speech.
@@ -578,6 +589,7 @@ namespace WSJTX_Controller
             [NotificationEventType.RadioCatLost] = "Radio CAT link lost",
             [NotificationEventType.TransmitOffCat] = "Transmit off after CAT loss",
             [NotificationEventType.DecoderSteppedDown] = "JTDX decoder slowed down",
+            [NotificationEventType.QsoNotLoggedNoReport] = "QSO ended with no report, not logged",
             [NotificationEventType.AutoTxResume] = "Automatic transmit resume",
             [NotificationEventType.SpaceWeatherStormWatch] = "Geomagnetic storm watch",
             [NotificationEventType.SpaceWeatherFlare] = "Solar flare",

@@ -2026,6 +2026,7 @@ static class JimmyTests
         DirectRr73BeforeRogerDecodeHoldsCallInProgTests();
         DirectDecodeNormalizationTests();
         DirectFailedWriteRetryIsBoundedTests();
+        ReportlessSignoffNotLoggedTests();
         StartupStatusMessageTests();
         OptionsDlgConstructionTests();
         AudioTuningHotkeyTests();
@@ -4880,6 +4881,64 @@ static class JimmyTests
             EndTestNexusLog(nexusDir);
             try { File.Delete(goodDb); } catch { }
             try { Directory.Delete(badDir, true); } catch { }
+        }
+    }
+
+    // ── KC1QXL / KO3B, 2026-12-08: we sent only our grid, the POTA activator went straight to
+    // RR73, Nexus sent its 73 and called the contact done. No report either way: not logged (as
+    // Nexus, operator 2026-12-09), and said once instead of ending in silence. ──
+    static void ReportlessSignoffNotLoggedTests()
+    {
+        Console.WriteLine("\n── Sign-off with no report exchanged: not logged, said once ──");
+        string db = Path.Combine(Path.GetTempPath(), "JimmyTest_NoRpt_" + Guid.NewGuid().ToString("N") + ".db");
+        string prev = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        string nexusDir = UseTestNexusLog();
+        const string myCall = "KB0UZT", myGrid = "FN42", dx = "KO3B";
+        try
+        {
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", db);
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
+            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            var wc = new WsjtxClient(ctrl, 2238, false, false, WsjtxClient.TxModes.LISTEN);
+            var notify = new FakeNotificationDelivery();
+            wc.Notify = NewTestNotificationCenter(new NotificationSettings(), notify);
+            wc.TestSetDirectConnected(true);
+            wc.TestSetMode("FT8");
+
+            wc.callInProg = dx;
+            wc.allCallDict[dx] = new System.Collections.Generic.List<EnqueueDecodeMessage>
+            {
+                new EnqueueDecodeMessage
+                {
+                    Message = $"CQ POTA {dx} DN70", Snr = -5,
+                    RxDate = DateTime.UtcNow.Date, SinceMidnight = DateTime.UtcNow.TimeOfDay,
+                },
+            };
+            wc.TestApplyDirectSnapshot(myCall, myGrid, ParseDirectSnapshot(@"{
+                ""mycall"": """ + myCall + @""", ""mygrid"": """ + myGrid + @""",
+                ""radio"": { ""dialMhz"": 14.074, ""transmitting"": true, ""slot"": 9100 },
+                ""recentDecodes"": [],
+                ""qso"": { ""state"": ""done"", ""dxcall"": """ + dx + @""", ""txNow"": """ + dx + " " + myCall + @" 73"" }
+            }"));
+
+            Check("not logged (no report either way, as Nexus)", wc.logList.Contains(dx), false);
+            Check("contact ended", wc.callInProg == null, true);
+            Check("said once: signed off with no report; not logged",
+                notify.AllText.Count(t => t.Contains("signed off with no report; not logged")) == 1, true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  ReportlessSignoffNotLoggedTests threw: {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+            failed++;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prev);
+            EndTestNexusLog(nexusDir);
+            try { File.Delete(db); } catch { }
         }
     }
 

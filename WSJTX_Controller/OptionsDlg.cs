@@ -637,9 +637,12 @@ namespace WSJTX_Controller
             {
                 Text           = "Take part in the Open Spotting Network",
                 AccessibleName = "Take part in the Open Spotting Network",
-                AccessibleDescription = "About once a minute sends your call, 4-character grid, band, mode and the calls you decode, "
-                                      + "and how each call you make ends, with your power. FT8 and FT4 only, never during a contest. "
-                                      + "No audio, logbook or exact location.",
+                // Nexus 1.26 beta 7+: ticking this is the consent Nexus asks for before anything is
+                // sent, so it names what is sent and what is published (2026-12-09).
+                AccessibleDescription = "About once a minute sends your call, 4-character grid, band, mode and the calls you decode "
+                                      + "with how strongly you hear them, and how each call you make ends, with your power. "
+                                      + "Your calls are published with a number in place of your callsign. "
+                                      + "FT8 and FT4 only, never during a contest. No audio, logbook or exact location.",
                 AutoSize       = true,
                 Location       = new System.Drawing.Point(10, 380),
                 TabIndex       = 14,
@@ -4331,6 +4334,7 @@ namespace WSJTX_Controller
                 NotificationEventType.RadioCatRecovered,
                 NotificationEventType.TransmitOffCat,
                 NotificationEventType.DecoderSteppedDown,
+                NotificationEventType.QsoNotLoggedNoReport,
                 NotificationEventType.ClockOutOfSync,
                 NotificationEventType.ClockSynced,
                 NotificationEventType.AutoTxResume,

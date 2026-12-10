@@ -2779,6 +2779,20 @@ namespace WSJTX_Controller
                         Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, $"QSO with {callInProg} still not saved",
                             "the local logbook write kept failing -- this contact was not recorded"));
                     string justWorkedCall = callInProg;
+                    // 2026-12-09 (KC1QXL / KO3B): the station signed off (RR73/RRR/73) to our
+                    // grid call before any report was exchanged. Nexus's sequencer calls that
+                    // done and sends its 73, and Nexus does not log it -- neither does Jimmy
+                    // (operator, 2026-12-09). It used to end here in silence; say it once.
+                    if (!onRecord && !writeFailedForThisCall
+                        && snap.Qso != null
+                        && string.Equals(snap.Qso.State, "done", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(snap.Qso.Dxcall, justWorkedCall, StringComparison.OrdinalIgnoreCase)
+                        && !sentReportList.Contains(justWorkedCall)
+                        && !RecdReport(justWorkedCall) && !RecdRogerReport(justWorkedCall))
+                    {
+                        DebugOutput($"{Time()} [DIRECT] '{justWorkedCall}' signed off with no report exchanged -- not logged (as Nexus)");
+                        Notify?.Publish(new QsoNotLoggedNoReportEvent(SC(justWorkedCall)));
+                    }
                     // Enter "Finishing" ONLY for a genuine, logged completion (onRecord) -- NOT
                     // for an abandoned-unsaved write-fail QSO or a partial exchange with nothing
                     // to log, which also reach this else. While set, the runaway backstop below

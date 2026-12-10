@@ -123,11 +123,18 @@ impl LiveFeedsCache {
                 let topics = propagation::pskr_mqtt_topics(&cache.mycall);
                 let topic_refs: Vec<&str> = topics.iter().map(|s| s.as_str()).collect();
                 static PSKR_STOP: AtomicBool = AtomicBool::new(false);
+                // Nexus 1.26 beta 8: a station that hears itself matches both filters and the
+                // broker sends that report twice -- counted once, as Nexus does.
+                let mut seen = propagation::PskrSeenReports::new();
+                let mut refusal_logged = false;
                 tempo_net::mqtt::subscribe(
                     PSKR_MQTT_ADDR,
                     &format!("jimmy-{}", cache.mycall),
                     &topic_refs,
                     |topic, payload| {
+                        if !seen.first_sighting(payload, now_unix()) {
+                            return;
+                        }
                         if let Some(spot) =
                             propagation::parse_pskr_mqtt_payload(topic, payload, now_unix())
                         {
@@ -138,6 +145,13 @@ impl LiveFeedsCache {
                             if let Ok(mut t) = cache.pskr_last_event.write() {
                                 *t = Some(Instant::now());
                             }
+                        }
+                    },
+                    // Beta 8: each session's SUBACK -- the broker refusing a topic is logged once.
+                    |refused, asked| {
+                        if refused > 0 && !refusal_logged {
+                            refusal_logged = true;
+                            eprintln!("[pskr] the PSK Reporter broker refused {refused} of {asked} topics");
                         }
                     },
                     &PSKR_STOP,

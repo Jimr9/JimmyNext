@@ -1,7 +1,7 @@
-//! The Open Spotting Network for Jimmy Next (2026-12-06, Nexus 1.26.0-beta.6).
+//! The Open Spotting Network for Jimmy Next (2026-12-06, Nexus 1.26.0-beta.6; beta.8 2026-12-09).
 //!
 //! Nexus's own client runs here the way the Nexus desktop runs it (src-tauri/src/osn.rs at
-//! v1.26.0-beta.6): every decision is `tempo_app::osn`'s, `osn_outbox`'s and `osn_outcome`'s --
+//! v1.26.0-beta.8): every decision is `tempo_app::osn`'s, `osn_outbox`'s and `osn_outcome`'s --
 //! what is sent, when, the four-character locator only, the pause while a contest runs, the
 //! back-off when the network is down. This module only carries them out: two threads and the HTTP.
 //!
@@ -82,6 +82,9 @@ impl Http {
                 reqwest::blocking::Client::builder()
                     .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
                     .user_agent(self.user_agent.clone())
+                    // Beta 8: follow no redirect -- a redirect could only send the call and
+                    // locator elsewhere, or over plain http; it comes back as a refusal.
+                    .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .map_err(|e| e.to_string())
             })
@@ -100,10 +103,31 @@ impl Poster for Http {
             .send()
             .map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| retry_after_s(v, now()))
+            .filter(|_| status == 429);
         let body =
             propagation::live::body::read_capped(resp, REPLY_CAP, "Open Spotting Network server")?;
-        Ok(Reply { status, body })
+        Ok(Reply {
+            status,
+            body,
+            retry_after,
+        })
     }
+}
+
+/// A `Retry-After` value as seconds from `now` (Nexus's `retry_after_s`, beta.8): its seconds
+/// form, or an HTTP date (one already gone by is no wait). `None` for anything else.
+fn retry_after_s(value: &str, now: u64) -> Option<u64> {
+    let value = value.trim();
+    if let Ok(s) = value.parse::<u64>() {
+        return Some(s);
+    }
+    let at = propagation::arrival::parse_http_date(value)?;
+    Some(u64::try_from(at).unwrap_or(0).saturating_sub(now))
 }
 
 /// What the client needs from the engine now (Nexus's `context`). Paused while a contest runs.
@@ -182,15 +206,15 @@ fn log_changes(osn: &Mutex<Osn>) {
 }
 
 /// The scores Jimmy may show now (`Osn::shown_scores`: empty unless "Show scores" is on, never a
-/// score the server said to hide or one past its time), on `band` only, for the snapshot. `[]`
-/// before [`start`].
-pub fn scores_json(band: &str) -> serde_json::Value {
+/// score the server said to hide or one past its time), on `band` and `mode` only (beta.8 holds
+/// a score for its band and mode), for the snapshot. `[]` before [`start`].
+pub fn scores_json(band: &str, mode: &str) -> serde_json::Value {
     match SHARED.get() {
         Some(osn) => {
             let shown: Vec<_> = lock(osn)
                 .shown_scores(now())
                 .into_iter()
-                .filter(|s| s.band.eq_ignore_ascii_case(band.trim()))
+                .filter(|s| s.band.eq_ignore_ascii_case(band.trim()) && s.mode.eq_ignore_ascii_case(mode.trim()))
                 .collect();
             serde_json::to_value(shown).unwrap_or(serde_json::Value::Array(Vec::new()))
         }
@@ -203,7 +227,14 @@ pub fn scores_json(band: &str) -> serde_json::Value {
 pub fn view_json() -> serde_json::Value {
     let (status, sent, outbox) = match (SHARED.get(), OUTBOX.get()) {
         (Some(osn), Some(outbox)) => {
-            let status = lock(osn).status_line().to_string();
+            let o = lock(osn);
+            // Beta.8: while nothing is sent because the network does not take the callsign,
+            // say so in place of the last status (Nexus's screen does the same).
+            let status = match o.stopped_for() {
+                Some(call) => format!("Not sending: the Open Spotting Network does not take the callsign {call}."),
+                None => o.status_line().to_string(),
+            };
+            drop(o);
             (status, outbox.counted_sent(), outbox.contents())
         }
         _ => (String::new(), 0, String::new()),
@@ -232,9 +263,20 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_is_read_in_both_forms() {
+        assert_eq!(retry_after_s("120", 1000), Some(120));
+        assert_eq!(retry_after_s(" 0 ", 1000), Some(0));
+        assert_eq!(retry_after_s("Thu, 01 Jan 1970 00:20:00 GMT", 1000), Some(200));
+        assert_eq!(retry_after_s("Thu, 01 Jan 1970 00:10:00 GMT", 1000), Some(0));
+        for bad in ["", "-5", "soon", "1.5"] {
+            assert_eq!(retry_after_s(bad, 1000), None, "{bad:?}");
+        }
+    }
+
+    #[test]
     fn nothing_before_start() {
         // Never started in this test process: no scores, an empty view, nothing to delete.
-        assert_eq!(scores_json("20m"), serde_json::Value::Array(Vec::new()));
+        assert_eq!(scores_json("20m", "FT8"), serde_json::Value::Array(Vec::new()));
         assert_eq!(view_json()["countedSent"], 0);
         assert!(delete_unsent().is_ok());
     }

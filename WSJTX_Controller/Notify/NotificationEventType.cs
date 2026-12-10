@@ -63,6 +63,9 @@ namespace WSJTX_Controller
         // Nexus 1.25 (2026-11-20): a JTDX decode ran too long for a reply, so Nexus runs the
         // decoder one preset lower for the session (or says it is already at Easy).
         DecoderSteppedDown,
+        // 2026-12-09 (KC1QXL / KO3B): the station we were calling signed off (RR73, RRR or 73)
+        // with no signal report exchanged, so the QSO ended and was not logged -- as Nexus does.
+        QsoNotLoggedNoReport,
 
         // Added 2026-09-04: Jimmy's transmit was resumed automatically (the native engine's
         // own "wait and reply" cooperation resuming a stalled QSO after the other station

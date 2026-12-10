@@ -785,6 +785,20 @@ namespace WSJTX_Controller
         };
     }
 
+    // 2026-12-09 (KC1QXL / KO3B): the station we were calling signed off (RR73/RRR/73) before
+    // any signal report was exchanged; the contact ended and was not logged, as Nexus does.
+    public sealed class QsoNotLoggedNoReportEvent : INotificationEvent
+    {
+        public string Callsign { get; }
+        public QsoNotLoggedNoReportEvent(string callsign) { Callsign = callsign ?? ""; }
+        public NotificationEventType EventType => NotificationEventType.QsoNotLoggedNoReport;
+        public string DedupKey => Callsign;
+        public IReadOnlyDictionary<string, string> ToTokens() => new Dictionary<string, string>
+        {
+            ["Callsign"] = Callsign,
+        };
+    }
+
     // The rig's CAT link going down. Its own type (not ErrorWarningEvent) so the default
     // announcement is concise, generic operator wording -- Nexus/Hamlib's raw cat_detail
     // ("RPRT -20", escaped newline data, rigctld/backend phrasing) never reaches speech through

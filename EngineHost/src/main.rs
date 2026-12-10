@@ -1742,7 +1742,12 @@ fn handle_control_connection(
                     {
                         let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
                         let mut s = eng.settings().clone();
-                        s.osn = tempo_app::settings::OsnSettings { take_part, show_scores };
+                        // Nexus 1.26 beta 7+: nothing leaves until the operator has consented
+                        // on a screen that shows what is sent. Jimmy's tick box in Options >
+                        // General (its description says what is sent) is that screen, so a
+                        // switch turned on there is the consent; it is never withdrawn here.
+                        let consented = s.osn.consented || take_part || show_scores;
+                        s.osn = tempo_app::settings::OsnSettings { take_part, show_scores, consented };
                         eng.apply_settings(s);
                     }
                     if take_part || show_scores {
@@ -2626,7 +2631,7 @@ fn snapshot_line(
     // ability to report state down with it.
     // split_provenance is read under the SAME lock as the snapshot, so its flags line up
     // with this snapshot's recent_decodes rows (built 1:1, in order, from last_decodes).
-    let (mut snap, special_op, mut split_provenance, counted, all_txt, band) = {
+    let (mut snap, special_op, mut split_provenance, counted, all_txt, band, mode) = {
         let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
         // Nexus-owned logbook only (logbook_host.rs): Nexus's own resend of a change the
         // disk refused for a reason that can pass -- where the Nexus desktop makes the same
@@ -2643,6 +2648,7 @@ fn snapshot_line(
             // written after it is released so the poll never waits on the disk.
             eng.take_all_txt_pending(),
             eng.settings().band.clone(),
+            eng.tier().label().to_string(),
         )
     };
     flush_all_txt(&all_txt);
@@ -2742,8 +2748,9 @@ fn snapshot_line(
             // or not) until transmit is turned on again. See cat_tx_off.
             obj.insert("catTxOff".to_string(), serde_json::Value::Bool(cat_tx_off(&snap.radio.cat_detail)));
             // Open Spotting Network scores Jimmy may show ([] unless Show scores is on), on
-            // the engine's band only: {call (base call), band, p (0..1), until}. osn_host.rs.
-            obj.insert("osnScores".to_string(), osn_host::scores_json(&band));
+            // the engine's band and mode only (beta.8: a score is held for its band AND mode):
+            // {call (base call), band, mode, p (0..1), until}. osn_host.rs.
+            obj.insert("osnScores".to_string(), osn_host::scores_json(&band, &mode));
             // Nexus's OWN base call of the engine's QSO partner (`message::base_call`:
             // "VA3LG/W2" -> "VA3LG", "KH8/W1AW" -> "W1AW"), so Jimmy can tell that the
             // station it started the contact with is the engine's partner under a

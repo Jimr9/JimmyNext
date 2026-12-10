@@ -467,7 +467,7 @@ namespace WSJTX_Controller
             {
                 _smartStart.ObserveDecode(enq, evenSlot, myCall);
                 if (_smartStart.AwaitingEngagement)
-                    ServiceSmartStartAwaitingEngagement();
+                    ServiceSmartStartAwaitingEngagement(enq);
                 else if (_smartStart.ConsumeEngagedWhileWaiting())
                     HandOffSmartStartWhileWaiting(enq);
                 // A station whose turn is used up waits for the end of the pass, so one free in
@@ -797,13 +797,19 @@ namespace WSJTX_Controller
         //     sequencer already owns callInProg, so Smart Start just gets out of the way, OR
         //   * fresh activity shows the target working (or being worked by) another station
         //     before it answered us -> yield our call and stay armed for the same target.
-        private void ServiceSmartStartAwaitingEngagement()
+        private void ServiceSmartStartAwaitingEngagement(EnqueueDecodeMessage enq)
         {
             if (_smartStart.EngagedUs)
             {
                 string target = _smartStart.TargetCall;
                 DebugOutput($"{Time()} [SMART] {target} answered our call -- Smart Start done; normal QSO sequencing owns it");
-                Notify?.Publish(new SmartStartEngagedEvent(SC(target), _smartStart.ArmGeneration, _smartStart.AdvanceStateSeq()));
+                // 2026-12-09 (KC1QXL / KO3B): an answer that is already a sign-off (RR73/RRR/73)
+                // with no report sent to them is not the start of a QSO but its end, unlogged --
+                // "answered you; normal QSO" was wrong. QsoNotLoggedNoReport says what happened.
+                if (IsReportlessSignoffToUs(enq, target))
+                    DebugOutput($"{spacer}[SMART] {target}'s answer is a sign-off with no report exchanged -- no takeover announcement");
+                else
+                    Notify?.Publish(new SmartStartEngagedEvent(SC(target), _smartStart.ArmGeneration, _smartStart.AdvanceStateSeq()));
                 // Decision (2026-09-07): the target has actually engaged us, so the normal QSO
                 // sequencer now owns the contact. A Station Watch the operator set on this SAME
                 // call stops here too, so routine QSO speech takes over cleanly -- matching the
@@ -817,6 +823,20 @@ namespace WSJTX_Controller
             }
             if (_smartStart.BusyWithOther)
                 YieldSmartStartToOtherQso();
+        }
+
+        // The target's decode to us is a sign-off (RR73/RRR/73) and no report has gone either
+        // way: Nexus finishes such a contact with one 73 and does not log it (2026-12-09).
+        private bool IsReportlessSignoffToUs(EnqueueDecodeMessage enq, string target)
+        {
+            if (enq == null || string.IsNullOrEmpty(target)) return false;
+            var sem = enq.EffectiveSemantic(myCall);
+            return sem != null
+                && string.Equals(sem.From, target, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(sem.To, myCall, StringComparison.OrdinalIgnoreCase)
+                && (sem.IsRr73 || sem.IsRrr || sem.Is73)
+                && !sentReportList.Contains(target)
+                && !RecdReport(target) && !RecdRogerReport(target);
         }
 
         // Remember that THIS contact originated under Smart Start, just before the monitor is

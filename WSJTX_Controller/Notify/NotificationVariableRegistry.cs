@@ -266,6 +266,10 @@ namespace WSJTX_Controller
             {
                 new NotificationVariable("Change", "\" JTDX preset now Keen until it keeps up.\" (the preset now running; \"until it keeps up\" left off under Custom), or \" Already at Easy.\""),
             },
+            [NotificationEventType.QsoNotLoggedNoReport] = new List<NotificationVariable>
+            {
+                new NotificationVariable("Callsign", "The station that signed off."),
+            },
             [NotificationEventType.TransmitOffCat] = new List<NotificationVariable>
             {
                 new NotificationVariable("HowToResume", "\"Press <your Transmit On key> to transmit again.\", or the Transmit on button when no key is assigned."),
