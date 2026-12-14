@@ -110,7 +110,7 @@ namespace WSJTX_Controller
             "callCqDx", "callNonDirCq", "ignoreNonDx", "ignoreWeakSnr", "minSnr", "removeOnWeakSnr", "timeout",
             "maxQueuedCalls", "maxCallQueueAgePeriods", "optimizeTx", "skipLevelPrompt", "rankMethod", "rankOrder", "rankOrderAll",
             "rankBeam", "categoryWeights", "callingPriorities", "callingPrioritiesAll", "rawPriorityTags", "otherStationRepliesBeforeYielding",
-            "smartQsoStartEnabled", "smartStartSilencePeriods", "smartStartBusyQuietPeriods", "smartStartMaxStandbyRounds", "smartStartTimeLimitMinutes", "smartStartCallsBeforeSwitch", "smartModeStations",
+            "smartQsoStartEnabled", "smartStartSilencePeriods", "smartStartBusyQuietPeriods", "smartStartMaxStandbyRounds", "smartStartTimeLimitMinutes", "smartStartCallsBeforeSwitch", "smartModeStations", "smartStartAnnounceAttempts", "smartStartAnnounceEvery", "smartModeForCqPicks",
             "txFreqMode", "freqStepHz", "offsetLoLimit", "offsetHiLimit",
             "usePskReporter",
         };

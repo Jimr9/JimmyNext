@@ -365,6 +365,13 @@ namespace WSJTX_Controller
                 && TargetMonitor.IsSelectionDecodeFresh(dmsg, mode, DateTime.UtcNow))
                 return false;
 
+            return CaptureIntoSmartMode(call, dmsg);
+        }
+
+        // Puts a picked station on Smart Mode (the one worked, or its waiting list). Always true:
+        // the pick is Smart Mode's now, even when a full list refuses it (that says so).
+        private bool CaptureIntoSmartMode(string call, EnqueueDecodeMessage dmsg)
+        {
             _smartStart.SilenceThreshold = ctrl.smartStartSilencePeriods;
             _smartStart.BusySilenceThreshold = ctrl.smartStartBusyQuietPeriods;
 
@@ -437,7 +444,10 @@ namespace WSJTX_Controller
             if (SmartStationCount > 0 && SmartModeMaxStations > 1)
             {
                 if (SmartStationCount >= SmartModeMaxStations)
+                {
+                    Sounds?.PlaySoundEvent(ctrl.soundEnabled_SmartListFull, ctrl.soundFile_SmartListFull);
                     return Wording.Fill("Msg.SmartListFull", ("Call", SC(call)), ("Count", SmartStationCount.ToString()));
+                }
                 AddSmartStation(call, seed);
                 return null;
             }
@@ -455,6 +465,79 @@ namespace WSJTX_Controller
             return null;
         }
 
+        // ── Calling CQ: picks wait in Smart Mode (operator, 2026-12-12, KF4CCG + KC1QXL) ────────
+        // Options > Transmit > Smart Mode "Calling CQ: stations I pick during a QSO wait in Smart
+        // Mode". While calling CQ with it ticked, a station picked during a QSO goes on Smart
+        // Mode's list instead of replacing that QSO (a second pick used to drop the first: KG9UZM
+        // left after one report). A listed station that calls us meanwhile is kept, not dropped,
+        // and its newest call to us is answered when the QSO ends. A pick with no QSO going is
+        // answered at once, as before; unticked, or not calling CQ, nothing changes.
+        private bool HoldPicksForCq => ctrl.smartModeForCqPicks && txMode == TxModes.CALL_CQ;
+
+        // Listed stations that called us during another QSO, with their newest call to us.
+        private readonly Dictionary<TargetMonitor, EnqueueDecodeMessage> _cqCallersHeld = new Dictionary<TargetMonitor, EnqueueDecodeMessage>();
+
+        private TargetMonitor SmartMonitorFor(string call)
+        {
+            if (_smartStart.IsActive && string.Equals(_smartStart.TargetCall, call, StringComparison.OrdinalIgnoreCase)) return _smartStart;
+            return _smartMore.FirstOrDefault(m => m.IsActive && string.Equals(m.TargetCall, call, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // The operator's pick (Enter, Space, double-click -- never Alt+N's own choice) while
+        // calling CQ during a QSO with another station: Smart Mode takes it. False: handled as before.
+        private bool TryQueueCqPick(string call, EnqueueDecodeMessage dmsg)
+        {
+            if (!HoldPicksForCq || string.IsNullOrEmpty(call) || dmsg == null) return false;
+            if (callInProg == null || string.Equals(callInProg, call, StringComparison.OrdinalIgnoreCase)) return false;
+            DebugOutput($"{Time()} [SMART] calling CQ: {call} picked during the QSO with {callInProg} -- waits in Smart Mode");
+            CaptureIntoSmartMode(call, dmsg);
+            var m = SmartMonitorFor(call);
+            if (m != null && dmsg.EffectiveSemantic(myCall).AddressedToMe
+                && TargetMonitor.IsSelectionDecodeFresh(dmsg, mode, DateTime.UtcNow))
+            {
+                m.ConsumeEngagedWhileWaiting();   // the seed's own "addressed us": held below instead
+                HoldCqCaller(m, dmsg);
+            }
+            return true;
+        }
+
+        private void HoldCqCaller(TargetMonitor m, EnqueueDecodeMessage enq)
+        {
+            if (enq != null && string.Equals(enq.EffectiveSemantic(myCall).From, m.TargetCall, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!_cqCallersHeld.ContainsKey(m))
+                    DebugOutput($"{Time()} [SMART] {m.TargetCall} called us during the QSO with {callInProg} -- answered when it ends");
+                _cqCallersHeld[m] = enq;
+            }
+        }
+
+        // At the end of every decode pass, before a parked Smart Mode start: once the QSO is over
+        // and our closing 73 has gone, the earliest picked station that called us is answered,
+        // if its call is still current and it has not turned to someone else. Returns its call.
+        private string ServiceHeldCqCallers()
+        {
+            if (_cqCallersHeld.Count == 0) return null;
+            foreach (var gone in _cqCallersHeld.Keys.Where(x => !x.IsActive).ToList()) _cqCallersHeld.Remove(gone);
+            if (!HoldPicksForCq) { _cqCallersHeld.Clear(); return null; }   // Smart Mode's usual rules again
+            if (callInProg != null || ClosingOverPending || _targetMonitorStartDispatching || _smartStart.AwaitingEngagement) return null;
+            foreach (var m in _cqCallersHeld.Keys.OrderBy(x => x.ArmedAtUtc).ToList())
+            {
+                var d = _cqCallersHeld[m];
+                _cqCallersHeld.Remove(m);
+                if (m.BusyWithOther || !TargetMonitor.IsSelectionDecodeFresh(d, mode, DateTime.UtcNow))
+                {
+                    DebugOutput($"{Time()} [SMART] {m.TargetCall} is no longer calling us -- Smart Mode carries on with it");
+                    continue;
+                }
+                ClearPendingAutoStart();   // a station answering us beats a call not yet gone out
+                if (!MakeCurrent(m)) { _cqCallersHeld[m] = d; return null; }
+                string answered = m.TargetCall;   // before the hand-off stops the monitor
+                HandOffSmartStartWhileWaiting(d);
+                return answered;
+            }
+            return null;
+        }
+
         // ── Shared feed points, called from the Direct decode loop ──────────────────────────────
 
         // Called for every processed decode (WsjtxClient.Direct.cs), regardless of whether it
@@ -469,7 +552,13 @@ namespace WSJTX_Controller
                 if (_smartStart.AwaitingEngagement)
                     ServiceSmartStartAwaitingEngagement(enq);
                 else if (_smartStart.ConsumeEngagedWhileWaiting())
-                    HandOffSmartStartWhileWaiting(enq);
+                {
+                    if (HoldPicksForCq && callInProg != null
+                        && !string.Equals(callInProg, _smartStart.TargetCall, StringComparison.OrdinalIgnoreCase))
+                        HoldCqCaller(_smartStart, enq);   // calling CQ: kept until this QSO ends
+                    else
+                        HandOffSmartStartWhileWaiting(enq);
+                }
                 // A station whose turn is used up waits for the end of the pass, so one free in
                 // the same period that is not goes first (FeedTargetMonitorsPeriodComplete).
                 else if (!TurnUsedUp(_smartStart) && _smartStart.ConsumeReadyToStart())
@@ -488,11 +577,25 @@ namespace WSJTX_Controller
                     if (callInProg == null && !_smartStart.AwaitingEngagement && !_targetMonitorStartDispatching)
                         ClearPendingAutoStart();
                     if (MakeCurrent(m)) HandOffSmartStartWhileWaiting(enq);
+                    else if (HoldPicksForCq) HoldCqCaller(m, enq);   // calling CQ: kept until this QSO ends
                     else DropSmartStation(m, "called us during another QSO -- listed normally from now on");
                 }
                 else if (CanMakeCurrent && !TurnUsedUp(m) && m.ConsumeReadyToStart() && CallableNow(m) && MakeCurrent(m))
                     ArmPendingAutoStart(_smartStart);
             }
+        }
+
+        // Which call Smart Mode is on (operator, 2026-12-10): after each call to its station,
+        // when Options > Transmit > Smart Mode "Announce each call attempt" is ticked -- every
+        // Nth call, counted per station (TargetMonitor.TransmittedCallCount, the Repeat limit's
+        // own count), so one station can be on 1 of 10 and another on 8 of 10.
+        private void AnnounceSmartCallAttempt(int repeatLimit)
+        {
+            if (!ctrl.smartStartAnnounceAttempts) return;
+            int attempt = _smartStart.TransmittedCallCount;
+            int every = Math.Max(1, ctrl.smartStartAnnounceEvery);
+            if (attempt <= 0 || attempt % every != 0) return;
+            Notify?.Publish(new SmartStartCallAttemptEvent(SC(_smartStart.TargetCall), attempt, Math.Max(0, repeatLimit)));
         }
 
         // ── Smart Mode's waiting list (operator, 2026-10-02) ───────────────────────────────────
@@ -504,8 +607,11 @@ namespace WSJTX_Controller
             if (SmartStationCount >= max)
             {
                 if (!string.Equals(_smartFullRefused, call, StringComparison.OrdinalIgnoreCase))
+                {
                     StatusView.ShowMessage(Wording.Fill("Msg.SmartListFull",
                         ("Call", SC(call)), ("Count", SmartStationCount.ToString())), false);
+                    Sounds?.PlaySoundEvent(ctrl.soundEnabled_SmartListFull, ctrl.soundFile_SmartListFull);
+                }
                 _smartFullRefused = call;
                 return;
             }
@@ -782,6 +888,7 @@ namespace WSJTX_Controller
             if (_stationWatch.IsActive && string.Equals(_stationWatch.TargetCall, target, StringComparison.OrdinalIgnoreCase))
                 StopStationWatch();
             RecordSmartStartHandoffOrigin(target);
+            AdoptHandoffAsOperatorPick(target);
             if (callInProg == null && enq != null) RememberTargetCq(_smartStart);   // before Stop clears it
             _smartStart.Stop(announce: false);
             // Answer the target's actual to-us decode. If a contact is somehow already running
@@ -818,6 +925,7 @@ namespace WSJTX_Controller
                 if (_stationWatch.IsActive && string.Equals(_stationWatch.TargetCall, target, StringComparison.OrdinalIgnoreCase))
                     StopStationWatch();
                 RecordSmartStartHandoffOrigin(target);
+                AdoptHandoffAsOperatorPick(target);
                 _smartStart.Stop(announce: false);
                 return;
             }
@@ -837,6 +945,24 @@ namespace WSJTX_Controller
                 && (sem.IsRr73 || sem.IsRrr || sem.Is73)
                 && !sentReportList.Contains(target)
                 && !RecdReport(target) && !RecdRogerReport(target);
+        }
+
+        // Operator, 2026-12-12: once a Smart Mode station answers, the contact is treated the
+        // way a station the operator chose and replied to directly is (NextCall's own setup):
+        // full Repeat limit ("Optimize throughput" never trims an operator's pick), Jimmy's
+        // own give-up counter armed for this call (reset by every decode from them, as for a
+        // click), its earlier timeouts forgotten, and the CQ auto-pause counters reset. Every
+        // Smart Mode station is an operator pick (TryCaptureSmartStart / TryQueueCqPick run
+        // only for operatorSelected). The calling phase never arms the counter, and Smart
+        // Start stops right after this, so the two never count the same over.
+        private void AdoptHandoffAsOperatorPick(string target)
+        {
+            _manualCallInProg = true;
+            StartDiscardCall(target);
+            ClearCallTimeout(target);
+            DisableAutoFreqPause();
+            UpdateMaxTxRepeat();
+            DebugOutput($"{spacer}[SMART] {target}: handed off as an operator pick (full Repeat limit, give-up counter armed)");
         }
 
         // Remember that THIS contact originated under Smart Start, just before the monitor is

@@ -3548,7 +3548,7 @@ namespace WSJTX_Controller
                     EnqueueDecodeMessage dmsg;
                     if (!callDict.TryGetValue(arr[i], out dmsg)) continue;
                     // Map POTA/SOTA/MANUAL_SEL to WANTED_CQ for filter-category matching.
-                    CallCategory effCat = dmsg.Category;
+                    CallCategory effCat = Ranker.FilterCategory(dmsg.Category);
                     if (effCat == CallCategory.POTA || effCat == CallCategory.SOTA || effCat == CallCategory.MANUAL_SEL)
                         effCat = CallCategory.WANTED_CQ;
                     if (effCat != filterCat) continue;
@@ -3637,6 +3637,10 @@ namespace WSJTX_Controller
                     // discard timers, ShowStatus) applies to a pure capture. The call leaves the
                     // list (2026-10-02) -- Smart Mode replies later from its own saved decode
                     // (RequestTargetMonitorStart -> ReplyTo), never from the list.
+                    // Calling CQ (operator, 2026-12-12): a pick during a QSO waits in Smart Mode
+                    // instead of replacing that QSO, when that option is ticked.
+                    if (operatorSelected && TryQueueCqPick(call, dmsg))
+                        return;
                     if (operatorSelected && ctrl.smartQsoStartEnabled && TryCaptureSmartStart(call, dmsg))
                         return;
 
@@ -5143,7 +5147,7 @@ namespace WSJTX_Controller
             bool addressedToMe = dmsg.EffectiveSemantic(myCall).AddressedToMe;
             if (!ctrl.cqOnlyRadioButton.Checked || addressedToMe) return;
             // A station the list takes whatever it sends stays on it (see ListedWhateverItSends).
-            if (ListedWhateverItSends(dmsg.Category)) return;
+            if (ListedWhateverItSends(Ranker.FilterCategory(dmsg.Category))) return;
 
             if (!addressedToMe && dmsg.Quality < (int)EnqueueDecodeMessage.Qualities.MEDIUM)
             {

@@ -1994,6 +1994,7 @@ static class JimmyTests
         AdifImporterDetectSourceTests();
         DxSpotWatcherIsEvenPeriodTests();
         FccUlsProviderParseLineTests();
+        FccUlsProviderLookupCallTests();
         FccUlsProviderShouldPreferNameTests();
         FccUlsProviderLooksIncompleteTests();
         ContinentSettingTests();
@@ -2064,6 +2065,7 @@ static class JimmyTests
         UiaAlertNotificationDeliveryTests();
         NotificationTemplateComponentParserTests();
         NotificationVariableRegistryTests();
+        SmartModeCallAttemptTests();
         NotificationHistoryServiceTests();
         NotificationDefaultsAllTemplatesValidTests();
         NotificationPolicyExtendedFieldsTests();
@@ -2168,6 +2170,7 @@ static class JimmyTests
         WordingFileTests();
         SendingNeverWaitsForReceiveTests();
         SmartModeWaitingListTests();
+        SmartModeCqPicksTests();
         SmartModeListSoundsTests();
         BackupRetentionTests();
         UndoImportTests();
@@ -4120,7 +4123,7 @@ static class JimmyTests
             // as DirectLogRetryAndEarlyRrrTests' own MakeClient below) -- no state (queue,
             // callDict, period/slot tracking) is shared between them, so each is a clean,
             // single-decode pipeline run.
-            WsjtxClient MakeClient(bool includeStillUnconfirmedInCallingEnabled)
+            WsjtxClient MakeClient(bool includeStillUnconfirmedInCallingEnabled, bool allOtherCalls = true)
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
@@ -4163,6 +4166,8 @@ static class JimmyTests
                 // migration itself (it's ini-load-only), only what depends on its end state.
                 if (includeStillUnconfirmedInCallingEnabled)
                     wc.Ranker.callingEnabled.Add(WsjtxClient.CallCategory.STILL_UNCONFIRMED);
+                if (!allOtherCalls)
+                    wc.Ranker.callingEnabled.Remove(WsjtxClient.CallCategory.DEFAULT);
                 return wc;
             }
 
@@ -4183,11 +4188,11 @@ static class JimmyTests
                   wc.TestCallQueueString.Contains("W9NEED"), true);
 
             // Negative control: an otherwise-identical fresh client, WITHOUT STILL_UNCONFIRMED
-            // in callingEnabled (the pre-fix production state for anyone who'd never upgraded
-            // through the migration) -- the same decode shape must be rejected, proving the
-            // admission switch's case is what actually gates this, not some other path quietly
-            // admitting everything.
-            var wcControl = MakeClient(includeStillUnconfirmedInCallingEnabled: false);
+            // in callingEnabled and with "All other calls" off too -- the same decode shape must
+            // be rejected, proving the filters still gate this, not some other path quietly
+            // admitting everything. (Before 2026-12-10 this ran with "All other calls" ON and
+            // expected a rejection -- that was the KG4QWH bug below, asserted as correct.)
+            var wcControl = MakeClient(includeStillUnconfirmedInCallingEnabled: false, allOtherCalls: false);
             var snap2 = ParseDirectSnapshot(@"{
                 ""mycall"": ""KB0UZT"",
                 ""mygrid"": ""FN42"",
@@ -4201,8 +4206,35 @@ static class JimmyTests
             // rejected decode is never stored in callDict at all (AddSelectedCall returns
             // before that point), so there's nothing to inspect its Category on; that's exactly
             // the state this negative control is proving.
-            Check("Control: with STILL_UNCONFIRMED NOT in callingEnabled, the decode is rejected -- never reaches the queue",
+            Check("Control: with STILL_UNCONFIRMED and All other calls both off, the decode is rejected -- never reaches the queue",
                   wcControl.TestCallQueueString.Contains("W5WEAK"), false);
+
+            // KG4QWH, 2026-12-10: awards only label a station, never remove one. DXCC checked,
+            // the USA worked but not confirmed, "worked, unconfirmed" OFF, "All other calls" ON
+            // (the default): every US station was labelled unconfirmed and dropped -- about 120
+            // a minute, the list nearly empty. A never-worked US station must be listed as an
+            // ordinary station, and Alt+N must be able to pick it (filtered as All other calls).
+            var wcKg4qwh = MakeClient(includeStillUnconfirmedInCallingEnabled: false);
+            wcKg4qwh.TestApplyDirectSnapshot("KB0UZT", "FN42", ParseDirectSnapshot(@"{
+                ""mycall"": ""KB0UZT"",
+                ""mygrid"": ""FN42"",
+                ""radio"": { ""dialMhz"": 14.074, ""transmitting"": false, ""slot"": 2000 },
+                ""recentDecodes"": [
+                    { ""from"": ""W9EVN"", ""snr"": -10, ""dtSec"": 0.1, ""freqHz"": 1500.0, ""message"": ""CQ W9EVN EM63"" }
+                ]
+            }"));
+            Check("KG4QWH: worked-unconfirmed box off, All other calls on -- a new US station is still listed",
+                  wcKg4qwh.TestCallQueueString.Contains("W9EVN"), true);
+            Check("KG4QWH: ...and keeps its award label",
+                  wcKg4qwh.callDict.TryGetValue("W9EVN", out var dk) && dk.Category == WsjtxClient.CallCategory.STILL_UNCONFIRMED, true);
+            Check("KG4QWH: its box off, the label is filtered as All other calls (listing and Alt+N)",
+                  wcKg4qwh.Ranker.FilterCategory(WsjtxClient.CallCategory.STILL_UNCONFIRMED) == WsjtxClient.CallCategory.DEFAULT, true);
+            Check("KG4QWH: Still needed with its box off is filtered as All other calls too",
+                  wcKg4qwh.Ranker.FilterCategory(WsjtxClient.CallCategory.STILL_NEEDED) == WsjtxClient.CallCategory.DEFAULT, true);
+            Check("KG4QWH: with its box on, the label is its own filter",
+                  wc.Ranker.FilterCategory(WsjtxClient.CallCategory.STILL_UNCONFIRMED) == WsjtxClient.CallCategory.STILL_UNCONFIRMED, true);
+            Check("KG4QWH: other labels are unchanged",
+                  wcKg4qwh.Ranker.FilterCategory(WsjtxClient.CallCategory.NEW_COUNTRY) == WsjtxClient.CallCategory.NEW_COUNTRY, true);
         }
         catch (Exception ex)
         {
@@ -10700,6 +10732,22 @@ static class JimmyTests
               DxSpotWatcher.IsEvenPeriod(baseDay.AddSeconds(37), "FT4"), false);
     }
 
+    // ── FccUlsProvider.FccLookupCall ─────────────────────────────────────────────
+    // KC1QXL 2026-12-12: "CQ POTA NV1U/P" said only USA -- the FCC table has NV1U, never
+    // NV1U/P. Plain operating endings drop; endings that can mean another place stay.
+    static void FccUlsProviderLookupCallTests()
+    {
+        Console.WriteLine("\n── FccUlsProvider.FccLookupCall ──");
+        Check("NV1U/P looks up NV1U", FccUlsProvider.FccLookupCall("NV1U/P") == "NV1U", true);
+        Check("w1aw/m looks up W1AW", FccUlsProvider.FccLookupCall("w1aw/m") == "W1AW", true);
+        Check("K1ABC/QRP looks up K1ABC", FccUlsProvider.FccLookupCall("K1ABC/QRP") == "K1ABC", true);
+        Check("K1ABC/R looks up K1ABC", FccUlsProvider.FccLookupCall("K1ABC/R") == "K1ABC", true);
+        Check("plain call unchanged", FccUlsProvider.FccLookupCall("NV1U") == "NV1U", true);
+        Check("W1ABC/KH6 unchanged", FccUlsProvider.FccLookupCall("W1ABC/KH6") == "W1ABC/KH6", true);
+        Check("KH6/W1ABC/P unchanged", FccUlsProvider.FccLookupCall("KH6/W1ABC/P") == "KH6/W1ABC/P", true);
+        Check("W1ABC/4 unchanged", FccUlsProvider.FccLookupCall("W1ABC/4") == "W1ABC/4", true);
+    }
+
     // ── FccUlsProvider.ParseLine ─────────────────────────────────────────────────
     // Uses REAL sample rows copied verbatim from an actual downloaded EN.dat
     // (2026-07-08), not synthetic data -- confirms the empirically-verified field
@@ -14159,6 +14207,40 @@ static class JimmyTests
     }
 
     // ── NotificationVariableRegistry ──
+    // Smart Mode call attempt (operator, 2026-12-10): "K1ABC, call 3 of 10", counted per station.
+    static void SmartModeCallAttemptTests()
+    {
+        Console.WriteLine("\n── Smart Mode call attempt notification ──");
+        var withLimit = new SmartStartCallAttemptEvent("K 1 A B C", 3, 10).ToTokens();
+        Check("call attempt: default wording reads 'K 1 A B C, call 3 of 10.'",
+            NotificationTemplateEngine.Format(NotificationDefaults.Policies[NotificationEventType.SmartStartCallAttempt].Template, withLimit) == "K 1 A B C, call 3 of 10.", true);
+        var noLimit = new SmartStartCallAttemptEvent("K1ABC", 5, 0).ToTokens();
+        Check("call attempt: no Repeat limit says just the number", noLimit["Progress"] == "5", true);
+        Check("call attempt: ordinals 1st 2nd 3rd 4th 11th 12th 13th 21st 22nd",
+            string.Join(" ", new[] { 1, 2, 3, 4, 11, 12, 13, 21, 22 }.Select(SmartStartCallAttemptEvent.Ordinal)) == "1st 2nd 3rd 4th 11th 12th 13th 21st 22nd", true);
+        Check("call attempt: each call is its own announcement (not deduped against the last)",
+            new SmartStartCallAttemptEvent("K1ABC", 3, 10).DedupKey != new SmartStartCallAttemptEvent("K1ABC", 4, 10).DedupKey, true);
+        Check("call attempt: listed in Notifications with its name",
+            NotificationDefaults.DisplayNames.TryGetValue(NotificationEventType.SmartStartCallAttempt, out var name) && name == "Smart Mode call attempt", true);
+        Check("call attempt: joins Smart Mode speech and has a place in the join order",
+            NotificationCenter.WatchEventTypes.Contains(NotificationEventType.SmartStartCallAttempt)
+            && NotificationDefaults.DefaultJoinOrder.Contains(NotificationEventType.SmartStartCallAttempt), true);
+
+        string tmp = Path.Combine(Path.GetTempPath(), "JimmyTest_SmartAttempt_" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            var fresh = new JimmySettings();
+            Check("call attempt setting: off by default, every call", !fresh.SmartStartAnnounceAttempts && fresh.SmartStartAnnounceEvery == 1, true);
+            var ini = new IniFile(tmp);
+            var saved = new JimmySettings { SmartStartAnnounceAttempts = true, SmartStartAnnounceEvery = 5 };
+            saved.SaveToIni(ini);
+            var loaded = new JimmySettings();
+            loaded.LoadFromIni(new IniFile(tmp));
+            Check("call attempt setting: kept in the profile", loaded.SmartStartAnnounceAttempts && loaded.SmartStartAnnounceEvery == 5, true);
+        }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
     static void NotificationVariableRegistryTests()
     {
         Console.WriteLine("\n── NotificationVariableRegistry ──");
@@ -20741,6 +20823,128 @@ static class JimmyTests
         }
     }
 
+    // Calling CQ, picks wait in Smart Mode (operator, 2026-12-12, KF4CCG + KC1QXL): a station
+    // picked during a QSO goes on Smart Mode's list instead of replacing the QSO (KG9UZM was
+    // left after one report when JH1IFS was picked), a listed caller is kept and answered when
+    // the QSO ends, and with the box off or not calling CQ nothing changes.
+    static void SmartModeCqPicksTests()
+    {
+        Console.WriteLine("\n── Smart Mode: calling CQ, picks wait ──");
+        var listener = new StubEngineHost(line => "OK");
+        string tmpDb = Path.Combine(Path.GetTempPath(), "JimmyTest_CqPicks_" + Guid.NewGuid().ToString("N") + ".db");
+        string prevTestDbPath = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", tmpDb);
+        string tmpIni = Path.Combine(Path.GetTempPath(), "JimmyTest_CqPicks_" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            Check("setting: off by default", new JimmySettings().SmartModeForCqPicks, false);
+            new JimmySettings { SmartModeForCqPicks = true }.SaveToIni(new IniFile(tmpIni));
+            var loaded = new JimmySettings();
+            loaded.LoadFromIni(new IniFile(tmpIni));
+            Check("setting: kept in the profile", loaded.SmartModeForCqPicks, true);
+
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
+            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            var _ = ctrl.Handle;
+            var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.TestSetDirectConnected(true);
+            wc.TestSetMode("FT8");
+            ctrl.smartQsoStartEnabled = false;   // works without Smart QSO Start ticked
+            ctrl.smartStartSilencePeriods = 2;
+            ctrl.smartModeStations = 3;
+            const string myCall = "KB0UZT", myGrid = "FN42";
+            EnqueueDecodeMessage Dq(string msg, double ageSeconds) => new EnqueueDecodeMessage
+            {
+                Message = msg,
+                RxDate = DateTime.UtcNow.AddSeconds(-ageSeconds).Date,
+                SinceMidnight = DateTime.UtcNow.AddSeconds(-ageSeconds).TimeOfDay,
+                DeltaFrequency = 1500, Snr = -8,
+            };
+            DirectSnapshot Snap(ulong slot, string from = null, string msg = null)
+            {
+                string decodes = from == null ? "" :
+                    @"{ ""from"": """ + from + @""", ""snr"": -8, ""dtSec"": 0.1, ""freqHz"": 1500.0, ""message"": """ + msg + @""" }";
+                return ParseDirectSnapshot(@"{
+                    ""mycall"": """ + myCall + @""", ""mygrid"": """ + myGrid + @""",
+                    ""radio"": { ""dialMhz"": 14.074, ""transmitting"": false, ""slot"": " + slot + @" },
+                    ""recentDecodes"": [" + decodes + @"] }");
+            }
+            wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(100));
+
+            // Box off, calling CQ, QSO going: as before (the pick replaces the QSO).
+            wc.txMode = WsjtxClient.TxModes.CALL_CQ;
+            wc.TestSetCallInProg("K4JH");
+            ctrl.smartModeForCqPicks = false;
+            Check("box off: a pick is handled as before", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), false);
+
+            // Box on, but not calling CQ: as before.
+            ctrl.smartModeForCqPicks = true;
+            wc.txMode = WsjtxClient.TxModes.LISTEN;
+            Check("not calling CQ: a pick is handled as before", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), false);
+
+            // Box on, calling CQ, no QSO going: answered at once, as before.
+            wc.txMode = WsjtxClient.TxModes.CALL_CQ;
+            wc.TestSetCallInProg(null);
+            Check("no QSO going: a pick is answered at once", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), false);
+
+            // Box on, calling CQ, QSO with K4JH: two callers picked both wait; K4JH is kept.
+            wc.TestSetCallInProg("K4JH");
+            Check("a pick during the QSO waits in Smart Mode", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), true);
+            Check("  ...the QSO in progress is kept", wc.TestCallInProg == "K4JH", true);
+            Check("  ...the caller waits, held to be answered", wc.IsSmartModeWaitingOn("W1MJC") && wc.TestCqCallerHeld("W1MJC"), true);
+            wc.TestTryQueueCqPick("KG9UZM", Dq("KB0UZT KG9UZM QQ06", 4));
+            Check("a second pick waits too", wc.IsSmartModeWaitingOn("KG9UZM") && wc.TestCqCallerHeld("KG9UZM") && wc.TestCallInProg == "K4JH", true);
+
+            // The caller calls us again during the QSO: kept, not dropped.
+            wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(101, "KG9UZM", "KB0UZT KG9UZM QQ06"));
+            Check("a listed caller calling us again is kept", wc.IsSmartModeWaitingOn("KG9UZM") && wc.TestCqCallerHeld("KG9UZM"), true);
+            Check("  ...and the QSO still is not touched", wc.TestCallInProg == "K4JH", true);
+            CheckStr("nothing is answered while the QSO runs", wc.TestServiceHeldCqCallers() ?? "(none)", "(none)");
+
+            // Our closing 73 goes first.
+            wc.TestSetCallInProg(null);
+            wc.TestSetClosingOverDue(DateTime.UtcNow.AddSeconds(18), tx: true);
+            CheckStr("nothing is answered while our closing 73 goes out", wc.TestServiceHeldCqCallers() ?? "(none)", "(none)");
+            wc.TestSetClosingOverDue(null, tx: false);
+
+            // The QSO is over: the first picked is answered, the other still waits.
+            CheckStr("when the QSO ends the first picked is answered", wc.TestServiceHeldCqCallers() ?? "(none)", "W1MJC");
+            Check("  ...it leaves Smart Mode (the QSO has it)", wc.IsSmartModeWaitingOn("W1MJC") || wc.TestCqCallerHeld("W1MJC"), false);
+            Check("  ...the other still waits", wc.IsSmartModeWaitingOn("KG9UZM") && wc.TestCqCallerHeld("KG9UZM"), true);
+            wc.TestCancelStationWatchPendingStart();
+
+            // A held caller that stopped calling us: not answered; Smart Mode carries on with it.
+            wc.TestSetCallInProg("K4JH");
+            wc.TestTryQueueCqPick("N8OH", Dq("KB0UZT N8OH EN81", 4));
+            wc.TestSetCallInProg(null);
+            wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(102, "N8OH", "W1AW N8OH -05"));   // working someone else
+            CheckStr("a caller now working someone else is not answered", wc.TestServiceHeldCqCallers() ?? "(none)", "(none)");
+            Check("  ...Smart Mode keeps it on its list", wc.IsSmartModeWaitingOn("N8OH") && !wc.TestCqCallerHeld("N8OH"), true);
+            wc.TestCancelStationWatchPendingStart();
+
+            // Box turned off while one is held: Smart Mode's usual rules again.
+            wc.TestSetCallInProg("K4JH");
+            wc.TestTryQueueCqPick("VE3QO", Dq("KB0UZT VE3QO FN03", 4));
+            ctrl.smartModeForCqPicks = false;
+            wc.TestServiceHeldCqCallers();
+            Check("box turned off: nothing held any more", wc.TestCqCallerHeld("VE3QO"), false);
+            wc.TestCancelStationWatchPendingStart();
+            wc.TestSetCallInProg(null);
+        }
+        finally
+        {
+            listener.Stop();
+            WsjtxClient.TestQuiesceAllDirectClients();
+            if (prevTestDbPath == null) Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", null);
+            else Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prevTestDbPath);
+            try { File.Delete(tmpDb); } catch { }
+            try { File.Delete(tmpIni); } catch { }
+        }
+    }
+
     // Moving Jimmy Next to another computer (operator, 2026-10-02): everything goes, logins
     // re-locked for the new computer, radio settings stay the new computer's own, the logbook
     // comes across, a wrong password is refused, and what was there is backed up.
@@ -26738,7 +26942,7 @@ static class JimmyTests
     static void OpenSpottingTests()
     {
         Console.WriteLine("\n── Open Spotting Network ──");
-        bool takeWas = OpenSpotting.TakePart, showWas = OpenSpotting.ShowScores;
+        bool takeWas = OpenSpotting.TakePart, showWas = OpenSpotting.ShowScores, consentWas = OpenSpotting.Consented;
         try
         {
             CheckStr("base call: plain", OpenSpotting.BaseCall("k1abc"), "K1ABC");
@@ -26773,12 +26977,41 @@ static class JimmyTests
                 RowDisplayOrderDlg.CallWaitingDefaultFields.Contains("score") && !RowDisplayOrderDlg.CallWaitingDefaultOrder.Contains("score"), true);
             Check("'score' is a Raw Decodes field, unchecked by default",
                 RowDisplayOrderDlg.RawDecodeDefaultFields.Contains("score") && !RowDisplayOrderDlg.RawDecodeDefaultOrder.Contains("score"), true);
+
+            // 2026-12-10, Nexus's consent: asked once; an older file with a switch on is an earlier yes.
+            System.Func<string, string> ini(string take, string show, string consented) =>
+                k => k == OpenSpotting.TakePartKey ? take : k == OpenSpotting.ShowScoresKey ? show : k == OpenSpotting.ConsentedKey ? consented : null;
+            OpenSpotting.Load(ini("True", "False", null));
+            Check("consent: older file with a switch on counts as yes", OpenSpotting.Consented, true);
+            OpenSpotting.Load(ini("False", "False", null));
+            Check("consent: older file with both off is not asked yet", OpenSpotting.Consented, false);
+            OpenSpotting.Load(ini("False", "False", "True"));
+            Check("consent: kept after both switches are turned off", OpenSpotting.Consented, true);
+
+            string outbox = "{\"p\":0.42,\"shown\":false,\"call\":\"K1ABC\"}\n{\"p\":0.3,\"shown\":true}\nnot json";
+            CheckStr("outbox: a score not shown is masked, others kept",
+                OpenSpotting.MaskHidden(outbox),
+                "{\"p\":hidden,\"shown\":false,\"call\":\"K1ABC\"}\r\n{\"p\":0.3,\"shown\":true}\r\nnot json");
+            CheckStr("station: power, no antenna",
+                OpenSpotting.StationText("{\"v\":1,\"call\":\"K1ABC\",\"powerW\":100.0,\"antenna\":null,\"grid\":\"FN31\",\"app\":\"jimmynext/2\"}"),
+                "Power 100 W. No antenna.");
+            CheckStr("station: the antenna as it would be sent",
+                OpenSpotting.StationText("{\"v\":1,\"call\":\"K1ABC\",\"powerW\":100.0,\"antenna\":{\"kind\":\"yagi\",\"note\":\"Hex beam\",\"heightM\":null,"
+                    + "\"direction\":\"rotatable\",\"gainDbi\":5.5,\"mount\":null,\"radials\":null},\"grid\":\"FN31\",\"app\":\"jimmynext/2\"}"),
+                "Power 100 W. Antenna: Hex beam, Yagi or other beam, 5.5 dBi, can be turned.");
+            Check("station: none without call and grid", OpenSpotting.StationText(null).StartsWith("Nothing is sent"), true);
+
+            // The profile's antenna for the engine: the command.
+            var ne = new NativeEngineSettings { Antenna = " EFHW at 30 feet ", AntennaKind = "endfed", AntennaRotatable = false, AntennaGainDbi = 2.5 };
+            CheckStr("antenna command", ne.AntennaCommand(),
+                "SET_STATION_ANTENNA {\"antenna\":\"EFHW at 30 feet\",\"kind\":\"endfed\",\"rotatable\":false,\"gainDbi\":2.5}");
         }
         finally
         {
             OpenSpotting.ApplyScores(null);
             OpenSpotting.TakePart = takeWas;
             OpenSpotting.ShowScores = showWas;
+            OpenSpotting.Consented = consentWas;
         }
     }
 

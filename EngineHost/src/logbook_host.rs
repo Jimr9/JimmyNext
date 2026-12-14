@@ -236,6 +236,13 @@ pub fn log_qso(host: &LogHost, engine: &Mutex<Engine>, args: LogQsoArgs) -> LogQ
     rec.id = Some(id);
     rec.extra.retain(|(k, _)| k != REQ_ID_FIELD);
     rec.extra.push((REQ_ID_FIELD.to_string(), args.req_id.clone()));
+    // The profile's antenna as MY_ANTENNA, as Nexus's log funnel stamps its station profile's
+    // (station_antenna.rs, 2026-12-10).
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    crate::station_antenna::stamp(&mut rec, now);
     rec.extra.sort();
 
     test_crash_point("before_log");

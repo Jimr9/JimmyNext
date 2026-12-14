@@ -326,6 +326,7 @@ mod logbook_host;
 mod log_tools;
 mod lotw_batch;
 mod osn_host;
+mod station_antenna;
 mod wsjtx_out;
 
 use tempo_app::engine::Engine;
@@ -879,7 +880,7 @@ fn parse_args() -> Args {
 ///   OSN_SET <0|1> <0|1> <version>        -- Open Spotting Network: Take part, Show scores (Nexus's
 ///                                          Settings.osn), Jimmy's version for the program name.
 ///                                          The first with a switch on starts the client. "OK".
-///   OSN_VIEW                             -- {status, countedSent, outbox} as JSON.
+///   OSN_VIEW                             -- {status, countedSent, outbox, station} as JSON.
 ///   OSN_DELETE_UNSENT                    -- empties the outbox. "OK" or "ERR <message>".
 ///   SET_LOG_SPACE_WX on|off             -- save K_INDEX/A_INDEX/SFI with each logged contact
 ///                                          (Nexus's Settings.log_space_weather).
@@ -1739,13 +1740,14 @@ fn handle_control_connection(
             };
             match (flag(parts.first()), flag(parts.get(1)), parts.get(2)) {
                 (Some(take_part), Some(show_scores), Some(version)) => {
+                    osn_host::set_version(version);
                     {
                         let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
                         let mut s = eng.settings().clone();
                         // Nexus 1.26 beta 7+: nothing leaves until the operator has consented
-                        // on a screen that shows what is sent. Jimmy's tick box in Options >
-                        // General (its description says what is sent) is that screen, so a
-                        // switch turned on there is the consent; it is never withdrawn here.
+                        // on a screen that shows what is sent. Jimmy turns a switch on only after
+                        // its "What taking part sends" question was answered Yes (OsnTextDlg,
+                        // 2026-12-10), so a switch on here is the consent; never withdrawn here.
                         let consented = s.osn.consented || take_part || show_scores;
                         s.osn = tempo_app::settings::OsnSettings { take_part, show_scores, consented };
                         eng.apply_settings(s);
@@ -1760,8 +1762,11 @@ fn handle_control_connection(
                 }
             }
         } else if line == "OSN_VIEW" {
-            // {status, countedSent, outbox}: the outbox exactly as it will be sent.
-            let _ = writeln!(stream, "{}", osn_host::view_json());
+            // {status, countedSent, outbox, station}: the outbox and the station details exactly
+            // as they will be sent (station null without a callsign and 4-character grid).
+            let mut view = osn_host::view_json();
+            view["station"] = osn_host::station_preview(&engine).map_or(serde_json::Value::Null, serde_json::Value::String);
+            let _ = writeln!(stream, "{view}");
         } else if line == "OSN_DELETE_UNSENT" {
             match osn_host::delete_unsent() {
                 Ok(()) => {
@@ -1965,6 +1970,26 @@ fn handle_control_connection(
                 }
                 _ => {
                     let _ = writeln!(stream, "ERR SET_STATION_POWER takes <watts> on|off");
+                }
+            }
+        } else if let Some(json) = line.strip_prefix("SET_STATION_ANTENNA ") {
+            // Options > General's antenna (2026-12-10), the profile's: {"antenna","kind",
+            // "rotatable","gainDbi"}. The description, type and beam are held for the log and the
+            // Open Spotting Network (station_antenna.rs); the gain is Nexus's own ant_tx_gain_dbi.
+            match serde_json::from_str::<station_antenna::Antenna>(json) {
+                Ok(a) => {
+                    let a = a.normalized();
+                    {
+                        let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut s = eng.settings().clone();
+                        s.ant_tx_gain_dbi = a.gain_dbi;
+                        eng.apply_settings(s);
+                    }
+                    station_antenna::set(a);
+                    let _ = writeln!(stream, "OK");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad SET_STATION_ANTENNA: {e}");
                 }
             }
         } else if let Some(json) = line.strip_prefix("SET_WORKING_FREQUENCIES ") {

@@ -1714,6 +1714,7 @@ namespace WSJTX_Controller
             if (!_osnSentThisConnection)
             {
                 _osnSentThisConnection = true;
+                DirectSendStationAntenna();   // the profile's antenna, before the network may ask
                 DirectSendOpenSpotting();
             }
             OpenSpotting.ApplyScores(snap.OsnScores);
@@ -2447,9 +2448,13 @@ namespace WSJTX_Controller
             // whole effort is done: disarm Smart Start completely -- no further calling over.
             if (wasTransmitting && !transmitting
                 && _smartStart.IsActive && _smartStart.AwaitingEngagement && !_smartStart.EngagedUs
-                && string.Equals(callInProg, _smartStart.TargetCall, StringComparison.OrdinalIgnoreCase)
-                && _smartStart.NoteCallingOverTransmitted((int)ctrl.timeoutNumUpDown.Value))
-                SmartStartRepeatLimitReached();
+                && string.Equals(callInProg, _smartStart.TargetCall, StringComparison.OrdinalIgnoreCase))
+            {
+                int repeatLimit = (int)ctrl.timeoutNumUpDown.Value;
+                bool limitReached = _smartStart.NoteCallingOverTransmitted(repeatLimit);
+                AnnounceSmartCallAttempt(repeatLimit);   // "K1ABC, call 3 of 10", when asked for
+                if (limitReached) SmartStartRepeatLimitReached();
+            }
 
             // Consecutive target-not-heard limit (2026-09-22 rework of the old "busy dead-end"
             // cap -- see TargetMonitor.NoteCallOverCompletedAndCheckNotHeardLimit for exactly what
@@ -3410,6 +3415,8 @@ namespace WSJTX_Controller
             // held for a few polls AFTER this pass has ingested its decodes, so a late "target
             // working another station" decode for the just-completed receive period is seen and
             // can abort the start before it transmits (2.0.64 -- see ArmPendingAutoStart).
+            // Calling CQ: a picked station that called us during the QSO just ended goes first.
+            ServiceHeldCqCallers();
             ServicePendingAutoStart();
 
             // 2026-09-11 semantic-boundary correction (KF0VZS live-radio audit): THIS is the real
@@ -4048,6 +4055,13 @@ namespace WSJTX_Controller
             EnqueueDirectCommand("SET_DECODERS " + spec, null);
         }
 
+        // Options > General's antenna (the profile's, 2026-12-10), at every connect and whenever it
+        // changes: logged as MY_ANTENNA and sent with the Open Spotting Network's station details.
+        public void DirectSendStationAntenna()
+        {
+            EnqueueDirectCommand(ctrl.NativeEngine.AntennaCommand(), null);
+        }
+
         // Options > General's Open Spotting Network switches (OpenSpotting), at every connect and
         // whenever they change. The version names Jimmy Next to the network.
         public void DirectSendOpenSpotting()
@@ -4542,6 +4556,14 @@ namespace WSJTX_Controller
         // capture seam and observe the deferred-auto-start / Station-Watch state, without the
         // dialogTimer2 WinForms round trip.
         internal bool TestTryCaptureSmartStart(string call, EnqueueDecodeMessage dmsg) => TryCaptureSmartStart(call, dmsg);
+        internal bool TestTryQueueCqPick(string call, EnqueueDecodeMessage dmsg) => TryQueueCqPick(call, dmsg);
+        internal string TestServiceHeldCqCallers() => ServiceHeldCqCallers();
+        internal bool TestCqCallerHeld(string call)
+        {
+            foreach (var m in _cqCallersHeld.Keys)
+                if (string.Equals(m.TargetCall, call, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
         internal void TestStartStationWatch(string call) => StartOrReplaceStationWatch(call);
         internal void TestWorkWatchedStationNow() => WorkWatchedStationNow();
         internal void TestCancelStationWatchPendingStart() => CancelStationWatchPendingStart();

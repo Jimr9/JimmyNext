@@ -311,8 +311,11 @@ namespace WSJTX_Controller
                 // Note: TO_MYCALL decodes normally take the toMyCall branch (line 2348) and
                 // never reach this method.  The case below is defensive insurance only — Jimmy
                 // should never hide a station that is calling us.
+                // An award label whose own filter is off is listed as an ordinary station
+                // (CallQueueRanker.FilterCategory, KG4QWH 2026-12-10).
+                CallCategory listCat = Ranker.FilterCategory(emsg.Category);
                 bool isAdmitted;
-                switch (emsg.Category)
+                switch (listCat)
                 {
                     case CallCategory.TO_MYCALL:
                     case CallCategory.NEW_COUNTRY:
@@ -324,7 +327,7 @@ namespace WSJTX_Controller
                     case CallCategory.ZONE_NEEDED:
                     case CallCategory.STILL_NEEDED:
                     case CallCategory.STILL_UNCONFIRMED:
-                        isAdmitted = ListedWhateverItSends(emsg.Category);
+                        isAdmitted = ListedWhateverItSends(listCat);
                         break;
                     case CallCategory.WANTED_CQ:
                     case CallCategory.POTA:
@@ -386,8 +389,8 @@ namespace WSJTX_Controller
                         emsg.Category == CallCategory.WAS_UNCONFIRMED ||
                         emsg.Category == CallCategory.DXCC_UNCONFIRMED ||
                         emsg.Category == CallCategory.ZONE_NEEDED ||
-                        emsg.Category == CallCategory.STILL_NEEDED ||
-                        emsg.Category == CallCategory.STILL_UNCONFIRMED ||
+                        listCat == CallCategory.STILL_NEEDED ||
+                        listCat == CallCategory.STILL_UNCONFIRMED ||
                         (addedWantedCall = CanAddWantedCall(deCall, emsg, isWantedCall, emsgIsEven)))
                     {
                         int prevTo = 0;
@@ -439,8 +442,8 @@ namespace WSJTX_Controller
                 {
                     // Determine why this call was not admitted for diagnostic logging.
                     string notWantedReason;
-                    var filterCat = (emsg.Category == CallCategory.POTA || emsg.Category == CallCategory.SOTA)
-                                    ? CallCategory.WANTED_CQ : emsg.Category;
+                    var filterCat = (listCat == CallCategory.POTA || listCat == CallCategory.SOTA)
+                                    ? CallCategory.WANTED_CQ : listCat;
                     if (!IsCallingEnabled(filterCat))
                         notWantedReason = $"filter:{emsg.Category}";
                     else

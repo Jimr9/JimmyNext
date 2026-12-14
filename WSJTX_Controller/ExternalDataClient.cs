@@ -638,6 +638,9 @@ namespace WSJTX_Controller
             public string Status { get; set; }
             public int CountedSent { get; set; }
             public string Outbox { get; set; }
+            // The station details as they would be posted (JSON), or null without a callsign and
+            // a 4-character grid.
+            public string Station { get; set; }
             // Records waiting to go: one per line of the outbox.
             public int Waiting
             {

@@ -243,6 +243,14 @@ namespace WSJTX_Controller
             {
                 new NotificationVariable("Target", "The station that has just addressed your callsign."),
             },
+            [NotificationEventType.SmartStartCallAttempt] = new List<NotificationVariable>
+            {
+                new NotificationVariable("Target", "The station Smart Mode is calling."),
+                new NotificationVariable("Progress", "\"3 of 10\" -- the call just sent to this station and the Repeat limit, or just \"3\" when there is no limit. The default template."),
+                new NotificationVariable("Attempt", "The call just sent to this station, as a number (\"3\")."),
+                new NotificationVariable("AttemptOrdinal", "The same, as \"3rd\"."),
+                new NotificationVariable("Limit", "The Repeat limit (0 = no limit)."),
+            },
             [NotificationEventType.ErrorWarning] = new List<NotificationVariable>
             {
                 new NotificationVariable("Source", "What reported the error, e.g. \"Radio\", \"Native engine\"."),

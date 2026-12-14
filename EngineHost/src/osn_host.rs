@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use tempo_app::engine::{engine_lock, engine_try_lock, Engine};
 use tempo_app::osn::{
-    lock, score_pass, server_url, station_pass, Context, Osn, OsnShared, Poster, Reply, StationFacts,
+    lock, score_pass, server_url, station_pass, Context, Osn, OsnShared, Poster, Reply,
     REQUEST_TIMEOUT_S,
 };
 use tempo_app::osn_outbox::{tick_pass, upload_pass, Outbox};
@@ -140,7 +140,9 @@ fn context(eng: &Engine) -> Context {
         band: Some(s.band.clone()).filter(|b| !b.trim().is_empty()),
         mode: eng.tier().label().to_string(),
         selected: eng.qso_dxcall().map(str::to_string),
-        station: StationFacts::from_settings(s),
+        // Nexus reads the active station profile's antenna; Jimmy's profile's is held apart
+        // (station_antenna.rs) and put in the same facts.
+        station: crate::station_antenna::facts(s),
     }
 }
 
@@ -220,6 +222,23 @@ pub fn scores_json(band: &str, mode: &str) -> serde_json::Value {
         }
         None => serde_json::Value::Array(Vec::new()),
     }
+}
+
+/// Jimmy's version from the last OSN_SET, for the station details' program name.
+static VERSION: Mutex<String> = Mutex::new(String::new());
+
+/// Notes Jimmy's version (every OSN_SET, switches on or off).
+pub fn set_version(jimmy_version: &str) {
+    *VERSION.lock().unwrap_or_else(|e| e.into_inner()) = jimmy_version.to_string();
+}
+
+/// The station details as they would be posted, byte for byte (Nexus's `osn_station_preview`):
+/// `None` without a callsign and a four-character locator. Shown whether or not Jimmy takes part.
+pub fn station_preview(engine: &Arc<Mutex<Engine>>) -> Option<String> {
+    let version = VERSION.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let eng = engine_lock(engine);
+    let s = eng.settings();
+    tempo_app::osn::station_body(&s.mycall, &s.mygrid, &app_name(&version), &crate::station_antenna::facts(s))
 }
 
 /// OSN_VIEW's answer: the status line, the records the server has accepted, and the outbox

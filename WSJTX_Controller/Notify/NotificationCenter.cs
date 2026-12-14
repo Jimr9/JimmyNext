@@ -137,6 +137,7 @@ namespace WSJTX_Controller
             NotificationEventType.SmartStartTargetBusy,
             NotificationEventType.SmartStartYielded,
             NotificationEventType.SmartStartEngaged,
+            NotificationEventType.SmartStartCallAttempt,
         };
 
         private void Deliver(INotificationEvent evt, NotificationPolicy policy)

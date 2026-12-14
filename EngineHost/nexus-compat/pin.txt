@@ -6,7 +6,12 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-09 (operator's request): pinned PRE-RELEASE v1.26.0-beta.8 (2026-12-09, an
+# Upgraded 2026-12-11 (operator's request) to STABLE v1.26.1 (2026-12-10, an ANNOTATED tag, object
+# 75097c77, commit fb37eb42) from the v1.26.0-beta.8 tester pin. beta.8 -> 1.26.1 is 17 commits, all
+# in the desktop app's screens, docs, welcome and JS8 (src/, src-tauri packaging); no crate Jimmy
+# builds changed, and src-tauri/src/osn.rs (which osn_host.rs follows) is unchanged. Nine patches,
+# same payload. EQSL_PROGRAM_VERSION 1.26.1. Rollback: commit 65cad6f (beta.8).
+# Was: TESTER BUILD 2026-12-09 (operator's request): pinned PRE-RELEASE v1.26.0-beta.8 (2026-12-09, an
 # ANNOTATED tag, object 0199295f, commit 078dc50b) from v1.26.0-beta.6, skipping beta.7: #583 (the
 # first slow FT8 decode after start, a band/mode change or a preset pick no longer steps the
 # preset down; a stepped preset comes back once decodes are on time), PSK Reporter spot times
@@ -111,10 +116,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.0-beta.8
-NEXUS_COMMIT=078dc50bd8c885cc8236e3e85cd872da24a797d6
+NEXUS_TAG=v1.26.1
+NEXUS_COMMIT=fb37eb421cd5178161f172580209990137b74294
 
-# DISPOSITION: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.
+# Was: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-06 -- pinned AT pre-release v1.26.0-beta.6 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-05 -- pinned AT pre-release v1.26.0-beta.5 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-04 -- pinned AT pre-release v1.26.0-beta.4 for a tester build (operator asked), nothing from main.

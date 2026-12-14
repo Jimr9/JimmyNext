@@ -78,6 +78,33 @@ namespace WSJTX_Controller
         public int StationPowerW { get; set; }
         public bool LogStationPowerWithAmp { get; set; }
 
+        // 2026-12-10: the profile's antenna, as a Nexus station profile holds it -- the description
+        // as typed (logged as MY_ANTENNA), the antenna type ("" = not chosen, else one of
+        // AntennaKinds), whether the beam can be turned (Nexus reads that from a rotator; Jimmy
+        // has none) and the antenna gain in dBi (Nexus's ant_tx_gain_dbi, 0 = not set). Options >
+        // General, each profile its own. Sent to the engine as SET_STATION_ANTENNA.
+        public string Antenna { get; set; } = "";
+        public string AntennaKind { get; set; } = "";
+        public bool AntennaRotatable { get; set; }
+        public double AntennaGainDbi { get; set; }
+
+        // The seven types the Open Spotting Network takes, spelled as it spells them, with the
+        // names Options shows (tempo_app::osn::ANTENNA_KINDS).
+        internal static readonly (string Kind, string Name)[] AntennaKinds =
+        {
+            ("dipole", "Dipole"), ("vertical", "Vertical"), ("yagi", "Yagi or other beam"), ("loop", "Loop"),
+            ("endfed", "End-fed"), ("magloop", "Magnetic loop"), ("other", "Other"),
+        };
+
+        internal string AntennaCommand() =>
+            "SET_STATION_ANTENNA " + System.Text.Json.JsonSerializer.Serialize(new
+            {
+                antenna = (Antenna ?? "").Trim(),
+                kind = AntennaKind ?? "",
+                rotatable = AntennaRotatable,
+                gainDbi = AntennaGainDbi,
+            });
+
         // UDP-to-Direct parity/cleanup pass, 2026-08-12: the "talk over classic WSJT-X UDP
         // instead of Direct" choice (UseDirectEngine) is retired as a production option -- UDP
         // mode never had a working way to tell jimmy-engine-host.exe to actually enable
@@ -123,6 +150,18 @@ namespace WSJTX_Controller
             if (ini.KeyExists("logSpaceWeather")) LogSpaceWeather = ini.Read("logSpaceWeather") != "False";
             if (ini.KeyExists("stationPowerW") && int.TryParse(ini.Read("stationPowerW"), out int spw)) StationPowerW = System.Math.Max(0, System.Math.Min(2000, spw));
             if (ini.KeyExists("logStationPowerWithAmp")) LogStationPowerWithAmp = ini.Read("logStationPowerWithAmp") == "True";
+            if (ini.KeyExists("stationAntenna")) Antenna = ini.Read("stationAntenna") ?? "";
+            if (ini.KeyExists("stationAntennaKind"))
+            {
+                string k = (ini.Read("stationAntennaKind") ?? "").Trim().ToLowerInvariant();
+                AntennaKind = System.Array.Exists(AntennaKinds, x => x.Kind == k) ? k : "";
+            }
+            if (ini.KeyExists("stationAntennaRotatable")) AntennaRotatable = ini.Read("stationAntennaRotatable") == "True";
+            if (ini.KeyExists("stationAntennaGainDbi")
+                && double.TryParse(ini.Read("stationAntennaGainDbi"), System.Globalization.NumberStyles.Float,
+                                   System.Globalization.CultureInfo.InvariantCulture, out double g)
+                && g >= -30 && g <= 40)
+                AntennaGainDbi = g;
         }
 
         public void SaveToIni(IniFile ini)
@@ -142,6 +181,10 @@ namespace WSJTX_Controller
             ini.Write("logSpaceWeather", LogSpaceWeather ? "True" : "False");
             ini.Write("stationPowerW", StationPowerW.ToString(System.Globalization.CultureInfo.InvariantCulture));
             ini.Write("logStationPowerWithAmp", LogStationPowerWithAmp ? "True" : "False");
+            ini.Write("stationAntenna", (Antenna ?? "").Trim());
+            ini.Write("stationAntennaKind", AntennaKind ?? "");
+            ini.Write("stationAntennaRotatable", AntennaRotatable ? "True" : "False");
+            ini.Write("stationAntennaGainDbi", AntennaGainDbi.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
     }
 }

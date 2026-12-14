@@ -322,9 +322,31 @@ namespace WSJTX_Controller
         // caller (Controller's spot-country display) that predates Name support.
         public string Lookup(string call) => LookupStateAndName(call).State;
 
+        // The FCC table holds only plain calls (NV1U), never NV1U/P. A plain operating
+        // ending -- portable, mobile, low power, rover -- says how the station is on the
+        // air, not who it is, so the lookup uses the call without it. Anything else
+        // after or before a slash (W1ABC/KH6, KH6/W1ABC, W1ABC/4) can mean another place,
+        // where the home state would be wrong, so those stay as they are and find nothing.
+        private static readonly string[] OperatingEndings = { "/P", "/M", "/QRP", "/R" };
+
+        internal static string FccLookupCall(string call)
+        {
+            string up = (call ?? "").Trim().ToUpperInvariant();
+            foreach (string end in OperatingEndings)
+            {
+                if (up.Length > end.Length && up.EndsWith(end, StringComparison.Ordinal))
+                {
+                    string home = up.Substring(0, up.Length - end.Length);
+                    return home.IndexOf('/') < 0 ? home : up;
+                }
+            }
+            return up;
+        }
+
         private (string State, string Name) LookupStateAndName(string call)
         {
             if (string.IsNullOrEmpty(call)) return (null, null);
+            call = FccLookupCall(call);
             lock (_dbLock)
             {
                 if (_conn == null) return (null, null);

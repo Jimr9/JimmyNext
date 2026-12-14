@@ -622,6 +622,43 @@ namespace WSJTX_Controller
         };
     }
 
+    // Which call Smart Mode is on for its station (2026-12-10), counted per station across its
+    // whole effort, the way the Repeat limit counts. Outside Smart Mode's Posture/Observation
+    // groups on purpose: a count is never superseded by another Smart Mode fact.
+    public sealed class SmartStartCallAttemptEvent : INotificationEvent
+    {
+        public string Target { get; }
+        public int Attempt { get; }
+        public int Limit { get; }
+
+        public SmartStartCallAttemptEvent(string target, int attempt, int limit)
+        {
+            Target = target ?? "";
+            Attempt = attempt;
+            Limit = limit;
+        }
+
+        public NotificationEventType EventType => NotificationEventType.SmartStartCallAttempt;
+        public string DedupKey => Target + "#" + Attempt;
+
+        // 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th ... 21st.
+        public static string Ordinal(int n)
+        {
+            int h = System.Math.Abs(n) % 100, t = System.Math.Abs(n) % 10;
+            string suffix = h >= 11 && h <= 13 ? "th" : t == 1 ? "st" : t == 2 ? "nd" : t == 3 ? "rd" : "th";
+            return n + suffix;
+        }
+
+        public IReadOnlyDictionary<string, string> ToTokens() => new Dictionary<string, string>
+        {
+            ["Target"] = Target,
+            ["Progress"] = Limit > 0 ? $"{Attempt} of {Limit}" : Attempt.ToString(),
+            ["Attempt"] = Attempt.ToString(),
+            ["AttemptOrdinal"] = Ordinal(Attempt),
+            ["Limit"] = Limit.ToString(),
+        };
+    }
+
     public sealed class ConnectionLostEvent : INotificationEvent
     {
         public string Detail { get; }

@@ -51,9 +51,19 @@ namespace WSJTX_Controller
         private System.Windows.Forms.CheckBox _osnShowScoresCheckBox;
         private System.Windows.Forms.TextBox _osnStatusBox;
         private System.Windows.Forms.Button _osnDeleteButton;
+        private System.Windows.Forms.Button _osnFullTextButton;
+        private System.Windows.Forms.Button _osnWaitingButton;
+        private System.Windows.Forms.TextBox _osnStationBox;
+        // "What taking part sends" answered Yes in this dialog (applied as OpenSpotting.Consented on OK).
+        private bool _osnConsentYes;
+        private bool _osnUnticking;
         private System.Windows.Forms.CheckBox _pathModelFullCheckBox;
         private System.Windows.Forms.ComboBox _distanceUnitsCombo;
         private System.Windows.Forms.NumericUpDown _stationPowerUpDown;
+        private System.Windows.Forms.TextBox _antennaTextBox;
+        private System.Windows.Forms.ComboBox _antennaKindCombo;
+        private System.Windows.Forms.CheckBox _antennaRotatableCheckBox;
+        private System.Windows.Forms.NumericUpDown _antennaGainUpDown;
         private System.Windows.Forms.CheckBox _ampInlineCheckBox;
         private static readonly string[] DistanceUnitValues = { DistanceUnits.Auto, DistanceUnits.Miles, DistanceUnits.Kilometers };
         private System.Windows.Forms.NumericUpDown _maxCallQueueAgeNumeric;
@@ -192,6 +202,9 @@ namespace WSJTX_Controller
         private System.Windows.Forms.NumericUpDown _smartStartTimeLimitMinutesNumeric;
         private System.Windows.Forms.NumericUpDown _smartStartCallsBeforeSwitchNumeric;
         private System.Windows.Forms.NumericUpDown _smartModeStationsNumeric;
+        private System.Windows.Forms.CheckBox _smartStartAnnounceAttemptsCheckBox;
+        private System.Windows.Forms.NumericUpDown _smartStartAnnounceEveryNumeric;
+        private System.Windows.Forms.CheckBox _smartModeForCqPicksCheckBox;
         private System.Windows.Forms.NumericUpDown _otherStationRepliesBeforeYieldingNumeric;
         private System.Windows.Forms.Button _rxTxFreqControlsButton;
 
@@ -631,21 +644,87 @@ namespace WSJTX_Controller
             };
             generalPanel.Controls.Add(_ampInlineCheckBox);
 
+            // 2026-12-10: the profile's antenna, as a Nexus station profile holds it. The
+            // description is logged as MY_ANTENNA on each new contact; with the type, the beam and
+            // the gain it goes with the Open Spotting Network's station details while taking part.
+            generalPanel.Controls.Add(new System.Windows.Forms.Label
+            {
+                Text = "Antenna:", AutoSize = true, Location = new System.Drawing.Point(10, 380), Font = font, TabStop = false,
+            });
+            _antennaTextBox = new System.Windows.Forms.TextBox
+            {
+                AccessibleName        = "Antenna",
+                AccessibleDescription = "Describe it in your own words, for example EFHW at 30 feet. Logged with each contact.",
+                Location              = new System.Drawing.Point(130, 377),
+                Size                  = new System.Drawing.Size(300, 21),
+                MaxLength             = 200,
+                Text                  = ctrl.NativeEngine.Antenna ?? "",
+                TabIndex              = 14,
+                Font                  = font,
+            };
+            generalPanel.Controls.Add(_antennaTextBox);
+            generalPanel.Controls.Add(new System.Windows.Forms.Label
+            {
+                Text = "Antenna type:", AutoSize = true, Location = new System.Drawing.Point(10, 408), Font = font, TabStop = false,
+            });
+            _antennaKindCombo = new System.Windows.Forms.ComboBox
+            {
+                AccessibleName        = "Antenna type",
+                AccessibleDescription = "Not chosen: worked out from your description.",
+                DropDownStyle         = System.Windows.Forms.ComboBoxStyle.DropDownList,
+                Location              = new System.Drawing.Point(130, 405),
+                Size                  = new System.Drawing.Size(160, 21),
+                TabIndex              = 15,
+                Font                  = font,
+            };
+            _antennaKindCombo.Items.Add("Not chosen");
+            foreach (var k in NativeEngineSettings.AntennaKinds) _antennaKindCombo.Items.Add(k.Name);
+            _antennaKindCombo.SelectedIndex = 1 + Array.FindIndex(NativeEngineSettings.AntennaKinds, k => k.Kind == ctrl.NativeEngine.AntennaKind);
+            generalPanel.Controls.Add(_antennaKindCombo);
+            _antennaRotatableCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "The beam can be turned",
+                AccessibleName = "The beam can be turned",
+                AccessibleDescription = "For a beam on a rotator.",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 432),
+                TabIndex       = 16,
+                Checked        = ctrl.NativeEngine.AntennaRotatable,
+                Font           = font,
+            };
+            generalPanel.Controls.Add(_antennaRotatableCheckBox);
+            generalPanel.Controls.Add(new System.Windows.Forms.Label
+            {
+                Text = "Antenna gain (dBi):", AutoSize = true, Location = new System.Drawing.Point(10, 459), Font = font, TabStop = false,
+            });
+            _antennaGainUpDown = new System.Windows.Forms.NumericUpDown
+            {
+                AccessibleName = "Antenna gain in dBi, 0 for not set",
+                Location       = new System.Drawing.Point(130, 456),
+                Size           = new System.Drawing.Size(80, 21),
+                Minimum        = -30,
+                Maximum        = 40,
+                DecimalPlaces  = 1,
+                Increment      = 0.5m,
+                Value          = (decimal)Math.Max(-30, Math.Min(40, ctrl.NativeEngine.AntennaGainDbi)),
+                TabIndex       = 17,
+                Font           = font,
+            };
+            generalPanel.Controls.Add(_antennaGainUpDown);
+
             // 2026-12-06: the Open Spotting Network (Nexus 1.26), both off by default. What is sent
             // and when is Nexus's own rule (EngineHost osn_host.rs); the description says it once.
             _osnTakePartCheckBox = new System.Windows.Forms.CheckBox
             {
-                Text           = "Take part in the Open Spotting Network",
-                AccessibleName = "Take part in the Open Spotting Network",
-                // Nexus 1.26 beta 7+: ticking this is the consent Nexus asks for before anything is
-                // sent, so it names what is sent and what is published (2026-12-09).
-                AccessibleDescription = "About once a minute sends your call, 4-character grid, band, mode and the calls you decode "
-                                      + "with how strongly you hear them, and how each call you make ends, with your power. "
-                                      + "Your calls are published with a number in place of your callsign. "
-                                      + "FT8 and FT4 only, never during a contest. No audio, logbook or exact location.",
+                // 2026-12-10: Nexus 1.26.1's name and short description. Turning either switch on
+                // the first time asks "What taking part sends" (OsnTextDlg); only Yes turns it on.
+                Text           = "Share how my calls end (Open Spotting Network)",
+                AccessibleName = "Share how my calls end",
+                AccessibleDescription = "About once a minute asks the server for scores, and the server keeps its reply; after each station "
+                                      + "you call at least twice, sends one record of how the call ended. Nothing during a contest.",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 380),
-                TabIndex       = 14,
+                Location       = new System.Drawing.Point(10, 484),
+                TabIndex       = 18,
                 Checked        = OpenSpotting.TakePart,
                 Font           = font,
             };
@@ -654,10 +733,12 @@ namespace WSJTX_Controller
             {
                 Text           = "Show contact chance scores",
                 AccessibleName = "Show contact chance scores",
-                AccessibleDescription = "Adds Contact chance to Row Display Order and Best contact chance first to the sort order.",
+                AccessibleDescription = "Also sends your callsign, grid, band, mode and the calls you decode about once a minute. "
+                                      + "Adds Contact chance to Row Display Order and Best contact chance first to the sort order. "
+                                      + "Most stations show no score for now.",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 404),
-                TabIndex       = 15,
+                Location       = new System.Drawing.Point(10, 508),
+                TabIndex       = 19,
                 Checked        = OpenSpotting.ShowScores,
                 Font           = font,
             };
@@ -667,9 +748,9 @@ namespace WSJTX_Controller
                 AccessibleName = "Open Spotting Network status",
                 ReadOnly       = true,
                 TabStop        = true,
-                Location       = new System.Drawing.Point(10, 430),
+                Location       = new System.Drawing.Point(10, 534),
                 Size           = new System.Drawing.Size(420, 20),
-                TabIndex       = 16,
+                TabIndex       = 20,
                 Font           = font,
                 Text           = "Off",
             };
@@ -679,12 +760,52 @@ namespace WSJTX_Controller
                 Text           = "Delete unsent records",
                 AccessibleName = "Delete unsent records",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 456),
-                TabIndex       = 17,
+                Location       = new System.Drawing.Point(10, 560),
+                TabIndex       = 21,
                 Font           = font,
             };
             _osnDeleteButton.Click += OsnDeleteButton_Click;
             generalPanel.Controls.Add(_osnDeleteButton);
+            // 2026-12-10, as Nexus 1.26.1's Settings page: the full text, the records waiting
+            // exactly as they will be sent, and the station details that go with them.
+            _osnFullTextButton = new System.Windows.Forms.Button
+            {
+                Text           = "What is sent and kept",
+                AccessibleName = "What is sent and kept",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 588),
+                TabIndex       = 22,
+                Font           = font,
+            };
+            _osnFullTextButton.Click += (s, e) => OsnTextDlg.ShowText(this, "What is sent and kept",
+                "Everything the Open Spotting Network is sent and keeps, in full.", OpenSpotting.FullText);
+            generalPanel.Controls.Add(_osnFullTextButton);
+            _osnWaitingButton = new System.Windows.Forms.Button
+            {
+                Text           = "Waiting to be sent",
+                AccessibleName = "Waiting to be sent",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 616),
+                TabIndex       = 23,
+                Font           = font,
+            };
+            _osnWaitingButton.Click += OsnWaitingButton_Click;
+            generalPanel.Controls.Add(_osnWaitingButton);
+            _osnStationBox = new System.Windows.Forms.TextBox
+            {
+                AccessibleName = "Station details sent",
+                AccessibleDescription = "From Station power and the antenna above, sent while Share how my calls end is on.",
+                ReadOnly       = true,
+                TabStop        = true,
+                Location       = new System.Drawing.Point(10, 646),
+                Size           = new System.Drawing.Size(420, 20),
+                TabIndex       = 24,
+                Font           = font,
+                Text           = "",
+            };
+            generalPanel.Controls.Add(_osnStationBox);
+            _osnTakePartCheckBox.CheckedChanged += OsnSwitch_CheckedChanged;
+            _osnShowScoresCheckBox.CheckedChanged += OsnSwitch_CheckedChanged;
             RefreshOsnStatus();
 
             // The tab is now taller than the dialog at larger text sizes: scroll rather than clip,
@@ -720,7 +841,7 @@ namespace WSJTX_Controller
                 Text           = "Smart Mode",
                 AccessibleName = "Smart Mode",
                 Location       = new System.Drawing.Point(5, 178),
-                Size           = new System.Drawing.Size(650, 224),
+                Size           = new System.Drawing.Size(650, 280),
                 Font           = font,
                 TabStop        = false,
             };
@@ -913,6 +1034,48 @@ namespace WSJTX_Controller
             };
             smartStartGroup.Controls.Add(_smartModeStationsNumeric);
 
+            // Say which call it is on (operator, 2026-12-10), per station: the wording and timing
+            // are the "Smart Mode call attempt" notification's (Options > Notifications).
+            _smartStartAnnounceAttemptsCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Announce each call attempt, every this many calls:",
+                AccessibleName = "Announce each call attempt",
+                AccessibleDescription = "Says which call Smart Mode is on for each station, for example call 3 of 10. Wording in Options, Notifications: Smart Mode call attempt.",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 215),
+                TabIndex       = 7,
+                Checked        = ctrl.smartStartAnnounceAttempts,
+                Font           = font,
+            };
+            smartStartGroup.Controls.Add(_smartStartAnnounceAttemptsCheckBox);
+            _smartStartAnnounceEveryNumeric = new System.Windows.Forms.NumericUpDown
+            {
+                AccessibleName = "Announce every this many calls",
+                Location       = new System.Drawing.Point(335, 213),
+                Size           = new System.Drawing.Size(50, 20),
+                TabIndex       = 8,
+                Minimum        = 1,
+                Maximum        = 20,
+                Value          = Math.Max(1, Math.Min(20, ctrl.smartStartAnnounceEvery)),
+                Font           = font,
+            };
+            smartStartGroup.Controls.Add(_smartStartAnnounceEveryNumeric);
+
+            // Calling CQ, a caller picked during a QSO waits on Smart Mode's list instead of
+            // replacing that QSO (operator, 2026-12-12, KF4CCG + KC1QXL). Off: as before.
+            _smartModeForCqPicksCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Calling CQ: stations I pick during a QSO wait in Smart Mode",
+                AccessibleName = "Calling CQ: picks wait in Smart Mode",
+                AccessibleDescription = "While calling CQ, a station you pick during a QSO goes on Smart Mode's list and is worked when the QSO ends, instead of replacing it.",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 243),
+                TabIndex       = 9,
+                Checked        = ctrl.smartModeForCqPicks,
+                Font           = font,
+            };
+            smartStartGroup.Controls.Add(_smartModeForCqPicksCheckBox);
+
             // Item 3 (2026-09-10): launcher for the accessible RX/TX Audio Frequency Controls
             // window. Lives here (not Options > Radio) because this tab already owns the
             // transmit-frequency mode and the frequency step in Hz -- the same context those
@@ -924,7 +1087,7 @@ namespace WSJTX_Controller
                 Text           = "RX/TX Audio Frequency Controls...",
                 AccessibleName = "RX/TX Audio Frequency Controls",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 408),
+                Location       = new System.Drawing.Point(10, 464),
                 TabIndex       = 5,
                 Font           = font,
             };
@@ -946,6 +1109,9 @@ namespace WSJTX_Controller
             ctrl.otherStationRepliesBeforeYielding = Math.Max(1, Math.Min(6, repliesBeforeYielding));
             ctrl.smartStartCallsBeforeSwitch = Math.Max(0, Math.Min(20, (int)(_smartStartCallsBeforeSwitchNumeric?.Value ?? 0)));
             ctrl.smartModeStations = Math.Max(1, Math.Min(10, (int)(_smartModeStationsNumeric?.Value ?? WsjtxClient.DefaultSmartModeStations)));
+            ctrl.smartStartAnnounceAttempts = _smartStartAnnounceAttemptsCheckBox?.Checked ?? false;
+            ctrl.smartStartAnnounceEvery = Math.Max(1, Math.Min(20, (int)(_smartStartAnnounceEveryNumeric?.Value ?? 1)));
+            ctrl.smartModeForCqPicks = _smartModeForCqPicksCheckBox?.Checked ?? false;
         }
 
         private void ApplyGeneralSettings()
@@ -996,6 +1162,25 @@ namespace WSJTX_Controller
                 ctrl.TryApplyStationPowerLive();
             }
 
+            // The profile's antenna (2026-12-10): to the engine at once when it changed.
+            if (_antennaTextBox != null)
+            {
+                string antenna = _antennaTextBox.Text.Trim();
+                int ki = _antennaKindCombo.SelectedIndex;
+                string kind = ki >= 1 ? NativeEngineSettings.AntennaKinds[ki - 1].Kind : "";
+                bool rotatable = _antennaRotatableCheckBox.Checked;
+                double gain = (double)_antennaGainUpDown.Value;
+                var ne = ctrl.NativeEngine;
+                if (antenna != (ne.Antenna ?? "").Trim() || kind != (ne.AntennaKind ?? "") || rotatable != ne.AntennaRotatable || gain != ne.AntennaGainDbi)
+                {
+                    ne.Antenna = antenna;
+                    ne.AntennaKind = kind;
+                    ne.AntennaRotatable = rotatable;
+                    ne.AntennaGainDbi = gain;
+                    wsjtxClient.DirectSendStationAntenna();
+                }
+            }
+
             bool logSpaceWeather = _logSpaceWeatherCheckBox?.Checked ?? ctrl.NativeEngine.LogSpaceWeather;
             if (logSpaceWeather != ctrl.NativeEngine.LogSpaceWeather)
             {
@@ -1005,6 +1190,8 @@ namespace WSJTX_Controller
 
             bool osnTakePart = _osnTakePartCheckBox?.Checked ?? OpenSpotting.TakePart;
             bool osnShowScores = _osnShowScoresCheckBox?.Checked ?? OpenSpotting.ShowScores;
+            // A switch can stand ticked here only after Yes (or an earlier yes): the consent, kept.
+            if (_osnConsentYes && (osnTakePart || osnShowScores)) OpenSpotting.Consented = true;
             if (osnTakePart != OpenSpotting.TakePart || osnShowScores != OpenSpotting.ShowScores)
             {
                 OpenSpotting.TakePart = osnTakePart;
@@ -1024,7 +1211,9 @@ namespace WSJTX_Controller
         private void RefreshOsnStatus()
         {
             if (_osnStatusBox == null) return;
-            if (!OpenSpotting.TakePart && !OpenSpotting.ShowScores) { _osnStatusBox.Text = "Off"; return; }
+            bool on = OpenSpotting.TakePart || OpenSpotting.ShowScores;
+            if (!on) _osnStatusBox.Text = "Off";
+            // The station details are shown whether or not a switch is on, as Nexus shows them.
             System.Threading.Tasks.Task.Run(() => new ExternalDataClient().GetOsnView()).ContinueWith(t =>
             {
                 if (IsDisposed || !IsHandleCreated || _osnStatusBox.IsDisposed) return;
@@ -1032,9 +1221,33 @@ namespace WSJTX_Controller
                 BeginInvoke((Action)(() =>
                 {
                     if (_osnStatusBox.IsDisposed) return;
-                    _osnStatusBox.Text = OsnStatusText(v);
+                    if (on) _osnStatusBox.Text = OsnStatusText(v);
+                    if (_osnStationBox != null && !_osnStationBox.IsDisposed)
+                        _osnStationBox.Text = v == null ? "The engine did not answer." : OpenSpotting.StationText(v.Station);
                 }));
             });
+        }
+
+        // Turning either switch on: the first time ever, "What taking part sends" is asked, and only
+        // Yes leaves it ticked (Nexus asks once and never again, also after turning it off).
+        private void OsnSwitch_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_osnUnticking || !(sender is System.Windows.Forms.CheckBox box) || !box.Checked) return;
+            if (OpenSpotting.Consented || _osnConsentYes) return;
+            if (OsnTextDlg.AskConsent(this)) { _osnConsentYes = true; return; }
+            _osnUnticking = true;
+            try { box.Checked = false; } finally { _osnUnticking = false; }
+        }
+
+        private void OsnWaitingButton_Click(object sender, EventArgs e)
+        {
+            var v = new ExternalDataClient().GetOsnView();
+            string body = v == null ? "The engine did not answer."
+                        : string.IsNullOrWhiteSpace(v.Outbox) ? "No records are waiting to be sent."
+                        : OpenSpotting.MaskHidden(v.Outbox);
+            OsnTextDlg.ShowText(this, "Waiting to be sent",
+                "The file that will be sent, exactly as it is, one record per line. A score you were not shown is written here as hidden; the file sends it unchanged.",
+                body);
         }
 
         // "Last sent 14:02 UTC. Accepted 12, waiting 3." -- or the engine's silence said plainly.
@@ -4357,6 +4570,7 @@ namespace WSJTX_Controller
                 NotificationEventType.SmartStartYielded,
                 NotificationEventType.SmartStartTargetAvailable,
                 NotificationEventType.SmartStartEngaged,
+                NotificationEventType.SmartStartCallAttempt,
                 NotificationEventType.SmartStartWaiting,
                 NotificationEventType.SpaceWeatherStormWatch,
                 NotificationEventType.SpaceWeatherFlare,
@@ -5798,6 +6012,7 @@ namespace WSJTX_Controller
                 new { Key = "AwardNeeded",    Label = "Award needed (tracked award)",    Enabled = ctrl.soundEnabled_AwardNeeded,    File = ctrl.soundFile_AwardNeeded     },
                 new { Key = "SmartDropped",   Label = "Smart Mode station dropped",       Enabled = ctrl.soundEnabled_SmartDropped,   File = ctrl.soundFile_SmartDropped    },
                 new { Key = "SmartListEmpty", Label = "Smart Mode list empty",            Enabled = ctrl.soundEnabled_SmartListEmpty, File = ctrl.soundFile_SmartListEmpty  },
+                new { Key = "SmartListFull",  Label = "Smart Mode list full",             Enabled = ctrl.soundEnabled_SmartListFull,  File = ctrl.soundFile_SmartListFull   },
             };
 
             _soundsListBox = new System.Windows.Forms.CheckedListBox
@@ -6059,6 +6274,10 @@ namespace WSJTX_Controller
                     case "SmartListEmpty":
                         ctrl.soundEnabled_SmartListEmpty = enabled;
                         ctrl.soundFile_SmartListEmpty = file;
+                        break;
+                    case "SmartListFull":
+                        ctrl.soundEnabled_SmartListFull = enabled;
+                        ctrl.soundFile_SmartListFull = file;
                         break;
                 }
             }

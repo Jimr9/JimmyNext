@@ -107,6 +107,10 @@ namespace WSJTX_Controller
         SmartStartYielded,
         SmartStartEngaged,
 
+        // Which call Smart Mode is on for its station (2026-12-10): "K1ABC, call 3 of 10". Published
+        // only when Options > Transmit > Smart Mode "Announce each call attempt" is ticked.
+        SmartStartCallAttempt,
+
         // Notification-joining support (2026-09-11 speech-batching fix). A pseudo-category, NOT a
         // real publishable event -- no INotificationEvent class exists for it, and
         // NotificationCenter.Publish is never called with it. It exists only so the operator's

@@ -69,6 +69,16 @@ namespace WSJTX_Controller
         // a full turn again when it comes back. 0-20; 0 = never (the default, unchanged behavior).
         public int SmartStartCallsBeforeSwitch { get; set; } = 0;
 
+        // Say which call Smart Mode is on (operator, 2026-12-10): "K1ABC, call 3 of 10" after each
+        // call, counted per station; every N calls (1 = every call). Off by default. The wording
+        // and timing are the "Smart Mode call attempt" notification's.
+        public bool SmartStartAnnounceAttempts { get; set; } = false;
+        public int SmartStartAnnounceEvery { get; set; } = 1;
+
+        // Calling CQ, a station picked during a QSO waits on Smart Mode's list and is worked when
+        // that QSO ends, instead of replacing it (operator, 2026-12-12). Off by default.
+        public bool SmartModeForCqPicks { get; set; } = false;
+
         // How many stations Smart Mode's list holds, 1-10 (operator, 2026-10-02; per profile and in
         // Options since 2026-10-06, so a contest profile can keep 1 and a DX profile 5). A profile
         // without its own value takes the one set by hand in Shared.ini before then, else 3.
@@ -168,6 +178,10 @@ namespace WSJTX_Controller
                 SmartStartTimeLimitMinutes = timeLimitMinutes;
             if (int.TryParse(ini.Read("smartStartCallsBeforeSwitch"), out int callsBeforeSwitch) && callsBeforeSwitch >= 0 && callsBeforeSwitch <= 20)
                 SmartStartCallsBeforeSwitch = callsBeforeSwitch;
+            SmartStartAnnounceAttempts = ini.Read("smartStartAnnounceAttempts") == "True";
+            if (int.TryParse(ini.Read("smartStartAnnounceEvery"), out int announceEvery) && announceEvery >= 1 && announceEvery <= 20)
+                SmartStartAnnounceEvery = announceEvery;
+            SmartModeForCqPicks = ini.Read("smartModeForCqPicks") == "True";
             SmartModeStations = int.TryParse(ini.Read(WsjtxClient.SmartModeStationsKey), out int stations) && stations >= 1 && stations <= 10
                 ? stations
                 : SharedIniNumbers.Read(WsjtxClient.SmartModeStationsKey, WsjtxClient.DefaultSmartModeStations, 1, 10);
@@ -210,6 +224,9 @@ namespace WSJTX_Controller
             ini.Write("smartStartMaxStandbyRounds", SmartStartMaxStandbyRounds.ToString());
             ini.Write("smartStartTimeLimitMinutes", SmartStartTimeLimitMinutes.ToString());
             ini.Write("smartStartCallsBeforeSwitch", SmartStartCallsBeforeSwitch.ToString());
+            ini.Write("smartStartAnnounceAttempts", SmartStartAnnounceAttempts.ToString());
+            ini.Write("smartStartAnnounceEvery", SmartStartAnnounceEvery.ToString());
+            ini.Write("smartModeForCqPicks", SmartModeForCqPicks.ToString());
             ini.Write(WsjtxClient.SmartModeStationsKey, SmartModeStations.ToString());
             ini.Write("otherStationRepliesBeforeYielding", OtherStationRepliesBeforeYielding.ToString());
 

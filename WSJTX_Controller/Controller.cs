@@ -99,6 +99,9 @@ namespace WSJTX_Controller
         public int smartStartTimeLimitMinutes { get => Settings.SmartStartTimeLimitMinutes; set => Settings.SmartStartTimeLimitMinutes = value; }
         public int smartStartCallsBeforeSwitch { get => Settings.SmartStartCallsBeforeSwitch; set => Settings.SmartStartCallsBeforeSwitch = value; }
         public int smartModeStations { get => Settings.SmartModeStations; set => Settings.SmartModeStations = value; }
+        public bool smartStartAnnounceAttempts { get => Settings.SmartStartAnnounceAttempts; set => Settings.SmartStartAnnounceAttempts = value; }
+        public int smartStartAnnounceEvery { get => Settings.SmartStartAnnounceEvery; set => Settings.SmartStartAnnounceEvery = value; }
+        public bool smartModeForCqPicks { get => Settings.SmartModeForCqPicks; set => Settings.SmartModeForCqPicks = value; }
         public int otherStationRepliesBeforeYielding { get => Settings.OtherStationRepliesBeforeYielding; set => Settings.OtherStationRepliesBeforeYielding = value; }
         public bool rawShowCq = true;
         public bool rawShowDirected = true;
@@ -247,6 +250,8 @@ namespace WSJTX_Controller
         public string soundFile_SmartDropped      = "";
         public bool   soundEnabled_SmartListEmpty = false;
         public string soundFile_SmartListEmpty    = "";
+        public bool   soundEnabled_SmartListFull  = false;
+        public string soundFile_SmartListFull     = "";
 
         // Feature flags
         public bool   wantedCallAnywhereEnabled   = true;
@@ -986,8 +991,7 @@ namespace WSJTX_Controller
                 }
                 usePskReporter = iniFile.Read("usePskReporter") != "False";              //default: true
                 // Open Spotting Network (2026-12-06): both off unless the operator turned them on.
-                OpenSpotting.TakePart = iniFile.Read(OpenSpotting.TakePartKey) == "True";
-                OpenSpotting.ShowScores = iniFile.Read(OpenSpotting.ShowScoresKey) == "True";
+                OpenSpotting.Load(key => iniFile.Read(key));
                 showUsStateCheckBox.Checked = iniFile.Read("showUsState") == "True";
                 Settings.LoadFromIni(iniFile);
                 AppLook.LoadBounds(key => iniFile.Read(key));   // where the other windows were last closed
@@ -1092,6 +1096,8 @@ namespace WSJTX_Controller
                 if (iniFile.KeyExists("soundFile_SmartDropped"))      soundFile_SmartDropped      = iniFile.Read("soundFile_SmartDropped");
                 if (iniFile.KeyExists("soundEnabled_SmartListEmpty")) soundEnabled_SmartListEmpty = iniFile.Read("soundEnabled_SmartListEmpty") == "True";
                 if (iniFile.KeyExists("soundFile_SmartListEmpty"))    soundFile_SmartListEmpty    = iniFile.Read("soundFile_SmartListEmpty");
+                if (iniFile.KeyExists("soundEnabled_SmartListFull"))  soundEnabled_SmartListFull  = iniFile.Read("soundEnabled_SmartListFull") == "True";
+                if (iniFile.KeyExists("soundFile_SmartListFull"))     soundFile_SmartListFull     = iniFile.Read("soundFile_SmartListFull");
                 if (iniFile.KeyExists("soundsEnabled"))               soundsEnabled               = iniFile.Read("soundsEnabled") != "False";
                 alertRegions = AlertRegions.Parse(iniFile.Read("alertRegions")).Format();
 
@@ -1956,6 +1962,8 @@ namespace WSJTX_Controller
                 iniFile.Write("soundFile_SmartDropped",      soundFile_SmartDropped      ?? "");
                 iniFile.Write("soundEnabled_SmartListEmpty", soundEnabled_SmartListEmpty.ToString());
                 iniFile.Write("soundFile_SmartListEmpty",    soundFile_SmartListEmpty    ?? "");
+                iniFile.Write("soundEnabled_SmartListFull",  soundEnabled_SmartListFull.ToString());
+                iniFile.Write("soundFile_SmartListFull",     soundFile_SmartListFull     ?? "");
                 iniFile.Write("soundsEnabled",               soundsEnabled.ToString());
                 iniFile.Write("alertRegions",                alertRegions ?? "");
                 iniFile.Write("txOddOffset",  wsjtxClient.cachedOddOffset.ToString());
@@ -3296,6 +3304,7 @@ namespace WSJTX_Controller
             Notifications.SaveToIni(iniFile);
             iniFile.Write(OpenSpotting.TakePartKey, OpenSpotting.TakePart.ToString());
             iniFile.Write(OpenSpotting.ShowScoresKey, OpenSpotting.ShowScores.ToString());
+            iniFile.Write(OpenSpotting.ConsentedKey, OpenSpotting.Consented.ToString());
             NativeEngine.SaveToIni(iniFile);
             Station.SaveToIni(iniFile);
 
@@ -3395,6 +3404,8 @@ namespace WSJTX_Controller
             iniFile.Write("soundFile_SmartDropped",      soundFile_SmartDropped      ?? "");
             iniFile.Write("soundEnabled_SmartListEmpty", soundEnabled_SmartListEmpty.ToString());
             iniFile.Write("soundFile_SmartListEmpty",    soundFile_SmartListEmpty    ?? "");
+            iniFile.Write("soundEnabled_SmartListFull",  soundEnabled_SmartListFull.ToString());
+            iniFile.Write("soundFile_SmartListFull",     soundFile_SmartListFull     ?? "");
             iniFile.Write("soundsEnabled",               soundsEnabled.ToString());
             iniFile.Write("alertRegions",                alertRegions ?? "");
         }

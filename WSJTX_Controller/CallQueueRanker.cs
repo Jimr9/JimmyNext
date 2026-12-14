@@ -128,6 +128,19 @@ namespace WSJTX_Controller
             };
         }
 
+        // Awards only label a station, never remove one (KG4QWH, 2026-12-10): with DXCC checked
+        // and the USA worked but unconfirmed, every US station was labelled "worked, unconfirmed"
+        // and, that filter being off, dropped -- although "Ordinary CQ" was on. An award
+        // label whose own filter is off is filtered as an ordinary station (Ordinary CQ),
+        // for listing and Alt+N alike; the label itself stays for tags and speech.
+        public WsjtxClient.CallCategory FilterCategory(WsjtxClient.CallCategory cat)
+        {
+            if ((cat == WsjtxClient.CallCategory.STILL_NEEDED || cat == WsjtxClient.CallCategory.STILL_UNCONFIRMED)
+                && !callingEnabled.Contains(cat))
+                return WsjtxClient.CallCategory.DEFAULT;
+            return cat;
+        }
+
         // POTA, SOTA, and MANUAL_SEL are hidden from the Call Filters UI; they follow the Directed CQ entry.
         public bool IsCallingEnabled(WsjtxClient.CallCategory cat)
         {
