@@ -1150,11 +1150,14 @@ namespace WSJTX_Controller
             string program = asm.GetName().Name ?? "Jimmy Next";
             string version = (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)?.InformationalVersion ?? "").Trim();
             string F(string tag, string value) => $"<{tag}:{Encoding.UTF8.GetByteCount(value)}>{value}";
-            var sb = new StringBuilder($"{program} ADIF export\n");
-            sb.Append(F("ADIF_VER", "3.1.4")).Append('\n');
-            sb.Append(F("PROGRAMID", program)).Append('\n');
-            if (version.Length > 0) sb.Append(F("PROGRAMVERSION", version)).Append('\n');
-            sb.Append(F("CREATED_TIMESTAMP", DateTime.UtcNow.ToString("yyyyMMdd HHmmss", CultureInfo.InvariantCulture))).Append('\n');
+            // Windows line ends (CR LF, Jim 2026-12-15): with LF alone many Windows programs show
+            // the whole file as one line. ADIF ignores whatever is between fields, so readers are
+            // unaffected; nothing inside a field changes.
+            var sb = new StringBuilder($"{program} ADIF export\r\n");
+            sb.Append(F("ADIF_VER", "3.1.4")).Append("\r\n");
+            sb.Append(F("PROGRAMID", program)).Append("\r\n");
+            if (version.Length > 0) sb.Append(F("PROGRAMVERSION", version)).Append("\r\n");
+            sb.Append(F("CREATED_TIMESTAMP", DateTime.UtcNow.ToString("yyyyMMdd HHmmss", CultureInfo.InvariantCulture))).Append("\r\n");
             return sb.Append("<EOH>").ToString();
         }
 
@@ -1213,7 +1216,7 @@ namespace WSJTX_Controller
                 var rowsById = rows.Error == null && rows.Rows != null
                     ? rows.Rows.Where(q => q.Id != null).GroupBy(q => q.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
                     : null;
-                var sb = new StringBuilder(header).Append('\n');
+                var sb = new StringBuilder(header).Append("\r\n");
                 int written = 0, missing = 0;
                 foreach (var nid in wanted)
                 {
@@ -1221,7 +1224,7 @@ namespace WSJTX_Controller
                     {
                         NexusQso q = null;
                         rowsById?.TryGetValue(nid, out q);
-                        sb.Append(WithCountryByDxcc(rec, q?.CountryByDxcc, keepLogged: q != null && !q.CountrySpellingOnly)).Append(" <eor>\n"); written++;
+                        sb.Append(WithCountryByDxcc(rec, q?.CountryByDxcc, keepLogged: q != null && !q.CountrySpellingOnly)).Append(" <eor>\r\n"); written++;
                     }
                     else missing++;
                 }

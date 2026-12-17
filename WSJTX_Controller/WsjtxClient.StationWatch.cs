@@ -598,6 +598,18 @@ namespace WSJTX_Controller
             Notify?.Publish(new SmartStartCallAttemptEvent(SC(_smartStart.TargetCall), attempt, Math.Max(0, repeatLimit)));
         }
 
+        // The same count for a station called with Smart Mode off (KF4CCG, 2026-12-15), when
+        // Options > Transmit "Announce each call, Smart Mode off" is ticked: the count Jimmy gives
+        // up by (discardCallCycleCount, calls in a row with no answer) out of the limit in use
+        // (maxTxRepeat), so "call 10 of 10" is the last call. Smart Mode's own count is
+        // AnnounceSmartCallAttempt; "Smart Mode off" is the same test LiveCounterValues uses.
+        private void AnnounceManualCallAttempt()
+        {
+            if (!ctrl.manualCallAnnounceAttempts || _smartStart.IsActive) return;
+            if (discardCallCycleCount <= 0 || string.IsNullOrEmpty(callInProg)) return;
+            Notify?.Publish(new ManualCallAttemptEvent(SC(callInProg), discardCallCycleCount, Math.Max(0, maxTxRepeat)));
+        }
+
         // ── Smart Mode's waiting list (operator, 2026-10-02) ───────────────────────────────────
 
         // Another station picked while Smart Mode already has one: watched alongside it.

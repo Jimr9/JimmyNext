@@ -251,6 +251,14 @@ namespace WSJTX_Controller
                 new NotificationVariable("AttemptOrdinal", "The same, as \"3rd\"."),
                 new NotificationVariable("Limit", "The Repeat limit (0 = no limit)."),
             },
+            [NotificationEventType.ManualCallAttempt] = new List<NotificationVariable>
+            {
+                new NotificationVariable("Target", "The station you are calling."),
+                new NotificationVariable("Progress", "\"2 of 10\" -- the call just sent and the Repeat limit, or just \"2\" when there is no limit. The default template."),
+                new NotificationVariable("Attempt", "The call just sent, as a number (\"2\"). Starts again at 1 when the station sends you something."),
+                new NotificationVariable("AttemptOrdinal", "The same, as \"2nd\"."),
+                new NotificationVariable("Limit", "The Repeat limit (0 = no limit)."),
+            },
             [NotificationEventType.ErrorWarning] = new List<NotificationVariable>
             {
                 new NotificationVariable("Source", "What reported the error, e.g. \"Radio\", \"Native engine\"."),

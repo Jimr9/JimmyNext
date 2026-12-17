@@ -101,6 +101,7 @@ namespace WSJTX_Controller
         public int smartModeStations { get => Settings.SmartModeStations; set => Settings.SmartModeStations = value; }
         public bool smartStartAnnounceAttempts { get => Settings.SmartStartAnnounceAttempts; set => Settings.SmartStartAnnounceAttempts = value; }
         public int smartStartAnnounceEvery { get => Settings.SmartStartAnnounceEvery; set => Settings.SmartStartAnnounceEvery = value; }
+        public bool manualCallAnnounceAttempts { get => Settings.ManualCallAnnounceAttempts; set => Settings.ManualCallAnnounceAttempts = value; }
         public bool smartModeForCqPicks { get => Settings.SmartModeForCqPicks; set => Settings.SmartModeForCqPicks = value; }
         public int otherStationRepliesBeforeYielding { get => Settings.OtherStationRepliesBeforeYielding; set => Settings.OtherStationRepliesBeforeYielding = value; }
         public bool rawShowCq = true;
@@ -7280,6 +7281,9 @@ namespace WSJTX_Controller
                 wsjtxClient.ApplySortOrder(dlg.SelectedOrder, dlg.SelectedBeam);
                 wsjtxClient.ApplyCategoryWeights(dlg.SelectedCategoryWeights);
                 wsjtxClient.ApplyCallingPriorities(dlg.SelectedCallingPriorities);
+                // "Still Need (worked, unconfirmed)" decides whether a station is labelled Unconf at
+                // all (AD9CA, 2026-12-15): re-label the stations already listed when it changes.
+                wsjtxClient.RefreshQueuedAwardTags();
                 // Found live, 2026-08-10: ApplySortOrder/ApplyCategoryWeights/ApplyCallingPriorities
                 // only update the ranking SETTINGS -- none of them re-rank the calls already sitting
                 // in the queue, so a new primary sort criterion (e.g. "strongest signal") never

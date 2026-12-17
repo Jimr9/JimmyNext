@@ -2432,9 +2432,12 @@ namespace WSJTX_Controller
             // txEnabled reconciliation just above (not up with consecTxCount near the top of this
             // method) so DiscardCall()'s own "wasTxEnabled" capture reads this poll's fresh,
             // reconciled value, not a stale pre-poll one.
-            if (wasTransmitting && !transmitting && discardCall != null && discardCall == callInProg
-                && ++discardCallCycleCount >= maxTxRepeat)
-                DiscardCall();
+            if (wasTransmitting && !transmitting && discardCall != null && discardCall == callInProg)
+            {
+                ++discardCallCycleCount;
+                AnnounceManualCallAttempt();   // "K1ABC, call 2 of 10", when asked for (Smart Mode off)
+                if (discardCallCycleCount >= maxTxRepeat) DiscardCall();
+            }
 
             // Smart QSO Start: ONE continuous calling effort per armed target/session. Every
             // actual transmitted calling over to the captured target -- the initial call,

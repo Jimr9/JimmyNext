@@ -368,7 +368,7 @@ namespace WSJTX_Controller
                     {
                         string band = FreqToBandStr(dialFrequency / 1e6);
                         if (band == null) band = "???";
-                        string date = DateTime.Now.ToShortDateString();     //local date/time
+                        string date = PotaLogTracker.Today;     // UTC: the POTA day
                         string potaInfo = $"{date},{band},{mode}";
                         DebugOutput($"{spacer}potaInfo:{potaInfo}");
                         if (list.Contains(potaInfo))
@@ -575,7 +575,10 @@ namespace WSJTX_Controller
             foreach (string call in callQueue.ToArray())
             {
                 if (!callDict.TryGetValue(call, out EnqueueDecodeMessage d)) continue;
-                if (d.Category != CallCategory.STILL_NEEDED && d.Category != CallCategory.STILL_UNCONFIRMED) continue;
+                // DEFAULT too (2026-12-15): an ordinary station becomes Unconf again when "Still Need
+                // (worked, unconfirmed)" is turned back on (see AwardTagger.DeriveCategory).
+                if (d.Category != CallCategory.STILL_NEEDED && d.Category != CallCategory.STILL_UNCONFIRMED
+                    && d.Category != CallCategory.DEFAULT) continue;
 
                 CallCategory newCategory = _awardTagger.DeriveCategory(d);
                 if (newCategory != d.Category)

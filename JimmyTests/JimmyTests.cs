@@ -2066,6 +2066,8 @@ static class JimmyTests
         NotificationTemplateComponentParserTests();
         NotificationVariableRegistryTests();
         SmartModeCallAttemptTests();
+        ManualCallAttemptTests();
+        PotaUtcDayTests();
         NotificationHistoryServiceTests();
         NotificationDefaultsAllTemplatesValidTests();
         NotificationPolicyExtendedFieldsTests();
@@ -4225,8 +4227,19 @@ static class JimmyTests
             }"));
             Check("KG4QWH: worked-unconfirmed box off, All other calls on -- a new US station is still listed",
                   wcKg4qwh.TestCallQueueString.Contains("W9EVN"), true);
-            Check("KG4QWH: ...and keeps its award label",
-                  wcKg4qwh.callDict.TryGetValue("W9EVN", out var dk) && dk.Category == WsjtxClient.CallCategory.STILL_UNCONFIRMED, true);
+            // AD9CA, 2026-12-15 (Jim): with "worked, unconfirmed" off, confirmed or not is not
+            // tracked at all -- no Unconf label (this check used to expect the label kept).
+            Check("AD9CA: worked-unconfirmed box off -- the station has no Unconf label, it is an ordinary one",
+                  wcKg4qwh.callDict.TryGetValue("W9EVN", out var dk) && dk.Category == WsjtxClient.CallCategory.DEFAULT, true);
+            wcKg4qwh.Ranker.callingEnabled.Add(WsjtxClient.CallCategory.STILL_UNCONFIRMED);
+            wcKg4qwh.RefreshQueuedAwardTags();
+            Check("AD9CA: box turned back on -- the listed station is labelled Unconf again",
+                  wcKg4qwh.callDict.TryGetValue("W9EVN", out var dk2) && dk2.Category == WsjtxClient.CallCategory.STILL_UNCONFIRMED, true);
+            wcKg4qwh.Ranker.callingEnabled.Remove(WsjtxClient.CallCategory.STILL_UNCONFIRMED);
+            wcKg4qwh.RefreshQueuedAwardTags();
+            Check("AD9CA: box turned off again -- the label goes, the station stays listed",
+                  wcKg4qwh.callDict.TryGetValue("W9EVN", out var dk3) && dk3.Category == WsjtxClient.CallCategory.DEFAULT
+                  && wcKg4qwh.TestCallQueueString.Contains("W9EVN"), true);
             Check("KG4QWH: its box off, the label is filtered as All other calls (listing and Alt+N)",
                   wcKg4qwh.Ranker.FilterCategory(WsjtxClient.CallCategory.STILL_UNCONFIRMED) == WsjtxClient.CallCategory.DEFAULT, true);
             Check("KG4QWH: Still needed with its box off is filtered as All other calls too",
@@ -14241,6 +14254,95 @@ static class JimmyTests
         finally { try { File.Delete(tmp); } catch { } }
     }
 
+    // KF4CCG, 2026-12-15: the call count for a station called with Smart Mode off, its own
+    // switch. Real transmit-just-ended edge, driven through SNAPSHOTs.
+    static void ManualCallAttemptTests()
+    {
+        Console.WriteLine("\n── Call attempt with Smart Mode off (its own switch) ──");
+        Check("manual call attempt: default wording reads 'K 1 A B C, call 2 of 10.'",
+            NotificationTemplateEngine.Format(NotificationDefaults.Policies[NotificationEventType.ManualCallAttempt].Template,
+                new ManualCallAttemptEvent("K 1 A B C", 2, 10).ToTokens()) == "K 1 A B C, call 2 of 10.", true);
+        Check("manual call attempt: listed in Notifications with its name",
+            NotificationDefaults.DisplayNames.TryGetValue(NotificationEventType.ManualCallAttempt, out var name) && name == "Call attempt (Smart Mode off)", true);
+        Check("manual call attempt: its variables match the event",
+            new HashSet<string>(NotificationVariableRegistry.For(NotificationEventType.ManualCallAttempt)
+                .Where(v => !NotificationVariableRegistry.IsUniversal(v.Key)).Select(v => v.Key))
+            .SetEquals(new ManualCallAttemptEvent("K1ABC", 1, 10).ToTokens().Keys), true);
+
+        string tmp = Path.Combine(Path.GetTempPath(), "JimmyTest_ManualAttempt_" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            Check("manual call attempt setting: off by default", new JimmySettings().ManualCallAnnounceAttempts, false);
+            new JimmySettings { ManualCallAnnounceAttempts = true }.SaveToIni(new IniFile(tmp));
+            var loaded = new JimmySettings();
+            loaded.LoadFromIni(new IniFile(tmp));
+            Check("manual call attempt setting: kept in the profile, apart from Smart Mode's",
+                loaded.ManualCallAnnounceAttempts && !loaded.SmartStartAnnounceAttempts, true);
+        }
+        finally { try { File.Delete(tmp); } catch { } }
+
+        (WsjtxClient wc, FakeNotificationDelivery said) MakeClient(bool on)
+        {
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
+            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.manualCallAnnounceAttempts = on;
+            ctrl.timeoutNumUpDown.Value = 3;
+            var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            var said = new FakeNotificationDelivery();
+            wc.Notify = NewTestNotificationCenter(new NotificationSettings(), said);
+            wc.TestSetDirectConnected(true);
+            wc.TestSetMode("FT8");
+            wc.UpdateMaxTxRepeat();
+            wc.callInProg = "K4YT";
+            wc.TestStartDiscardCall("K4YT");
+            return (wc, said);
+        }
+        DirectSnapshot Snap(bool tx, ulong slot) => ParseDirectSnapshot(@"{
+            ""mycall"": ""KB0UZT"", ""mygrid"": ""FN42"",
+            ""radio"": { ""dialMhz"": 14.074, ""transmitting"": " + (tx ? "true" : "false") + @", ""slot"": " + slot + @" },
+            ""recentDecodes"": [],
+            ""qso"": { ""state"": ""calling"", ""txNow"": ""K4YT KB0UZT FN42"" }
+        }");
+        try
+        {
+            var (wc, said) = MakeClient(on: true);
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(true, 100));
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(false, 101));
+            Check("switch on: after the 1st call, 'K4YT, call 1 of 3.' is said",
+                said.AllText.Any(t => t.Contains("call 1 of 3")), true);
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(true, 102));
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(false, 103));
+            Check("switch on: after the 2nd call, 'call 2 of 3'",
+                said.AllText.Any(t => t.Contains("call 2 of 3")), true);
+            Check("switch on: the count is the give-up count", wc.TestDiscardCallCycleCount == 2, true);
+
+            var (wcOff, saidOff) = MakeClient(on: false);
+            wcOff.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(true, 100));
+            wcOff.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(false, 101));
+            Check("switch off: nothing said, the count still runs",
+                !saidOff.AllText.Any(t => t.Contains(" of 3")) && wcOff.TestDiscardCallCycleCount == 1, true);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  ManualCallAttemptTests threw: {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+            failed++;
+        }
+    }
+
+    // KF4CCG, 2026-12-16: the POTA "already worked today" day is the UTC day, whatever time
+    // Jimmy Next shows -- one station per band per mode per UTC day.
+    static void PotaUtcDayTests()
+    {
+        Console.WriteLine("\n── POTA day is the UTC day ──");
+        var utcEvening = new DateTime(2026, 12, 17, 0, 30, 0, DateTimeKind.Utc);   // 7:30 PM Dec 16, Eastern
+        CheckStr("POTA day: 00:30 UTC Dec 17 is Dec 17", PotaLogTracker.PotaDay(utcEvening), new DateTime(2026, 12, 17).ToShortDateString());
+        CheckStr("POTA day: a local time is turned into UTC first", PotaLogTracker.PotaDay(utcEvening.ToLocalTime()), new DateTime(2026, 12, 17).ToShortDateString());
+        CheckStr("POTA day: today follows UTC", PotaLogTracker.Today, DateTime.UtcNow.Date.ToShortDateString());
+    }
+
     static void NotificationVariableRegistryTests()
     {
         Console.WriteLine("\n── NotificationVariableRegistry ──");
@@ -22490,7 +22592,7 @@ static class JimmyTests
             wc.activeAwardTags["CUST"] = Tag("CUST", "Thirteen Colonies Special Event", "Colonies", "13 Col");
             Check("short names: in labels for built-in and custom awards; status name in the status only",
                 tagger.CategoryTag(Msg("WAS")) == "States Needed" && tagger.StatusTag(Msg("WAS")) == "States Needed"
-                && tagger.CategoryTag(Msg("CUST", false)) == "Colonies Unconf" && tagger.StatusTag(Msg("CUST", false)) == "13 Col Unconf", true);
+                && tagger.CategoryTag(Msg("CUST", false)) == "Colonies Unconfirmed" && tagger.StatusTag(Msg("CUST", false)) == "13 Col Unconfirmed", true);
 
             wc.activeAwardTags["CUST"] = Tag("CUST", "Thirteen Colonies Special Event", "Colonies", null, show: false);
             Check("not shown in status: gone from the status, still in the label",
@@ -23477,7 +23579,7 @@ static class JimmyTests
         // Labels: the activation's place, never the home state.
         var idaho = new SpotRows.Facts { Call = "K1ABC", Band = "20m", Activation = true, Places = new List<string> { "US-ID" }, HomeState = "TX", CqZone = 3, Dxcc = 291 };
         CheckStr("every checked award that applies is named, in order, with the list's own words",
-            string.Join("; ", SpotRows.AwardLabels(idaho, all)), "WAS Needed; Zone Needed; DXCC Unconf; Parks 100 Needed");
+            string.Join("; ", SpotRows.AwardLabels(idaho, all)), "WAS Needed; Zone Needed; DXCC Unconfirmed; Parks 100 Needed");
         var texasHome = new SpotRows.Facts { Call = "W5XYZ", Band = "20m", Activation = true, Places = new List<string> { "US-TX" }, HomeState = "ID" };
         Check("an activator whose HOME state is needed, activating one that is not, is not labeled", SpotRows.AwardLabels(texasHome, new[] { was }).Count == 0, true);
         var unknown = new SpotRows.Facts { Call = "W5XYZ", Band = "20m", Activation = true, Places = new List<string>(), HomeState = "ID" };
@@ -23489,7 +23591,7 @@ static class JimmyTests
         var bothNeeded = new SpotRows.Facts { Call = "W5XYZ", Band = "20m", Activation = true, Places = new List<string> { "US-ID", "US-ND" } };
         CheckStr("a park in two states that are both needed is plainly needed", string.Join("; ", SpotRows.AwardLabels(bothNeeded, new[] { was })), "WAS Needed");
         var home = new SpotRows.Facts { Call = "W7AAA", Band = "20m", Activation = false, HomeState = "MT" };
-        CheckStr("a DX spot uses the station's home state: worked but not confirmed", string.Join("; ", SpotRows.AwardLabels(home, new[] { was })), "WAS Unconf");
+        CheckStr("a DX spot uses the station's home state: worked but not confirmed", string.Join("; ", SpotRows.AwardLabels(home, new[] { was })), "WAS Unconfirmed");
         var border = new SpotRows.Facts { Call = "W0AAA", Band = "20m", Activation = false, HomeState = "MN-ND" };
         CheckStr("a border-straddling home value matches when either state is needed, as for a decode", string.Join("; ", SpotRows.AwardLabels(border, new[] { was })), "WAS Needed");
         var wanted = new SpotRows.Facts { Call = "K1ABC", Band = "20m", Activation = false, Wanted = true };
@@ -23497,7 +23599,7 @@ static class JimmyTests
         Check("no awards checked, or none loaded: no labels, never a guess", SpotRows.AwardLabels(idaho, null).Count == 0 && SpotRows.AwardLabels(idaho, new WsjtxClient.ActiveAwardTag[0]).Count == 0, true);
         CheckStr("the same label a decode gets (AwardTagger.AwardLabel), short name or the old WAS/Zone/DXCC words",
             AwardTagger.AwardLabel("WAS", "", "Worked All States", true) + "|" + AwardTagger.AwardLabel("X", "Parks 100", "Long name", false) + "|" + AwardTagger.AwardLabel("X", "", "Long name", true),
-            "WAS Needed|Parks 100 Unconf|Long name Needed");
+            "WAS Needed|Parks 100 Unconfirmed|Long name Needed");
         CheckStr("the status-only name and 'show in status' do not change a spot's label", SpotRows.AwardLabels(wanted, new[] { mine }).Last(), "Parks 100 Needed");
 
         // Bands.
@@ -24076,6 +24178,8 @@ static class JimmyTests
         string header = NexusLogbookService.AdifExportHeader();
         Check("export header: program Jimmy Next, a version, a creation time, <EOH>",
             header.Contains("<PROGRAMID:10>Jimmy Next") && header.Contains("<PROGRAMVERSION:") && header.Contains("<CREATED_TIMESTAMP:15>") && header.EndsWith("<EOH>"), true);
+        Check("export header: Windows line ends (CR LF), no bare LF",
+            header.Contains("\r\n") && !System.Text.RegularExpressions.Regex.IsMatch(header, "(?<!\r)\n"), true);
     }
 
 

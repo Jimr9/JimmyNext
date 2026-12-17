@@ -59,6 +59,17 @@ stay pinned; do NOT import `main`. What the next stable upgrade needs:
   SET_CLOCK_CHECK uses Nexus's public `apply_settings` + `clear_clock_offset(true)`; ATU_STATUS
   reads PTT with Nexus's `Rig::read_ptt`. Both are public API -- check they still exist.
 
+## Nine-patch re-assessment -- 2026-12-17 (v1.26.1 -> v1.26.2)
+
+1.26.2 is Nexus's transmit-safety fix release (Stop TX taken from before the over's build and
+pre-key CAT; refused or unconfirmed splits turned off before keying). All nine patches kept,
+same +/- payload: upstream still has no `dont_set_mode`, no `keep_logged_location`, and #538
+(CQ run "none") is still open. `tempo-audio-slot.patch` re-anchored by hand: 1.26.2 passes the
+Stop TX count into `apply_tx_dial_shift` (`stops`) and takes `stop` above the match, but the
+`dont_set_mode` gate stays on the same `let md` line. The other eight apply by offset; settings
+hunk 2 checked (lands in Settings' Default), the service test hunk fuzzes into `mod tests` as
+before. EQSL_PROGRAM_VERSION 1.26.2.
+
 ## Eight-patch re-assessment -- 2026-11-25 (v1.25.0 -> v1.25.1)
 
 1.25.1 is Nexus's Rig-split safety release. All eight patches kept, same +/- payload.

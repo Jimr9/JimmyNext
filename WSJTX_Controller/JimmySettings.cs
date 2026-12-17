@@ -75,6 +75,11 @@ namespace WSJTX_Controller
         public bool SmartStartAnnounceAttempts { get; set; } = false;
         public int SmartStartAnnounceEvery { get; set; } = 1;
 
+        // The same count for a station called with Smart Mode off (KF4CCG, 2026-12-15): "K1ABC,
+        // call 2 of 10" after each call, out of the Repeat limit. Its own switch, off by default;
+        // wording and timing are the "Call attempt (Smart Mode off)" notification's.
+        public bool ManualCallAnnounceAttempts { get; set; } = false;
+
         // Calling CQ, a station picked during a QSO waits on Smart Mode's list and is worked when
         // that QSO ends, instead of replacing it (operator, 2026-12-12). Off by default.
         public bool SmartModeForCqPicks { get; set; } = false;
@@ -181,6 +186,7 @@ namespace WSJTX_Controller
             SmartStartAnnounceAttempts = ini.Read("smartStartAnnounceAttempts") == "True";
             if (int.TryParse(ini.Read("smartStartAnnounceEvery"), out int announceEvery) && announceEvery >= 1 && announceEvery <= 20)
                 SmartStartAnnounceEvery = announceEvery;
+            ManualCallAnnounceAttempts = ini.Read("manualCallAnnounceAttempts") == "True";
             SmartModeForCqPicks = ini.Read("smartModeForCqPicks") == "True";
             SmartModeStations = int.TryParse(ini.Read(WsjtxClient.SmartModeStationsKey), out int stations) && stations >= 1 && stations <= 10
                 ? stations
@@ -226,6 +232,7 @@ namespace WSJTX_Controller
             ini.Write("smartStartCallsBeforeSwitch", SmartStartCallsBeforeSwitch.ToString());
             ini.Write("smartStartAnnounceAttempts", SmartStartAnnounceAttempts.ToString());
             ini.Write("smartStartAnnounceEvery", SmartStartAnnounceEvery.ToString());
+            ini.Write("manualCallAnnounceAttempts", ManualCallAnnounceAttempts.ToString());
             ini.Write("smartModeForCqPicks", SmartModeForCqPicks.ToString());
             ini.Write(WsjtxClient.SmartModeStationsKey, SmartModeStations.ToString());
             ini.Write("otherStationRepliesBeforeYielding", OtherStationRepliesBeforeYielding.ToString());

@@ -55,12 +55,16 @@ namespace WSJTX_Controller
                         // different checked award.
                         string neededRuleId = MatchedAwardRuleId(d);
                         if (neededRuleId != null) { cat = WsjtxClient.CallCategory.STILL_NEEDED; d.MatchedAwardRuleId = neededRuleId; }
-                        else
+                        // Unconf only when "Still Need (worked, unconfirmed)" is on (AD9CA, Jim,
+                        // 2026-12-15): with it off, confirmed or not is not tracked at all -- no
+                        // tag, no summary count, no speech; the station is an ordinary one.
+                        else if (_wc.Ranker.callingEnabled.Contains(WsjtxClient.CallCategory.STILL_UNCONFIRMED))
                         {
                             string unconfirmedRuleId = MatchedUnconfirmedAwardRuleId(d);
                             if (unconfirmedRuleId != null) { cat = WsjtxClient.CallCategory.STILL_UNCONFIRMED; d.MatchedAwardRuleId = unconfirmedRuleId; }
                             else cat = WsjtxClient.CallCategory.DEFAULT;
                         }
+                        else cat = WsjtxClient.CallCategory.DEFAULT;
                     }
                     break;
             }

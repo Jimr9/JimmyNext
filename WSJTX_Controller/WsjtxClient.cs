@@ -3308,7 +3308,7 @@ namespace WSJTX_Controller
             // for a contact SQLite never actually stored would itself be a false-success signal
             // (the same class of problem this whole block exists to prevent), not a separate
             // over-the-air-event exception like the TX-hold counters below.
-            if (pota && !localWriteFailed) _potaLog.Add(call, DateTime.Now, band, mode);         //local date/time
+            if (pota && !localWriteFailed) _potaLog.Add(call, DateTime.UtcNow, band, mode);      // UTC: the POTA day
             consecCqCount = 0;
             consecTimeoutCount = 0;
             consecTxCount = 0;

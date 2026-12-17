@@ -515,6 +515,16 @@ namespace WSJTX_Controller
                 SpeakWhen = SpeakWhen.Now,
                 Condition = SpeakCondition.Always,
             },
+            // The same count with Smart Mode off; only published when its own Transmit-tab
+            // switch is ticked, so on here.
+            [NotificationEventType.ManualCallAttempt] = new NotificationPolicy
+            {
+                Enabled = true,
+                Priority = NotificationPriority.Normal,
+                Template = "{Target}, call {Progress}.",
+                SpeakWhen = SpeakWhen.Now,
+                Condition = SpeakCondition.Always,
+            },
 
             // Notification-joining support (2026-09-11): RoutineStatusLine is never published
             // (see NotificationEventType.cs's own comment) -- this row exists only so every enum
@@ -617,6 +627,7 @@ namespace WSJTX_Controller
             [NotificationEventType.SmartStartYielded] = "Smart Mode standing by (target busy)",
             [NotificationEventType.SmartStartEngaged] = "Smart Mode target engaged (QSO takeover)",
             [NotificationEventType.SmartStartCallAttempt] = "Smart Mode call attempt",
+            [NotificationEventType.ManualCallAttempt] = "Call attempt (Smart Mode off)",
             [NotificationEventType.RoutineStatusLine] = "Routine receive/transmit status",
             [NotificationEventType.OtherMessage] = "Other messages",
             [NotificationEventType.ReceiveCycleSummaryCq] = "Calling CQ summary",

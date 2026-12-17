@@ -204,6 +204,7 @@ namespace WSJTX_Controller
         private System.Windows.Forms.NumericUpDown _smartModeStationsNumeric;
         private System.Windows.Forms.CheckBox _smartStartAnnounceAttemptsCheckBox;
         private System.Windows.Forms.NumericUpDown _smartStartAnnounceEveryNumeric;
+        private System.Windows.Forms.CheckBox _manualCallAnnounceAttemptsCheckBox;
         private System.Windows.Forms.CheckBox _smartModeForCqPicksCheckBox;
         private System.Windows.Forms.NumericUpDown _otherStationRepliesBeforeYieldingNumeric;
         private System.Windows.Forms.Button _rxTxFreqControlsButton;
@@ -836,11 +837,29 @@ namespace WSJTX_Controller
             // established pattern rather than hand-tuning pixel budgets.
             transmitPanel.AutoScroll = true;
 
+            // Say which call it is on for a station called with Smart Mode off (KF4CCG,
+            // 2026-12-15): "K1ABC, call 2 of 10", out of the Repeat limit just above. Its own
+            // switch, separate from Smart Mode's (Jim). Last row of the Transmit group, which
+            // grows by one row for it; everything below moves down the same 22.
+            rcvTransmitGroupBox.Height = 187;
+            _manualCallAnnounceAttemptsCheckBox = new System.Windows.Forms.CheckBox
+            {
+                Text           = "Announce each call when Smart Mode is off, for example call 2 of 10",
+                AccessibleName = "Announce each call, Smart Mode off",
+                AccessibleDescription = "Says which call it is on for a station you call yourself, out of the Repeat limit. Wording in Options, Notifications: Call attempt (Smart Mode off).",
+                AutoSize       = true,
+                Location       = new System.Drawing.Point(10, 156),
+                TabIndex       = 50,
+                Checked        = ctrl.manualCallAnnounceAttempts,
+                Font           = font,
+            };
+            rcvTransmitGroupBox.Controls.Add(_manualCallAnnounceAttemptsCheckBox);
+
             var smartStartGroup = new System.Windows.Forms.GroupBox
             {
                 Text           = "Smart Mode",
                 AccessibleName = "Smart Mode",
-                Location       = new System.Drawing.Point(5, 178),
+                Location       = new System.Drawing.Point(5, 200),
                 Size           = new System.Drawing.Size(650, 280),
                 Font           = font,
                 TabStop        = false,
@@ -1087,7 +1106,7 @@ namespace WSJTX_Controller
                 Text           = "RX/TX Audio Frequency Controls...",
                 AccessibleName = "RX/TX Audio Frequency Controls",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 464),
+                Location       = new System.Drawing.Point(10, 486),
                 TabIndex       = 5,
                 Font           = font,
             };
@@ -1112,6 +1131,7 @@ namespace WSJTX_Controller
             ctrl.smartStartAnnounceAttempts = _smartStartAnnounceAttemptsCheckBox?.Checked ?? false;
             ctrl.smartStartAnnounceEvery = Math.Max(1, Math.Min(20, (int)(_smartStartAnnounceEveryNumeric?.Value ?? 1)));
             ctrl.smartModeForCqPicks = _smartModeForCqPicksCheckBox?.Checked ?? false;
+            ctrl.manualCallAnnounceAttempts = _manualCallAnnounceAttemptsCheckBox?.Checked ?? false;
         }
 
         private void ApplyGeneralSettings()
@@ -4571,6 +4591,7 @@ namespace WSJTX_Controller
                 NotificationEventType.SmartStartTargetAvailable,
                 NotificationEventType.SmartStartEngaged,
                 NotificationEventType.SmartStartCallAttempt,
+                NotificationEventType.ManualCallAttempt,
                 NotificationEventType.SmartStartWaiting,
                 NotificationEventType.SpaceWeatherStormWatch,
                 NotificationEventType.SpaceWeatherFlare,

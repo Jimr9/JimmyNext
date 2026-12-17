@@ -52,6 +52,15 @@ namespace WSJTX_Controller
 
         public bool TryGetValue(string call, out List<string> list) => potaLogDict.TryGetValue(call, out list);
 
+        // The POTA day, as pota.txt and the repeat check write it (2026-12-16, KF4CCG): POTA days
+        // run on UTC, whatever time Jimmy Next shows. It used the local date, so on Eastern time
+        // a station worked before 7 PM stayed "already logged" until local midnight, though a
+        // new POTA day had begun. One station per band per mode per UTC day.
+        public static string PotaDay(DateTime when) =>
+            (when.Kind == DateTimeKind.Local ? when.ToUniversalTime() : when).Date.ToShortDateString();
+
+        public static string Today => PotaDay(DateTime.UtcNow);
+
         public void Read()
         {
             List<string> updList = new List<string>();
@@ -65,7 +74,7 @@ namespace WSJTX_Controller
                 if (File.Exists(pathFileNameExt))
                 {
                     string line = null;
-                    string today = DateTime.Now.ToShortDateString();        //local time
+                    string today = Today;        // UTC: the POTA day
                     potaSr = File.OpenText(pathFileNameExt);
                     _wc.DebugOutput($"{WsjtxClient.spacer}POTA log opened for read");
 
@@ -124,11 +133,11 @@ namespace WSJTX_Controller
             _wc.DebugOutput($"{DictString()}");
         }
 
-        public void Add(string potaCall, DateTime potaDtLocal, string potaBand, string potaMode)     //UTC
+        public void Add(string potaCall, DateTime potaDtUtc, string potaBand, string potaMode)     //UTC
         {
             bool updateLog = false;
 
-            string potaInfo = $"{potaDtLocal.Date.ToShortDateString()},{potaBand},{potaMode}";
+            string potaInfo = $"{PotaDay(potaDtUtc)},{potaBand},{potaMode}";
             _wc.DebugOutput($"{WsjtxClient.spacer}AddPotaLogDict, potaInfo:{potaInfo}");
             _wc.DebugOutput($"{DictString()}");
             List<string> curList;

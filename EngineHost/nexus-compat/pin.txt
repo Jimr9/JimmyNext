@@ -6,7 +6,15 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# Upgraded 2026-12-11 (operator's request) to STABLE v1.26.1 (2026-12-10, an ANNOTATED tag, object
+# Upgraded 2026-12-17 (operator's request) to STABLE v1.26.2 (2026-12-17, an ANNOTATED tag, object
+# cb97302d, commit 27fd6040) from v1.26.1: the transmit-safety fix release (a Stop TX pressed while
+# an over is being made keys nothing; Call CQ/Tx no longer wait for a decode; a refused or
+# unconfirmed split is turned off before anything keys; #651 MY_STATE code rule; #663 RST sent).
+# Nine patches, same payload. tempo-audio-slot.patch re-anchored by hand (1.26.2 passes the Stop
+# TX count into apply_tx_dial_shift; the dont_set_mode gate sits on the same `let md` line). The
+# other eight apply by offset (settings hunk 2 checked: Settings' Default; service test hunk fuzz
+# 1 lands inside mod tests). Rollback: commit 2f9842f (v1.26.1).
+# Was: upgraded 2026-12-11 (operator's request) to STABLE v1.26.1 (2026-12-10, an ANNOTATED tag, object
 # 75097c77, commit fb37eb42) from the v1.26.0-beta.8 tester pin. beta.8 -> 1.26.1 is 17 commits, all
 # in the desktop app's screens, docs, welcome and JS8 (src/, src-tauri packaging); no crate Jimmy
 # builds changed, and src-tauri/src/osn.rs (which osn_host.rs follows) is unchanged. Nine patches,
@@ -116,10 +124,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.1
-NEXUS_COMMIT=fb37eb421cd5178161f172580209990137b74294
+NEXUS_TAG=v1.26.2
+NEXUS_COMMIT=27fd604003fe1fa778af0dec63691e6b4dc5f237
 
-# DISPOSITION: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.
+# DISPOSITION: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.
+# Was: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.
 # Was: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-06 -- pinned AT pre-release v1.26.0-beta.6 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-05 -- pinned AT pre-release v1.26.0-beta.5 for a tester build (operator asked), nothing from main.

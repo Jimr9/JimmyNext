@@ -89,3 +89,6 @@ build_out.txt
 # Support service access key: a one-line private file each builder creates from the PHP
 # config (never committed). Without it the support features say they are not available.
 WSJTX_Controller/SupportService.key
+
+# Private: support decisions log (tester names and reports), never published
+SUPPORT_DECISIONS.txt

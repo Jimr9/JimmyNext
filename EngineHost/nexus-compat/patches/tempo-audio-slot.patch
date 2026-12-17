@@ -1,8 +1,8 @@
 diff --git a/src/slot.rs b/src/slot.rs
-index 0367a74c0..492c4dca2 100644
+index ac7a7ec68..97bfb1423 100644
 --- a/src/slot.rs
 +++ b/src/slot.rs
-@@ -649,7 +649,17 @@ pub(crate) fn apply_tx_dial_shift(eng: &mut Engine, rig: &mut Rig) -> SplitApply
+@@ -674,7 +674,17 @@ pub(crate) fn apply_tx_dial_shift(
              // first once per session; here it is every time split is not held, because a TX VFO
              // that exists only in split refuses `I` and `X` until `S 1` (Nexus's own Flex client
              // makes its split slice there), so after a release the next over would never key.
@@ -18,6 +18,6 @@ index 0367a74c0..492c4dca2 100644
 +            } else {
 +                eng.rig_mode_effective()
 +            };
-             let stop = eng.stop_tx_handle();
-             let stop_at = (&stop, stop.presses());
-             let (sent, vfo_b_written) = write_rig_split(rig, dial, tx_dial, &md, Some(stop_at));
+             let (sent, vfo_b_written) =
+                 write_rig_split(rig, dial, tx_dial, &md, Some((&stop, stops)));
+             let stopped = sent.as_ref().err().is_some_and(stopped_by_stop_tx);

@@ -659,6 +659,34 @@ namespace WSJTX_Controller
         };
     }
 
+    // The same count for a station called with Smart Mode off (KF4CCG, 2026-12-15): the count
+    // Jimmy uses to give up (calls in a row with no answer), out of the Repeat limit in use.
+    public sealed class ManualCallAttemptEvent : INotificationEvent
+    {
+        public string Target { get; }
+        public int Attempt { get; }
+        public int Limit { get; }
+
+        public ManualCallAttemptEvent(string target, int attempt, int limit)
+        {
+            Target = target ?? "";
+            Attempt = attempt;
+            Limit = limit;
+        }
+
+        public NotificationEventType EventType => NotificationEventType.ManualCallAttempt;
+        public string DedupKey => Target + "#" + Attempt;
+
+        public IReadOnlyDictionary<string, string> ToTokens() => new Dictionary<string, string>
+        {
+            ["Target"] = Target,
+            ["Progress"] = Limit > 0 ? $"{Attempt} of {Limit}" : Attempt.ToString(),
+            ["Attempt"] = Attempt.ToString(),
+            ["AttemptOrdinal"] = SmartStartCallAttemptEvent.Ordinal(Attempt),
+            ["Limit"] = Limit.ToString(),
+        };
+    }
+
     public sealed class ConnectionLostEvent : INotificationEvent
     {
         public string Detail { get; }

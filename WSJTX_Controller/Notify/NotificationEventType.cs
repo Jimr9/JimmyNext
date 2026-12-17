@@ -142,5 +142,10 @@ namespace WSJTX_Controller
         SpaceWeatherStormWatch,
         SpaceWeatherFlare,
         SpaceWeatherProtons,
+
+        // Which call it is on for a station called with Smart Mode off (KF4CCG, 2026-12-15):
+        // "K1ABC, call 2 of 10". Published only when Options > Transmit "Announce each call,
+        // Smart Mode off" is ticked.
+        ManualCallAttempt,
     }
 }
