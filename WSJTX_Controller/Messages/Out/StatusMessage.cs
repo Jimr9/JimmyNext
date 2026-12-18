@@ -101,7 +101,7 @@ namespace WsjtxUdpLib.Messages.Out
         public bool Decoding { get; set; }
         public UInt32 RxDF { get; set; }
         public UInt32 TxDF { get; set; }
-        public new string DeCall { get; set; }
+        public string DeCall { get; set; }
         public string DeGrid { get; set; }
         public string Detail { get; set; }
         public bool TxWatchdog { get; set; }

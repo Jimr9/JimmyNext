@@ -209,7 +209,7 @@ namespace WSJTX_Controller
                 case WsjtxClient.RankMethods.SNR_DECR:    return d.Snr;
                 case WsjtxClient.RankMethods.SNR_INCR:    return d.Snr * -1;
                 // Open Spotting Network chance, best first; no score after every scored station.
-                case WsjtxClient.RankMethods.SCORE_DECR:  return OpenSpotting.SortScore(d.Semantic?.From ?? d.DeCall());
+                case WsjtxClient.RankMethods.SCORE_DECR:  return OpenSpotting.SortScore(d.EffectiveSemantic(null).From);
                 default:                                  return 0;
             }
         }
@@ -238,7 +238,7 @@ namespace WSJTX_Controller
                 int tier;
                 if (!categoryWeight.TryGetValue(tierKey, out tier)) tier = 0;
                 d.Rank = NonDefaultTierBase + (CategoryTierRange * tier);
-                debugLog?.Invoke($"SetRank: '{d.Semantic?.From ?? d.DeCall()}' cat:{d.Category} tierKey:{tierKey} tier:{tier} rank:{d.Rank}");
+                debugLog?.Invoke($"SetRank: '{d.EffectiveSemantic(null).From}' cat:{d.Category} tierKey:{tierKey} tier:{tier} rank:{d.Rank}");
                 return;
             }
 
@@ -247,12 +247,12 @@ namespace WSJTX_Controller
                 // CalcAzRank uses rankMethod field for heading; rankMethod is kept in sync with rankBeamMethod
                 // Stage A6: Azimuth now comes from d.EffectiveClassification() instead of directly off the wire.
                 d.Rank = CalcAzRank(d.EffectiveClassification().Azimuth);
-                debugLog?.Invoke($"SetRank: '{d.Semantic?.From ?? d.DeCall()}' cat:DEFAULT beam rank:{d.Rank}");
+                debugLog?.Invoke($"SetRank: '{d.EffectiveSemantic(null).From}' cat:DEFAULT beam rank:{d.Rank}");
                 return;
             }
 
             d.Rank = RegularSortScore(rankOrderList.Count > 0 ? rankOrderList[0] : WsjtxClient.RankMethods.MOST_RECENT, d);
-            debugLog?.Invoke($"SetRank: '{d.Semantic?.From ?? d.DeCall()}' cat:DEFAULT sort rank:{d.Rank}");
+            debugLog?.Invoke($"SetRank: '{d.EffectiveSemantic(null).From}' cat:DEFAULT sort rank:{d.Rank}");
         }
 
         public int CalcAzRank(int az)
@@ -304,8 +304,8 @@ namespace WSJTX_Controller
             // Only fires for DEFAULT-category calls (non-DEFAULT ranks differ by >= CategoryTierRange).
             if (lotwBoostEnabled && isLoTWUser != null && existing.Rank < NonDefaultTierBase)
             {
-                bool exLoTW = isLoTWUser(existing.Semantic?.From ?? existing.DeCall());
-                bool inLoTW = isLoTWUser(incoming.Semantic?.From ?? incoming.DeCall());
+                bool exLoTW = isLoTWUser(existing.EffectiveSemantic(null).From);
+                bool inLoTW = isLoTWUser(incoming.EffectiveSemantic(null).From);
                 if (exLoTW != inLoTW) return exLoTW ? 1 : -1;
             }
             // Final tiebreaker: CALL_ORDER (oldest first = lower SequenceNumber first).
@@ -335,8 +335,8 @@ namespace WSJTX_Controller
             }
             if (lotwBoostEnabled && isLoTWUser != null && q.Rank < NonDefaultTierBase)
             {
-                bool qLoTW = isLoTWUser(q.Semantic?.From ?? q.DeCall());
-                bool pLoTW = isLoTWUser(p.Semantic?.From ?? p.DeCall());
+                bool qLoTW = isLoTWUser(q.EffectiveSemantic(null).From);
+                bool pLoTW = isLoTWUser(p.EffectiveSemantic(null).From);
                 if (qLoTW != pLoTW) return qLoTW ? 1 : -1;
             }
             return p.SequenceNumber.CompareTo(q.SequenceNumber);

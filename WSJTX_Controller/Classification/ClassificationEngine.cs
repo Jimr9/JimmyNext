@@ -173,7 +173,7 @@ namespace WSJTX_Controller
             // a caller that omits it (today, every JimmyTests call site) still falls back to
             // parsing decodedMessage's raw text here.
             string theirGrid = !string.IsNullOrEmpty(canonicalGrid) ? canonicalGrid
-                : !string.IsNullOrEmpty(decodedMessage) ? WsjtxMessage.Grid(decodedMessage) : null;
+                : !string.IsNullOrEmpty(decodedMessage) ? SemanticDecode.ForText(decodedMessage, null).Grid : null;
             if (logReady && _logbookDb != null && LogbookDb.Grid4(theirGrid) != null)
             {
                 result.IsNewGrid = !_logbookDb.HasWorkedGrid(theirGrid, null);

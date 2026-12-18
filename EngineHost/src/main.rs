@@ -325,6 +325,7 @@ mod live_feeds;
 mod logbook_host;
 mod log_tools;
 mod lotw_batch;
+mod lotw_users;
 mod osn_host;
 mod station_antenna;
 mod wsjtx_out;
@@ -757,6 +758,12 @@ fn parse_args() -> Args {
                         ),
                     }
                 }
+            }
+            "--cty-file" => {
+                let _ = it.next(); // read before this, by install_country_file
+            }
+            "--lotw-dir" => {
+                let _ = it.next(); // read before this, by lotw_users::install_at_startup
             }
             other => eprintln!("jimmy-engine-host: ignoring unrecognized argument '{other}'"),
         }
@@ -1654,6 +1661,38 @@ fn handle_control_connection(
             };
             drop(eng);
             let _ = writeln!(stream, "{}", reply_wire_response(result));
+        } else if line == "CAT_TEST" {
+            // Nexus's own Test CAT (2026-12-17): the radio loop re-probes the rig with the current
+            // settings and publishes the answer to THIS request; 20 s, as the Nexus desktop waits.
+            // A CAT port that is not on this computer is said first, as Nexus says it.
+            let engine = engine.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let asked = engine.lock().unwrap_or_else(|e| e.into_inner()).request_cat_reprobe();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                let mut answer = None;
+                while answer.is_none() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    answer = engine.lock().unwrap_or_else(|e| e.into_inner()).cat_reprobe_answer(asked);
+                }
+                let (ok, mut detail) = match answer {
+                    Some((ok, detail)) => (ok == Some(true), detail),
+                    None => (false, "The radio did not answer within 20 seconds.".to_string()),
+                };
+                if !ok {
+                    let s = engine.lock().unwrap_or_else(|e| e.into_inner()).settings().clone();
+                    if let Some(words) = tempo_app::settings::port_follow::cat_port_not_here(
+                        &s,
+                        &tempo_audio::ports::present_ports(),
+                        |_| false,
+                    ) {
+                        detail = format!("{words} {detail}");
+                    }
+                }
+                let _ = writeln!(stream, "OK {}", serde_json::json!({ "ok": ok, "detail": detail.trim() }));
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+            return;
         } else if line == "HALT_TX" {
             engine.lock().unwrap_or_else(|e| e.into_inner()).halt_tx();
             let _ = writeln!(stream, "OK");
@@ -2168,6 +2207,32 @@ fn handle_control_connection(
             // cell as {"DN43":"ID",...}, for Jimmy's logging: a heard grid that disagrees with the
             // callsign's mailing-address state leaves STATE blank rather than wrong.
             let _ = writeln!(stream, "{}", grid_states_json());
+        } else if let Some(json) = line.strip_prefix("OWN_LOCATION ") {
+            // Our own MY_STATE / MY_CNTY for a new contact by Nexus 1.26.2's rule (#651,
+            // 2026-12-17): in the US and Canada only a state or province code of the call's own
+            // country, the county only behind it; anywhere else as typed. Jimmy keeps no copy.
+            #[derive(serde::Deserialize)]
+            struct OwnLocation {
+                call: String,
+                state: String,
+                county: String,
+            }
+            match serde_json::from_str::<OwnLocation>(json) {
+                Ok(a) => {
+                    let entity = propagation::dxcc::resolve(a.call.trim()).map(|i| i.entity);
+                    let my_state = tempo_core::contest::adif::own_state(entity, &a.state);
+                    let profile = tempo_app::settings::StationProfile {
+                        state: a.state,
+                        county: a.county,
+                        ..Default::default()
+                    };
+                    let my_cnty = profile.my_cnty(entity);
+                    let _ = writeln!(stream, "OK {}", serde_json::json!({ "myState": my_state, "myCnty": my_cnty }));
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad OWN_LOCATION args: {e}");
+                }
+            }
         } else if line == "SOLAR_HISTORY" {
             let _ = writeln!(stream, "{}", external_cache.solar_history_json());
         } else if line == "WSJTX_OUT_STATUS" {
@@ -2265,6 +2330,18 @@ fn handle_control_connection(
         } else if line == "DX_SPOTS" {
             // Cache-only read of the DX-cluster/RBN telnet buffer -- always fast.
             let _ = writeln!(stream, "{}", live_feeds_cache.dx_spots_json());
+        } else if let Some(json) = line.strip_prefix("WATCH_CALLS ") {
+            match serde_json::from_str::<Vec<String>>(json) {
+                Ok(calls) => {
+                    live_feeds_cache.set_watch(calls);
+                    let _ = writeln!(stream, "OK");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad WATCH_CALLS args: {e}");
+                }
+            }
+        } else if line == "WATCH_SPOTS" {
+            let _ = writeln!(stream, "OK {}", live_feeds_cache.watch_json());
         } else if line == "LOG_STATUS" {
             // Logbook migration Phase 1 (logbook_host.rs) -- the LOG_* family answers only when
             // this process was launched with --log-dir; otherwise nothing about it exists.
@@ -2608,6 +2685,97 @@ fn handle_control_connection(
                 }
                 Err(e) => {
                     let _ = writeln!(stream, "ERR bad N3FJP_TEST args: {e}");
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
+            }
+            return;
+        } else if let Some(json) = line.strip_prefix("QRZ_LOOKUP ").or_else(|| line.strip_prefix("QRZ_TEST ")) {
+            let test = line.starts_with("QRZ_TEST ");
+            match serde_json::from_str::<external_data::QrzLookupArgs>(json) {
+                Ok(args) => {
+                    std::thread::spawn(move || {
+                        let mut stream = stream;
+                        let reply = if test {
+                            external_data::qrz_test(&args).map(|call| serde_json::json!({ "call": call }))
+                        } else {
+                            external_data::qrz_lookup(&args).map(|r| serde_json::to_value(r).unwrap_or_default())
+                        };
+                        match reply {
+                            Ok(v) => {
+                                let _ = writeln!(stream, "OK {v}");
+                            }
+                            Err(e) => {
+                                let _ = writeln!(stream, "ERR {e}");
+                            }
+                        }
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                    });
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad QRZ args: {e}");
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                }
+            }
+            return;
+        } else if line == "LOTW_USERS_STATUS" {
+            let _ = writeln!(stream, "OK {}", lotw_users::status_json());
+        } else if let Some(call) = line.strip_prefix("LOTW_USER ") {
+            // Whether a call is a LoTW user by Nexus's rule (uploaded within 365 days), and its
+            // last upload date, which the lookup window shows (2026-12-17).
+            let _ = writeln!(stream, "OK {}", lotw_users::user_json(call));
+        } else if line == "LOTW_USERS_REFRESH" {
+            // ARRL's list, downloaded only when newer (a 304 otherwise); up to a minute on slow DSL.
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                match lotw_users::refresh() {
+                    Ok(v) => {
+                        let _ = writeln!(stream, "OK {v}");
+                    }
+                    Err(e) => {
+                        let _ = writeln!(stream, "ERR {e}");
+                    }
+                }
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+            return;
+        } else if let Some(call) = line.strip_prefix("DXCC_RESOLVE ") {
+            // A call's country by Nexus's list (2026-12-17): the DXCC number, continent and the
+            // call's own CQ zone; {} for none -- a station at sea or in the air included.
+            let _ = writeln!(stream, "OK {}", dxcc_resolve_json(call.trim()));
+        } else if let Some(call) = line.strip_prefix("CALLOOK_LOOKUP ") {
+            let call = call.trim().to_string();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                match external_data::callook_lookup(&call) {
+                    Ok(found) => {
+                        let (state, name) = found.map(|r| (r.state, r.name)).unwrap_or_default();
+                        let _ = writeln!(stream, "OK {}", serde_json::json!({ "state": state, "name": name }));
+                    }
+                    Err(e) => {
+                        let _ = writeln!(stream, "ERR {e}");
+                    }
+                }
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+            return;
+        } else if let Some(json) = line.strip_prefix("CLUBLOG_TEST ") {
+            match serde_json::from_str::<external_data::ClubLogTestArgs>(json) {
+                Ok(args) => {
+                    std::thread::spawn(move || {
+                        let mut stream = stream;
+                        match external_data::clublog_test(&args) {
+                            Ok(()) => {
+                                let _ = writeln!(stream, "OK");
+                            }
+                            Err(e) => {
+                                let _ = writeln!(stream, "ERR {e}");
+                            }
+                        }
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                    });
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad CLUBLOG_TEST args: {e}");
                     let _ = stream.shutdown(std::net::Shutdown::Write);
                 }
             }
@@ -3035,6 +3203,29 @@ fn wsjtx_out_status() -> String {
     }
 }
 
+/// DXCC_RESOLVE's answer: the DXCC number, continent and the call's own CQ zone by Nexus's
+/// country list; {} for none, a station at sea or in the air included.
+fn dxcc_resolve_json(call: &str) -> serde_json::Value {
+    match propagation::dxcc::resolve(call) {
+        Some(i) => serde_json::json!({ "dxcc": i.dxcc, "cont": i.cont, "cqZone": i.cq_zone }),
+        None => serde_json::json!({}),
+    }
+}
+
+/// `--cty-file <path>`: load that cty.dat as Nexus's country list for this run.
+/// What happened, for the log; None without the flag.
+fn install_country_file() -> Option<String> {
+    let mut it = std::env::args().skip_while(|a| a != "--cty-file").skip(1);
+    let path = it.next()?;
+    Some(match std::fs::read_to_string(&path) {
+        Ok(text) => match propagation::dxcc::init_from(&text) {
+            Ok(stats) => format!("country file loaded: {path} ({stats:?})"),
+            Err(e) => format!("country file not used, Nexus's built-in list instead: {path}: {e:?}"),
+        },
+        Err(e) => format!("country file not read, Nexus's built-in list instead: {path}: {e}"),
+    })
+}
+
 fn main() {
     // As early as possible, matching crashlog's own "call once, as early as possible" contract
     // (its doc comment above) -- before arg parsing, before anything else, so nothing that
@@ -3043,6 +3234,57 @@ fn main() {
     crashlog::install();
     // Contest rules: a downloaded file, before anything reads the rules table (2026-10-05).
     contest_bridge::install_rules_at_startup(&contest_data_dir());
+    // The country file (2026-12-17): Jimmy Next's weekly copy of AD1C's cty.dat, which Nexus
+    // checks (too short, unreadable or older than its own: its built-in list stays). Before
+    // anything resolves a call -- the resolver is set once per run.
+    let country_file = install_country_file();
+    // The LoTW user list (2026-12-17): Nexus's parse and its recency rule (lotw_users.rs).
+    let lotw_list = lotw_users::install_at_startup(Settings::default().lotw_max_age_days);
+    // A quick query mode for the replay tests' stand-in engine: one call per stdin line, one
+    // DXCC_RESOLVE answer per stdout line, until stdin closes (nothing else on stdout).
+    if std::env::args().any(|a| a == "--dxcc-resolve") {
+        if let Some(said) = &country_file {
+            eprintln!("{said}");
+        }
+        use std::io::{BufRead, Write};
+        let mut out = std::io::stdout();
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let _ = writeln!(out, "{}", dxcc_resolve_json(line.trim()));
+            let _ = out.flush();
+        }
+        return;
+    }
+
+    // The same for Nexus's reading of a message (2026-12-17, the old reader's retirement): one
+    // {"message","mycall","partner"} per stdin line, the envelope a snapshot would carry for it per
+    // stdout line -- so the replay tests' stand-in engine and JimmyTests read test decodes exactly
+    // as live ones are read.
+    if std::env::args().any(|a| a == "--decode-semantics") {
+        use std::io::{BufRead, Write};
+        #[derive(serde::Deserialize)]
+        struct Ask {
+            message: String,
+            #[serde(default)]
+            mycall: String,
+            #[serde(default)]
+            partner: Option<String>,
+        }
+        let mut out = std::io::stdout();
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let answer = match serde_json::from_str::<Ask>(line.trim()) {
+                Ok(a) => serde_json::to_string(&decode_semantics::DecodeSemantics::from_decode(
+                    &a.message,
+                    &a.mycall,
+                    a.partner.as_deref().filter(|p| !p.is_empty()),
+                ))
+                .unwrap_or_else(|_| "null".to_string()),
+                Err(_) => "null".to_string(),
+            };
+            let _ = writeln!(out, "{answer}");
+            let _ = out.flush();
+        }
+        return;
+    }
 
     // Not part of the continuous-service contract -- a quick, side-effect-free query mode so
     // Jimmy's Options dialog can populate its audio-device pickers without needing its own
@@ -3062,6 +3304,12 @@ fn main() {
             println!("{}", dev.name);
         }
         return;
+    }
+    if let Some(said) = &country_file {
+        log!("{said}");
+    }
+    if let Some(said) = &lotw_list {
+        log!("{said}");
     }
 
     let args = parse_args();
@@ -3240,6 +3488,8 @@ fn main() {
     // lifetime log). A store that cannot open leaves the session on log.adi, as Nexus does; a log
     // that cannot be kept at all stops the launch.
     let mut engine_value = Engine::with_settings(settings);
+    // Nexus's own LoTW marks on decodes, from the same list LOTW_USER answers from.
+    engine_value.set_lotw_resolver(lotw_users::is_user);
     if args.log_dir.is_some() {
         // Nexus's `launch_engine`: prove a logbook can be kept at all, then refuse every log
         // change until the operator's store is attached (a change sent to the placeholder store

@@ -24,6 +24,49 @@ namespace WSJTX_Controller
         // support reports; the host allows 5 minutes for an upload to arrive).
         internal const long MaxBytes = 256L * 1024 * 1024;
         internal const string MaxText = "256 MB";
+        // A support report's own limit on the service (2026-12-18: limits.txt max_report_mb,
+        // default 100). A report built bigger leaves out its oldest logs (SupportReportBuilder).
+        internal const long ReportLimitBytes = 100L * 1024 * 1024;
+
+        // This computer, for the service's report limits and its allow and block lists
+        // (2026-12-18): Windows' own computer ID, scrambled with SHA-256 so the real value never
+        // leaves the computer; the same after Jimmy Next is reinstalled. Null when unreadable.
+        internal static string ComputerId()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64)
+                    .OpenSubKey(@"SOFTWARE\Microsoft\Cryptography"))
+                {
+                    string g = k?.GetValue("MachineGuid") as string;
+                    if (string.IsNullOrWhiteSpace(g)) return null;
+                    using (var sha = System.Security.Cryptography.SHA256.Create())
+                    {
+                        byte[] h = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes("JimmyNext-support:" + g.Trim().ToLowerInvariant()));
+                        return string.Concat(h.Take(16).Select(x => x.ToString("x2")));
+                    }
+                }
+            }
+            catch { return null; }
+        }
+
+        // The service's refusals that sending again will not get past (2026-12-18).
+        private static readonly HashSet<string> FinalCodes = new HashSet<string>(StringComparer.Ordinal)
+            { "rate_limited", "blocked", "duplicate", "too_large", "full", "key_retired" };
+        internal static bool IsFinal(Result r) => r != null && !r.Ok && r.Code != null && FinalCodes.Contains(r.Code);
+
+        // "You've sent 3 reports in the last hour. You can send another after 16:15 CST." -- the
+        // number from the service's own limits, the time as Jimmy Next shows times (DisplayTime).
+        internal static string RateLimitedText(int count, string window, DateTime retryUtc, DateTime nowUtc, TimeZoneInfo zone = null)
+        {
+            zone = zone ?? DisplayTime.Zone;
+            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(retryUtc, DateTimeKind.Utc), zone);
+            var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc), zone).Date;
+            string when = (local.Date == today ? "" : local.ToString("ddd ", System.Globalization.CultureInfo.InvariantCulture))
+                + local.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " " + DisplayTime.Abbreviation(retryUtc, zone);
+            string span = window == "day" ? "the last 24 hours" : "the last hour";
+            return $"You've sent {count} report{(count == 1 ? "" : "s")} in {span}. You can send another after {when}.";
+        }
 
         // The shared app key, built in from the private SupportService.key file (see Jimmy.csproj).
         // A casual-access barrier only -- not proof that the caller is Jimmy Next.
@@ -116,7 +159,7 @@ namespace WSJTX_Controller
         // refuses anything else in the upload header, see Multipart); the server names what it
         // stores, and readable names are made on each computer that shows one (SupportNames).
         internal Task<Result> SubmitSupport(string callsign, string name, string email, string category, byte[] report, CancellationToken ct) =>
-            Post("support", Fields(("callsign", callsign), ("name", name), ("email", email), ("category", category)), ("report", "report.zip", report), false, false, ct);
+            Post("support", Fields(("callsign", callsign), ("name", name), ("email", email), ("category", category), ("computer_id", ComputerId())), ("report", "report.zip", report), false, false, ct);
 
         private static List<(string, string)> Fields(params (string Name, string Value)[] f) =>
             f.Where(x => x.Value != null).Select(x => (x.Name, x.Value)).ToList();
@@ -181,6 +224,14 @@ namespace WSJTX_Controller
                     result.Ok = result.Json.ValueKind == JsonValueKind.Object && result.Json.TryGetProperty("ok", out var ok)
                                 && ok.ValueKind == JsonValueKind.True && result.Status == 200;
                     result.Code = result.Get("code");
+                    if (!result.Ok && result.Code == "rate_limited"
+                        && DateTime.TryParse(result.Get("retry_after_utc"), System.Globalization.CultureInfo.InvariantCulture,
+                               System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out DateTime retryUtc)
+                        && result.Json.TryGetProperty("limit_count", out var lc) && lc.TryGetInt32(out int count))
+                    {
+                        result.Error = RateLimitedText(count, result.Get("limit_window"), retryUtc, DateTime.UtcNow);
+                        return result;
+                    }
                     if (!result.Ok)
                     {
                         // A 403 is either this copy's built-in key ("Access denied.") or the helper
@@ -290,7 +341,7 @@ namespace WSJTX_Controller
 
         internal sealed class ServerProfile { public string Callsign, Revision, ModifiedUtc; public long Bytes; }
         // Category: "" from a server or a report that predates it (shown as "Report").
-        internal sealed class SupportRequest { public string Ticket, Callsign, Name, Email, Category, SubmittedUtc, FileName, Revision; public long Bytes; }
+        internal sealed class SupportRequest { public string Ticket, Callsign, Name, Email, Category, SubmittedUtc, FileName, Revision, ComputerId; public long Bytes; }
 
         internal static List<ServerProfile> Profiles(Result r) =>
             Items(r, "profiles").Select(e => new ServerProfile
@@ -304,6 +355,7 @@ namespace WSJTX_Controller
                 Ticket = Str(e, "ticket"), Callsign = Str(e, "callsign"), Name = Str(e, "name"), Email = Str(e, "email"),
                 Category = Str(e, "category"),
                 SubmittedUtc = Str(e, "submitted_utc"), FileName = Str(e, "filename"), Revision = Str(e, "revision"), Bytes = Num(e, "bytes"),
+                ComputerId = Str(e, "computer_id"),
             }).Where(q => !string.IsNullOrEmpty(q.Ticket)).ToList();
 
         private static IEnumerable<JsonElement> Items(Result r, string name) =>

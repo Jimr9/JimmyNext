@@ -172,7 +172,20 @@ namespace WSJTX_Controller
             refreshRequests.Click += async (s, e) => await RefreshSupportRequests(refreshRequests);
             p.Controls.Add(refreshRequests);
             y += 32;
-            _supportRequestsList = HelperList("Support requests", new[] { ("Callsign", 75), ("Type", 100), ("Name", 100), ("Email", 130), ("Sent", 150), ("Size", 60) }, y, ref tab);
+            _supportRequestsList = HelperList("Support requests", new[] { ("Callsign", 75), ("Type", 100), ("Name", 100), ("Email", 130), ("Sent", 150), ("Size", 60), ("Computer", 110) }, y, ref tab);
+            // Control+C copies the selected report's computer ID, for allowlist.txt or blocklist.txt
+            // on the support server (2026-12-18).
+            _supportRequestsList.AccessibleDescription = "Control+C copies the computer ID";
+            _supportRequestsList.KeyDown += (s, e) =>
+            {
+                if (!(e.Control && e.KeyCode == Keys.C)) return;
+                e.Handled = e.SuppressKeyPress = true;
+                var q = SelectedRequest();
+                if (q == null) return;
+                if (string.IsNullOrEmpty(q.ComputerId))
+                    MessageBox.Show(this, "This report has no computer ID. It was sent by an older Jimmy Next.", "Support Helper", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else { try { Clipboard.SetText(q.ComputerId); } catch { } }
+            };
             p.Controls.Add(_supportRequestsList);
             y += 112;
             var saveReport = SupportButton("Save Report...", "Save report", 8, y, 140, ref tab);
@@ -499,7 +512,7 @@ namespace WSJTX_Controller
             _supportRequests = SupportService.Requests(r);
             _supportRequestsList.Items.Clear();
             foreach (var q in _supportRequests)
-                _supportRequestsList.Items.Add(new ListViewItem(new[] { q.Callsign, SupportNames.TypeLabel(q.Category), q.Name, q.Email, When(q.SubmittedUtc), SizeText(q.Bytes) }));
+                _supportRequestsList.Items.Add(new ListViewItem(new[] { q.Callsign, SupportNames.TypeLabel(q.Category), q.Name, q.Email, When(q.SubmittedUtc), SizeText(q.Bytes), q.ComputerId ?? "" }));
             if (!r.Ok) ListNote(_supportRequestsList, "Could not read the list: " + r.Error);
             else if (_supportRequests.Count == 0) ListNote(_supportRequestsList, "No support requests.");
             if (!r.Ok && !quiet) HelperFailed("read the support requests", r);

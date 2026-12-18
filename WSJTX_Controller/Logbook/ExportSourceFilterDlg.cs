@@ -12,32 +12,57 @@ namespace WSJTX_Controller
     internal class ExportSourceFilterDlg : Form
     {
         private readonly CheckedListBox _listBox;
+        private readonly ComboBox _kindBox;
         private readonly Button _okButton, _cancelButton;
 
         public List<string> SelectedSources { get; private set; }
 
-        public ExportSourceFilterDlg()
+        // The kind of file (2026-12-18), first in the window: Full, Standard or Spreadsheet.
+        internal static readonly string[] KindNames =
         {
-            Text            = "Export ADIF — Sources";
+            "Full ADIF: everything, for backups and Jimmy Next",
+            "Standard ADIF: for LoTW, QRZ, Club Log, other loggers",
+            "Spreadsheet for Excel: for reading, not importing",
+        };
+        public NexusLogbookService.ExportKind Kind => (NexusLogbookService.ExportKind)Math.Max(0, _kindBox.SelectedIndex);
+
+        public ExportSourceFilterDlg() : this(NexusLogbookService.ExportKind.Full) { }
+
+        public ExportSourceFilterDlg(NexusLogbookService.ExportKind lastKind)
+        {
+            Text            = "Export";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox     = false;
             MinimizeBox     = false;
             ShowInTaskbar   = false;
             StartPosition   = FormStartPosition.CenterParent;
-            ClientSize      = new Size(240, 230);
+            ClientSize      = new Size(360, 280);
+
+            Controls.Add(new Label { Text = "File type:", Location = new Point(12, 10), Size = new Size(336, 16) });
+            _kindBox = new ComboBox
+            {
+                DropDownStyle  = ComboBoxStyle.DropDownList,
+                Location       = new Point(12, 28),
+                Size           = new Size(336, 23),
+                TabIndex       = 0,
+                AccessibleName = "File type",
+            };
+            _kindBox.Items.AddRange(KindNames);
+            _kindBox.SelectedIndex = Math.Min(Math.Max((int)lastKind, 0), KindNames.Length - 1);
+            Controls.Add(_kindBox);
 
             var lbl = new Label
             {
                 Text     = "Include QSOs logged from:",
-                Location = new Point(12, 10),
-                Size     = new Size(216, 16),
+                Location = new Point(12, 60),
+                Size     = new Size(336, 16),
             };
             Controls.Add(lbl);
 
             _listBox = new CheckedListBox
             {
-                Location       = new Point(12, 30),
-                Size           = new Size(216, 140),
+                Location       = new Point(12, 80),
+                Size           = new Size(336, 140),
                 TabIndex       = 1,
                 AccessibleName = "Logging services to include",
                 CheckOnClick   = true,
@@ -49,7 +74,7 @@ namespace WSJTX_Controller
             _okButton = new Button
             {
                 Text     = "OK",
-                Location = new Point(28, 182),
+                Location = new Point(180, 232),
                 Size     = new Size(80, 26),
                 TabIndex = 2,
             };
@@ -59,7 +84,7 @@ namespace WSJTX_Controller
             _cancelButton = new Button
             {
                 Text         = "Cancel",
-                Location     = new Point(116, 182),
+                Location     = new Point(268, 232),
                 Size         = new Size(80, 26),
                 TabIndex     = 3,
                 DialogResult = DialogResult.Cancel,

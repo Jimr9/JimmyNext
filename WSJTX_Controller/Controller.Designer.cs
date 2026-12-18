@@ -674,7 +674,7 @@
             this.logEarlyCheckBox.Name = "logEarlyCheckBox";
             this.logEarlyCheckBox.Size = new System.Drawing.Size(123, 17);
             this.logEarlyCheckBox.TabIndex = 25;
-            this.logEarlyCheckBox.Text = "Log early, after RRR";
+            this.logEarlyCheckBox.Text = "Log at RRR, don't wait for 73";
             this.logEarlyCheckBox.UseVisualStyleBackColor = true;
             this.logEarlyCheckBox.Visible = false;
             // 

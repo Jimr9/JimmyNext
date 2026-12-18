@@ -1193,7 +1193,70 @@ namespace WSJTX_Controller
             return rec.Substring(0, m.Index) + F("COUNTRY", countryByDxcc) + rec.Substring(start + chars).TrimEnd() + keep;
         }
 
-        public (int Written, string Note) ExportAdif(IList<int> ids, IList<string> sources, string outPath)
+        // The three kinds of export file (Jim, 2026-12-18). Full: every field, for backups and
+        // importing back into Jimmy Next. Standard: the same contacts without the APP_ fields
+        // Jimmy Next and Nexus keep for themselves (upload status, Nexus's id), for LoTW, QRZ,
+        // Club Log and other loggers. Spreadsheet: a CSV for Excel, one contact per row, for
+        // reading only.
+        public enum ExportKind { Full, Standard, Spreadsheet }
+
+        // An ADIF record's fields in order, the values cut by their UTF-8 byte lengths.
+        internal static List<(string Tag, string Value)> AdifFields(string rec)
+        {
+            var list = new List<(string, string)>();
+            if (string.IsNullOrEmpty(rec)) return list;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(rec, @"<([A-Za-z0-9_]+):(\d+)(?::[A-Za-z])?>"))
+            {
+                int start = m.Index + m.Length, bytes = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture), chars = 0;
+                while (bytes > 0 && start + chars < rec.Length)
+                {
+                    int step = char.IsHighSurrogate(rec[start + chars]) && start + chars + 1 < rec.Length ? 2 : 1;
+                    bytes -= Encoding.UTF8.GetByteCount(rec.Substring(start + chars, step));
+                    chars += step;
+                }
+                list.Add((m.Groups[1].Value.ToUpperInvariant(), rec.Substring(start, chars)));
+            }
+            return list;
+        }
+
+        // Standard ADIF: the record without the APP_ fields (ADIF's own name for one program's
+        // private fields); every other field exactly as it was.
+        internal static string StandardFieldsOnly(string rec) =>
+            string.Concat(AdifFields(rec).Where(f => !f.Tag.StartsWith("APP_", StringComparison.Ordinal))
+                .Select(f => $"<{f.Tag}:{Encoding.UTF8.GetByteCount(f.Value)}>{f.Value}"));
+
+        internal static readonly string[] SpreadsheetColumns =
+            { "Date", "Time on (UTC)", "Call", "Band", "Frequency (MHz)", "Mode", "Report sent", "Report received",
+              "Grid", "Name", "State", "Country", "LoTW confirmed", "QSL sent", "Comment" };
+
+        // One spreadsheet row from a record, in SpreadsheetColumns' order.
+        internal static string[] SpreadsheetRow(string rec)
+        {
+            var f = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (tag, value) in AdifFields(rec)) if (!f.ContainsKey(tag)) f[tag] = value;
+            string V(string tag) => f.TryGetValue(tag, out var v) ? v.Trim() : "";
+            string d = V("QSO_DATE"), t = V("TIME_ON");
+            string date = d.Length == 8 ? $"{d.Substring(0, 4)}-{d.Substring(4, 2)}-{d.Substring(6, 2)}" : d;
+            string time = t.Length >= 4 ? t.Substring(0, 2) + ":" + t.Substring(2, 2) + (t.Length >= 6 ? ":" + t.Substring(4, 2) : "") : t;
+            string YesNo(string tag) => V(tag).Equals("Y", StringComparison.OrdinalIgnoreCase) ? "Yes" : "No";
+            return new[] { date, time, V("CALL"), V("BAND"), V("FREQ"), V("SUBMODE").Length > 0 ? V("SUBMODE") : V("MODE"),
+                           V("RST_SENT"), V("RST_RCVD"), V("GRIDSQUARE"), V("NAME"), V("STATE"), V("COUNTRY"),
+                           YesNo("LOTW_QSL_RCVD"), YesNo("QSL_SENT"), V("COMMENT") };
+        }
+
+        // A CSV cell: quoted when it holds a comma, quote or line break; a text starting with
+        // = or @, or + or - not followed by a number (a report like -10 or +05 is a number), gets
+        // a leading ' so Excel never runs it as a formula.
+        internal static string CsvCell(string v)
+        {
+            v = v ?? "";
+            bool signedNumber = v.Length > 1 && (v[0] == '+' || v[0] == '-') && v.Substring(1).All(char.IsDigit);
+            if (v.Length > 0 && (v[0] == '=' || v[0] == '@' || ((v[0] == '+' || v[0] == '-') && !signedNumber)))
+                v = "'" + v;
+            return v.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0 ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
+        }
+
+        public (int Written, string Note) ExportAdif(IList<int> ids, IList<string> sources, string outPath, ExportKind kind = ExportKind.Full)
         {
             var wanted = R(db => db.GetExtraFieldForExport("APP_NEXUS_ID", ids, sources), new List<string>());
             string tmp = Path.Combine(Path.GetTempPath(), $"jimmy-nexus-export-{Guid.NewGuid():N}.adi");
@@ -1204,6 +1267,8 @@ namespace WSJTX_Controller
                 string text = File.ReadAllText(tmp, Encoding.UTF8);
                 var m = System.Text.RegularExpressions.Regex.Match(text, "<eoh>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 string header = AdifExportHeader();   // Nexus's file says "Nexus"; the export is Jimmy Next's
+                if (kind == ExportKind.Standard)
+                    header = header.Replace(" ADIF export\r\n", " ADIF export, standard fields only (no upload status)\r\n");
                 var byId = new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var rec in System.Text.RegularExpressions.Regex.Split(m.Success ? text.Substring(m.Index + m.Length) : text, "<eor>",
                                                                                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
@@ -1216,7 +1281,9 @@ namespace WSJTX_Controller
                 var rowsById = rows.Error == null && rows.Rows != null
                     ? rows.Rows.Where(q => q.Id != null).GroupBy(q => q.Id).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal)
                     : null;
-                var sb = new StringBuilder(header).Append("\r\n");
+                var sb = kind == ExportKind.Spreadsheet
+                    ? new StringBuilder(string.Join(",", SpreadsheetColumns.Select(CsvCell))).Append("\r\n")
+                    : new StringBuilder(header).Append("\r\n");
                 int written = 0, missing = 0;
                 foreach (var nid in wanted)
                 {
@@ -1224,11 +1291,15 @@ namespace WSJTX_Controller
                     {
                         NexusQso q = null;
                         rowsById?.TryGetValue(nid, out q);
-                        sb.Append(WithCountryByDxcc(rec, q?.CountryByDxcc, keepLogged: q != null && !q.CountrySpellingOnly)).Append(" <eor>\r\n"); written++;
+                        string full = WithCountryByDxcc(rec, q?.CountryByDxcc, keepLogged: q != null && !q.CountrySpellingOnly);
+                        if (kind == ExportKind.Spreadsheet) sb.Append(string.Join(",", SpreadsheetRow(full).Select(CsvCell))).Append("\r\n");
+                        else sb.Append(kind == ExportKind.Standard ? StandardFieldsOnly(full) : full).Append(" <eor>\r\n");
+                        written++;
                     }
                     else missing++;
                 }
-                File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(false));
+                // A spreadsheet starts with the UTF-8 mark, so Excel reads accented names right.
+                File.WriteAllText(outPath, sb.ToString(), new UTF8Encoding(kind == ExportKind.Spreadsheet));
                 var notes = new List<string>();
                 if (missing > 0) notes.Add($"{missing} selected contact(s) not in Nexus's file");
                 if (rowsById == null) notes.Add("countries are as logged (the logbook could not be read for their DXCC names)");

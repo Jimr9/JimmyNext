@@ -1771,6 +1771,173 @@ pub fn n3fjp_test(args: &N3fjpTestArgs) -> Result<String, String> {
     })
 }
 
+/// QRZ_LOOKUP / QRZ_TEST wire args: the QRZ XML account (never stored or logged here).
+#[derive(serde::Deserialize)]
+pub struct QrzLookupArgs {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub callsign: String,
+}
+
+/// QRZ_LOOKUP's answer. `found: false`: QRZ has no such call (Jimmy caches that too).
+#[derive(serde::Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct QrzLookupResult {
+    pub found: bool,
+    pub call: String,
+    pub name: Option<String>,
+    pub grid: Option<String>,
+    pub state: Option<String>,
+    pub county: Option<String>,
+    pub country: Option<String>,
+    pub cq_zone: Option<u32>,
+    pub itu_zone: Option<u32>,
+    pub qsl_via: Option<String>,
+    pub email: Option<String>,
+    /// Two tags Nexus's parser does not keep, read the same simple way: the lookup window shows
+    /// the licence class, and the continent fills a record Club Log left without one.
+    pub license_class: Option<String>,
+    pub continent: Option<String>,
+}
+
+/// The QRZ session key, kept for the account it belongs to so each lookup does not log in
+/// again (QRZ keeps a session about a day); a session error logs in once more.
+static QRZ_SESSION: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+const QRZ_AGENT: &str = "JimmyNext";
+
+/// Log in to QRZ (Nexus's `tempo_core::qrz`): the session key and the call QRZ signed in.
+fn qrz_login(username: &str, password: &str) -> Result<(String, Option<String>), String> {
+    let login = tempo_core::qrz::QrzLogin {
+        username: username.trim().to_string(),
+        password: password.to_string(),
+        agent: QRZ_AGENT.to_string(),
+    };
+    let xml = qrz::fetch(&tempo_core::qrz::build_login_url(&login), EQSL_PROGRAM_VERSION)?;
+    if !tempo_core::qrz::is_qrz_xml(&xml) {
+        return Err("QRZ did not answer with its XML".to_string());
+    }
+    let session = tempo_core::qrz::parse_session(&xml);
+    let key = session
+        .key
+        .ok_or_else(|| session.error.unwrap_or_else(|| "QRZ login failed".to_string()))?;
+    *QRZ_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some((username.trim().to_ascii_lowercase(), key.clone()));
+    Ok((key, xml_tag(&xml, "Call")))
+}
+
+/// The text of the first `<name>...</name>` in `xml`, trimmed; None when absent or empty.
+fn xml_tag(xml: &str, name: &str) -> Option<String> {
+    let open = format!("<{name}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&format!("</{name}>"))? + start;
+    Some(xml[start..end].trim().to_string()).filter(|s| !s.is_empty())
+}
+
+pub fn qrz_test(args: &QrzLookupArgs) -> Result<Option<String>, String> {
+    qrz_login(&args.username, &args.password).map(|(_, call)| call)
+}
+
+pub fn qrz_lookup(args: &QrzLookupArgs) -> Result<QrzLookupResult, String> {
+    let user = args.username.trim().to_ascii_lowercase();
+    let held = QRZ_SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|(u, _)| *u == user).map(|(_, k)| k);
+    let mut key = match held {
+        Some(k) => k,
+        None => qrz_login(&args.username, &args.password)?.0,
+    };
+    for attempt in 0..2 {
+        let xml = qrz::fetch(&tempo_core::qrz::build_lookup_url(&key, &args.callsign, QRZ_AGENT), EQSL_PROGRAM_VERSION)?;
+        if !tempo_core::qrz::is_qrz_xml(&xml) {
+            return Err("QRZ did not answer with its XML".to_string());
+        }
+        let session = tempo_core::qrz::parse_session(&xml);
+        if let Some(r) = tempo_core::qrz::parse_callsign(&xml) {
+            return Ok(QrzLookupResult {
+                found: true,
+                call: r.call,
+                name: r.name,
+                grid: r.grid,
+                state: r.state,
+                county: r.county,
+                country: r.country,
+                cq_zone: r.cq_zone,
+                itu_zone: r.itu_zone,
+                qsl_via: r.qsl_via,
+                email: r.email,
+                license_class: xml_tag(&xml, "class"),
+                continent: xml_tag(&xml, "cont"),
+            });
+        }
+        if session.needs_login() && attempt == 0 {
+            key = qrz_login(&args.username, &args.password)?.0;
+            continue;
+        }
+        let error = session.error.unwrap_or_else(|| "QRZ returned no record".to_string());
+        if error.to_ascii_lowercase().contains("not found") {
+            return Ok(QrzLookupResult { call: args.callsign.trim().to_ascii_uppercase(), ..Default::default() });
+        }
+        return Err(error);
+    }
+    Err("QRZ session could not be renewed".to_string())
+}
+
+/// CALLOOK_LOOKUP: Nexus's callook.info lookup -- the FCC's own licence data, one US call at a
+/// time, no account. Jimmy asks it only while its downloaded FCC file is missing. Ok(None): not
+/// a US call, or not licensed; Err: callook.info did not answer (its daily update), ask later.
+pub fn callook_lookup(call: &str) -> Result<Option<tempo_core::callook::CallookLookup>, String> {
+    let call = call.trim();
+    if !tempo_core::callook::is_us_call(call) {
+        return Ok(None);
+    }
+    let json = propagation::live::callook::fetch(&tempo_core::callook::build_lookup_url(call))?;
+    if !tempo_core::callook::answered(&json) {
+        return Err("callook.info did not answer".to_string());
+    }
+    Ok(tempo_core::callook::parse_callsign(&json))
+}
+
+/// CLUBLOG_TEST wire args: the four values the upload sends.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClubLogTestArgs {
+    pub email: String,
+    pub password: String,
+    pub callsign: String,
+    pub app_key: String,
+}
+
+/// CLUBLOG_TEST: Nexus's own read-only sign-in check (`tempo_core::clublog`): the matches
+/// page, with a date no contact has, so nothing is sent or changed. Club Log's own words come
+/// back with the password and key masked, cut to Nexus's length.
+pub fn clublog_test(a: &ClubLogTestArgs) -> Result<(), String> {
+    use tempo_core::login_check::{capped, LoginCheck};
+    let url = tempo_core::clublog::build_login_test_url(&a.email, &a.password, &a.callsign, &a.app_key);
+    let resp = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .and_then(|c| c.get(&url).send())
+        .map_err(|e| format!("could not reach Club Log: {}", e.without_url()))?;
+    let status = resp.status().as_u16();
+    let body = resp.text().unwrap_or_default();
+    let unechoed = |w: &str| {
+        let mut w = w.to_string();
+        for (secret, marker) in [(a.password.as_str(), "(password)"), (a.app_key.trim(), "(key)")] {
+            if !secret.is_empty() {
+                w = w.replace(secret, marker);
+            }
+        }
+        capped(&w)
+    };
+    match tempo_core::clublog::classify_login_test(status, &body) {
+        LoginCheck::Accepted => Ok(()),
+        LoginCheck::Refused(w) => Err(format!("Club Log said: {}", unechoed(&w))),
+        LoginCheck::Unrecognised(w) => Err(match w {
+            Some(w) => format!("Club Log answered HTTP {status}: {}", unechoed(&w)),
+            None => format!("Club Log answered HTTP {status}"),
+        }),
+    }
+}
+
 fn hamqth_login(username: &str, password: &str) -> Result<String, String> {
     let login = tempo_core::hamqth::HamQthLogin {
         username: username.to_string(),

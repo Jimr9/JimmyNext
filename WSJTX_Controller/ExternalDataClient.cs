@@ -449,6 +449,23 @@ namespace WSJTX_Controller
         public DxSpot[] Spots { get; set; } = Array.Empty<DxSpot>();
     }
 
+    public class QrzLookupResult
+    {
+        public bool Found { get; set; }
+        public string Call { get; set; }
+        public string Name { get; set; }
+        public string Grid { get; set; }
+        public string State { get; set; }
+        public string County { get; set; }
+        public string Country { get; set; }
+        public int? CqZone { get; set; }
+        public int? ItuZone { get; set; }
+        public string QslVia { get; set; }
+        public string Email { get; set; }
+        public string LicenseClass { get; set; }
+        public string Continent { get; set; }
+    }
+
     public class HamQthLookupResult
     {
         public string Call { get; set; }
@@ -742,6 +759,32 @@ namespace WSJTX_Controller
             catch (Exception ex) { error = "Could not read the QRZ download: " + ex.Message; return null; }
         }
 
+        // QRZ_LOOKUP: one QRZ XML lookup through the engine (Nexus's tempo_core::qrz).
+        public QrzLookupResult LookupQrz(string username, string password, string callsign, out string error)
+        {
+            string json = JsonSerializer.Serialize(new { username, password, callsign }, JsonOptions);
+            string resultJson = ParseOkOrError(SendCommand("QRZ_LOOKUP " + json, SlowTimeoutMs), out error);
+            if (resultJson == null) return null;
+            try { return JsonSerializer.Deserialize<QrzLookupResult>(resultJson, JsonOptions); }
+            catch (Exception ex) { error = $"Could not parse QRZ lookup result: {ex.Message}"; return null; }
+        }
+
+        // QRZ_TEST: log in only; call is the callsign QRZ signed in.
+        public bool TestQrz(string username, string password, out string call, out string error)
+        {
+            call = null;
+            string json = JsonSerializer.Serialize(new { username, password }, JsonOptions);
+            string resultJson = ParseOkOrError(SendCommand("QRZ_TEST " + json, SlowTimeoutMs), out error);
+            if (resultJson == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(resultJson))
+                    call = doc.RootElement.TryGetProperty("call", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+            }
+            catch (JsonException) { }
+            return true;
+        }
+
         public HamQthLookupResult LookupHamQth(string username, string password, string callsign, out string error)
         {
             error = null;
@@ -758,6 +801,27 @@ namespace WSJTX_Controller
                 error = $"Could not parse HamQTH lookup result: {ex.Message}";
                 return null;
             }
+        }
+
+        // Our own MY_STATE / MY_CNTY for a new contact, by Nexus's rule (EngineHost OWN_LOCATION,
+        // 2026-12-17): in the US and Canada only a state or province code, the county only behind
+        // it; elsewhere as typed. Null for a field Nexus writes nothing in.
+        public bool OwnLocation(string call, string state, string county, out string myState, out string myCnty, out string error)
+        {
+            myState = null; myCnty = null;
+            string json = JsonSerializer.Serialize(new { call = call ?? "", state = state ?? "", county = county ?? "" }, JsonOptions);
+            string payload = ParseOkOrError(SendCommand("OWN_LOCATION " + json, FastTimeoutMs), out error);
+            if (error != null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    if (doc.RootElement.TryGetProperty("myState", out var s) && s.ValueKind == JsonValueKind.String) myState = s.GetString();
+                    if (doc.RootElement.TryGetProperty("myCnty", out var c) && c.ValueKind == JsonValueKind.String) myCnty = c.GetString();
+                }
+            }
+            catch (JsonException ex) { error = $"Could not parse OWN_LOCATION result: {ex.Message}"; return false; }
+            return true;
         }
 
         // Options' QRZ Logbook "Test key" (2026-10-17): QRZ's STATUS action -- proves the key and
@@ -792,6 +856,171 @@ namespace WSJTX_Controller
 
         // Login only, no lookup spent -- mirrors QrzProvider.TestAsync's own "prove the
         // credentials work" shape, used by the Options dialog's Test Login button.
+        // Station Watch through the engine's PSK Reporter connection (WATCH_CALLS / WATCH_SPOTS).
+        public bool SetWatchCalls(IEnumerable<string> calls)
+        {
+            ParseOkOrError(SendCommand("WATCH_CALLS " + JsonSerializer.Serialize(new List<string>(calls ?? new string[0])), FastTimeoutMs), out string error);
+            return error == null;
+        }
+
+        public sealed class WatchAnswer
+        {
+            public HashSet<string> Calls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public Dictionary<string, SpotInfo> Spots = new Dictionary<string, SpotInfo>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Null when the engine did not answer.
+        public WatchAnswer GetWatchSpots()
+        {
+            string payload = ParseOkOrError(SendCommand("WATCH_SPOTS", FastTimeoutMs), out _);
+            if (payload == null) return null;
+            try
+            {
+                var a = new WatchAnswer();
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("calls", out var calls) && calls.ValueKind == JsonValueKind.Array)
+                        foreach (var c in calls.EnumerateArray()) if (c.ValueKind == JsonValueKind.String) a.Calls.Add(c.GetString());
+                    if (root.TryGetProperty("spots", out var spots) && spots.ValueKind == JsonValueKind.Array)
+                        foreach (var e in spots.EnumerateArray())
+                        {
+                            string Str(string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                            double? Num(string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : (double?)null;
+                            string call = Str("call");
+                            if (string.IsNullOrEmpty(call)) continue;
+                            double? snr = Num("snr"), mhz = Num("freqMhz"), dxcc = Num("spotterDxcc"), t = Num("time");
+                            a.Spots[call] = new SpotInfo
+                            {
+                                Band = Str("band"), Mode = Str("mode"),
+                                SpotterCall = Str("spotter"), SpotterGrid = Str("spotterGrid"), SenderGrid = Str("senderGrid"),
+                                Snr = snr.HasValue ? (int?)Math.Round(snr.Value) : null,
+                                Frequency = mhz.HasValue ? (long?)Math.Round(mhz.Value * 1_000_000) : null,
+                                SpotterDxccEntity = dxcc.HasValue && dxcc.Value > 0 ? (int?)dxcc.Value : null,
+                                UtcTime = t.HasValue ? DateTimeOffset.FromUnixTimeSeconds((long)t.Value).UtcDateTime : DateTime.UtcNow,
+                            };
+                        }
+                }
+                return a;
+            }
+            catch (JsonException) { return null; }
+        }
+
+        // DXCC_RESOLVE: a call's DXCC number (0 for none), continent and CQ zone by Nexus's country
+        // list. False when the engine did not answer. A short wait: it is asked on the decode path.
+        public bool ResolveDxcc(string call, out int dxcc, out string cont, out int cqZone)
+        {
+            dxcc = 0; cont = null; cqZone = 0;
+            string payload = ParseOkOrError(SendCommand("DXCC_RESOLVE " + (call ?? "").Trim(), 1000), out _);
+            if (payload == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("dxcc", out var d) && d.ValueKind == JsonValueKind.Number) dxcc = d.GetInt32();
+                    if (root.TryGetProperty("cont", out var c) && c.ValueKind == JsonValueKind.String) cont = c.GetString();
+                    if (root.TryGetProperty("cqZone", out var z) && z.ValueKind == JsonValueKind.Number) cqZone = z.GetInt32();
+                    return true;
+                }
+            }
+            catch (JsonException) { return false; }
+        }
+
+        // LOTW_USER: whether a call is a LoTW user by Nexus's rule (uploaded within 365 days) and its
+        // last upload date. False when the engine did not answer. A short wait: Smart Mode asks it.
+        public bool LotwUser(string call, out bool user, out DateTime? lastUpload)
+        {
+            user = false; lastUpload = null;
+            string payload = ParseOkOrError(SendCommand("LOTW_USER " + (call ?? "").Trim(), 1000), out _);
+            if (payload == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    var root = doc.RootElement;
+                    user = root.TryGetProperty("user", out var u) && u.ValueKind == JsonValueKind.True;
+                    if (root.TryGetProperty("lastUpload", out var d) && d.ValueKind == JsonValueKind.String
+                        && DateTime.TryParseExact(d.GetString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                               System.Globalization.DateTimeStyles.AssumeLocal, out DateTime dt))
+                        lastUpload = dt;
+                    return true;
+                }
+            }
+            catch (JsonException) { return false; }
+        }
+
+        // LOTW_USERS_STATUS / LOTW_USERS_REFRESH: how many calls the engine's LoTW user list holds and
+        // when it was last checked (UTC). Refresh downloads ARRL's list only when it is newer.
+        public bool LotwUsersStatus(out int count, out DateTime fetchedUtc) =>
+            ParseLotwStatus(ParseOkOrError(SendCommand("LOTW_USERS_STATUS", FastTimeoutMs), out _), out count, out fetchedUtc);
+
+        public bool RefreshLotwUsers(out int count, out DateTime fetchedUtc, out string error) =>
+            ParseLotwStatus(ParseOkOrError(SendCommand("LOTW_USERS_REFRESH", SlowTimeoutMs), out error), out count, out fetchedUtc);
+
+        private static bool ParseLotwStatus(string payload, out int count, out DateTime fetchedUtc)
+        {
+            count = 0; fetchedUtc = DateTime.MinValue;
+            if (payload == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("count", out var c) && c.ValueKind == JsonValueKind.Number) count = c.GetInt32();
+                    if (root.TryGetProperty("fetchedAt", out var f) && f.ValueKind == JsonValueKind.Number && f.GetInt64() > 0)
+                        fetchedUtc = DateTimeOffset.FromUnixTimeSeconds(f.GetInt64()).UtcDateTime;
+                    return true;
+                }
+            }
+            catch (JsonException) { return false; }
+        }
+
+        // CALLOOK_LOOKUP: Nexus's callook.info lookup of one US call. True when callook.info
+        // answered (state/name null: not a US call or not licensed); false when it did not.
+        public bool LookupCallook(string call, out string state, out string name, out string error)
+        {
+            state = null; name = null;
+            string payload = ParseOkOrError(SendCommand("CALLOOK_LOOKUP " + (call ?? "").Trim(), 20_000), out error);
+            if (payload == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    string Text(string k) => doc.RootElement.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                    state = Text("state"); name = Text("name");
+                    return true;
+                }
+            }
+            catch (JsonException) { error = "Unexpected response from engine host."; return false; }
+        }
+
+        // CLUBLOG_TEST: Nexus's read-only Club Log sign-in check -- nothing is uploaded.
+        public bool TestClubLog(string email, string password, string callsign, string appKey, out string error)
+        {
+            var args = new { email, password, callsign, appKey };
+            string json = JsonSerializer.Serialize(args, JsonOptions);
+            ParseOkOrError(SendCommand("CLUBLOG_TEST " + json, SlowTimeoutMs), out error);
+            return error == null;
+        }
+
+        // CAT_TEST: Nexus's Test CAT. True when the radio answered; detail is Nexus's own words.
+        public bool TestCat(out string detail, out string error)
+        {
+            detail = null;
+            string payload = ParseOkOrError(SendCommand("CAT_TEST", 30_000), out error);
+            if (payload == null) return false;
+            try
+            {
+                using (var doc = JsonDocument.Parse(payload))
+                {
+                    detail = doc.RootElement.TryGetProperty("detail", out var d) ? d.GetString() : null;
+                    return doc.RootElement.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
+                }
+            }
+            catch (JsonException) { error = "Unexpected response from engine host."; return false; }
+        }
+
         public bool TestHamQth(string username, string password, out string error)
         {
             var args = new { username, password };

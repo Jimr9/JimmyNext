@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using Microsoft.Win32;
 
 namespace WSJTX_Controller
 {
@@ -47,71 +46,19 @@ namespace WSJTX_Controller
             return false;
         }
 
+        // Jimmy Next's own copy of WSJT-X's grid.dat, shipped in Resources (2026-12-17): Jimmy Next
+        // never needs or reads a WSJT-X install. Nexus's own grid table keeps one state per
+        // square, which would drop the second state of 165 border squares and never name Rhode
+        // Island or Delaware; this file lists every state a square touches.
         private static string FindGridDat()
         {
-            // 1. Standard Windows install locations
-            string[] stdPaths = new[]
-            {
-                @"C:\Program Files\WSJT-X\share\wsjtx\grid.dat",
-                @"C:\Program Files (x86)\WSJT-X\share\wsjtx\grid.dat",
-            };
-            foreach (string p in stdPaths)
-            {
-                if (File.Exists(p)) return p;
-            }
-
-            // 2. Registry-derived install location
-            string regPath = FindGridDatViaRegistry();
-            if (regPath != null) return regPath;
-
-            // 3. Exe-adjacent portable location
             try
             {
                 string exeDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                string portable = Path.Combine(exeDir, "share", "wsjtx", "grid.dat");
-                if (File.Exists(portable)) return portable;
+                string shipped = Path.Combine(exeDir, "Resources", "grid.dat");
+                if (File.Exists(shipped)) return shipped;
             }
             catch { }
-
-            return null;
-        }
-
-        private static string FindGridDatViaRegistry()
-        {
-            string[] regKeys = new[]
-            {
-                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-            };
-
-            foreach (string keyPath in regKeys)
-            {
-                try
-                {
-                    using (RegistryKey key = Registry.LocalMachine.OpenSubKey(keyPath))
-                    {
-                        if (key == null) continue;
-                        foreach (string subName in key.GetSubKeyNames())
-                        {
-                            if (!subName.StartsWith("wsjtx", StringComparison.OrdinalIgnoreCase))
-                                continue;
-                            using (RegistryKey sub = key.OpenSubKey(subName))
-                            {
-                                if (sub == null) continue;
-                                string uninstall = sub.GetValue("UninstallString") as string;
-                                if (string.IsNullOrEmpty(uninstall)) continue;
-                                // UninstallString: C:\WSJT\wsjtx\Uninstall.exe
-                                // Strip filename to get install root
-                                string installDir = Path.GetDirectoryName(uninstall);
-                                if (string.IsNullOrEmpty(installDir)) continue;
-                                string candidate = Path.Combine(installDir, "share", "wsjtx", "grid.dat");
-                                if (File.Exists(candidate)) return candidate;
-                            }
-                        }
-                    }
-                }
-                catch { }
-            }
             return null;
         }
 
@@ -134,11 +81,12 @@ namespace WSJTX_Controller
                         continue;
                     }
 
-                    // Data line: starts with tab
-                    // e.g. "\t34:MN-WI," or "\t34:MN-WI>"
-                    if (prefix == null || line[0] != '\t') continue;
+                    // Data line: indented, e.g. "\t34:MN-WI," or "\t34:MN-WI>". WSJT-X's own file
+                    // indents FN51 (Rhode Island) with spaces, which a tab-only check skipped.
+                    // "#" lines are the shipped copy's credit.
+                    if (prefix == null || !char.IsWhiteSpace(line[0])) continue;
 
-                    string content = line.TrimStart('\t');
+                    string content = line.TrimStart();
                     int colon = content.IndexOf(':');
                     if (colon < 0) continue;
 

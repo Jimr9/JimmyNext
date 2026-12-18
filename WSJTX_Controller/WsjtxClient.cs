@@ -327,6 +327,13 @@ namespace WSJTX_Controller
         // A confirmed band change, a tier switch, and ResetOpMode run all three (the "canonical
         // trio"). An operator abort / give-up / completed QSO run only EndContact. A Tx-period
         // tweak runs only ClearCalls. Halt runs none of them (it stops TX, it doesn't end the QSO).
+        // A contest message by Nexus's reading: a CQ TEST / CQ RU, or a Field Day exchange. The other
+        // contest exchanges the old text check knew (559 TX, R 559 0021, ...) carry no sender in
+        // Nexus's reading, so ProcessDecodeMsg's null deCall already turns them away, as it did.
+        internal static bool IsContestMessage(SemanticDecode s) =>
+            s != null && ((s.IsCq && (s.CqTarget == "TEST" || s.CqTarget == "RU"))
+                || string.Equals(s.Kind, "fieldDay", StringComparison.Ordinal));
+
         private string replyCmd = null;     //"reply to" cmd last sent (REPLY text); null = not replying
         private string curCmd = null;       //cmd last issued -- a REPLY text or a CQ
         private EnqueueDecodeMessage replyDecode = null;   //the decode replyCmd/curCmd derived from
@@ -940,13 +947,13 @@ namespace WSJTX_Controller
                 for (int i = heard.Count - 1; i >= 0; i--)
                 {
                     var m = heard[i];
-                    string g = m?.Semantic?.Grid ?? (m == null ? null : WsjtxMessage.Grid(m.Message));
+                    string g = m?.EffectiveSemantic(myCall).Grid;
                     if (!string.IsNullOrEmpty(g)) return g;
                 }
             }
             if (callDict.TryGetValue(call, out var queued) && queued != null)
             {
-                string g = queued.Semantic?.Grid ?? WsjtxMessage.Grid(queued.Message);
+                string g = queued.EffectiveSemantic(myCall).Grid;
                 if (!string.IsNullOrEmpty(g)) return g;
             }
             if (lookupManager != null && lookupManager.Enabled)
@@ -1553,7 +1560,7 @@ namespace WSJTX_Controller
                 //remove any RR73 messages in call queue
                 foreach (var entry in callDict)
                 {
-                    if (entry.Value.Semantic?.IsRr73 ?? entry.Value.IsRR73()) calls.Add(entry.Key);
+                    if (entry.Value.EffectiveSemantic(myCall).IsRr73) calls.Add(entry.Key);
                 }
             }
 
@@ -2035,7 +2042,8 @@ namespace WSJTX_Controller
             bool isContest = false;
             bool isInvalidType = false;
 
-            if ((isContest = dmsg.IsContest()) || (isInvalidType = string.Equals(idSem.Kind, "other", StringComparison.Ordinal)) || deCall == null || toCall == null)
+            isContest = IsContestMessage(idSem);
+            if (isContest || (isInvalidType = string.Equals(idSem.Kind, "other", StringComparison.Ordinal)) || deCall == null || toCall == null)
             {
                 // Contest/FD-format message directed to my callsign — the caller must reach the waiting list
                 if (isContest && toCall == myCall && deCall != null) { }
@@ -2197,9 +2205,9 @@ namespace WSJTX_Controller
             // DIST_DECR/DIST_INCR and beam ranking) -- confirmed via tracing this is not
             // display-only.
             dmsg.Classified = Classifier.Classify(deCall, CurrentBandStr, dmsg.Message, myGrid, myContinent, idSem.Grid);
-            // Worked-before shadow comparison (Nexus's per-decode facts beside Jimmy's): records
-            // only, decides nothing -- see WorkedShadowComparer.
-            WorkedShadowComparer.Compare(dmsg.Classified, dmsg.NexusWorked, deCall, CurrentBandStr);
+            // Worked before, new country and new band: Nexus's facts for this decode decide when
+            // the engine sent them (see NexusWorked).
+            NexusWorked.Apply(dmsg.Classified, dmsg.NexusWorked, CurrentBandStr);
             // T15 fix, 2026-08-23 (LIKELY bug -- KJ5OUL, 2026-08-21): Classify() is stateless per
             // decode -- a CQ carrying a grid resolves real distance/bearing/country/continent,
             // but a later report/73/RR73 from the SAME station in the SAME band session often
@@ -2214,10 +2222,6 @@ namespace WSJTX_Controller
             // updates the cache. Cleared on confirmed band change (ClearCalls(true)), not on
             // Halt -- band-session-scoped, matching the required outcome exactly.
             MergeBandSessionLocation(deCall, dmsg.Classified);
-            // TEMPORARY developer diagnostic (Stage A6 field verification) -- see
-            // Classification/ClassificationParityLogger.cs. No-ops unless explicitly
-            // enabled via an undocumented .ini key.
-            ClassificationParityLogger.CheckAndLog(dmsg, deCall, CurrentBandStr, myGrid, myContinent, lookupManager);
             ClassifiedCall classification = dmsg.EffectiveClassification();
 
             //do some processing not directly related to replying immediately
@@ -2996,11 +3000,6 @@ namespace WSJTX_Controller
 
             // Stage A6: close the persistent classification LogbookDb connection.
             _logbookDb?.Dispose();
-            // TEMPORARY developer diagnostic -- see Classification/ClassificationParityLogger.cs.
-            ClassificationParityLogger.Close();
-            // Nexus modernization Stage 5 diagnostic -- see Semantic/SemanticParityLogger.cs.
-            SemanticParityLogger.Close();
-            WorkedShadowComparer.Close();
 
             SetLogFileState(false);         //close log file
         }
@@ -3156,7 +3155,7 @@ namespace WSJTX_Controller
                 // Phase D (2026-09-14): the logbook record's own grid field -- reads the
                 // canonical Semantic cached at ingress (Phase B) instead of re-parsing the
                 // decode's text.
-                string g = gridMsg.Semantic?.Grid ?? WsjtxMessage.Grid(gridMsg.Message);
+                string g = gridMsg.EffectiveSemantic(myCall).Grid;
                 if (g != null) grid = g;                //CQ does have a grid
             }
             string freq = ((dialFrequency + txOffset) / 1e6).ToString("F6", System.Globalization.CultureInfo.InvariantCulture);
@@ -3224,7 +3223,7 @@ namespace WSJTX_Controller
             string adifRecord = AdifRecordBuilder.Build(
                 call, band, (long)(dialFrequency + txOffset), mode,
                 qsoDateOn, qsoTimeOn, qsoTimeOff, rstSent, rstRecd, grid,
-                name: "", comment: "", txPwr: RadioPower.WattsText(), operatorCall: operatorCall,
+                name: "", comment: "", txPwr: "" /* Nexus stamps TX_PWR: the power measured on the over, or Station power */, operatorCall: operatorCall,
                 stationCall: myCall, myGrid: myGrid, qsoDateOff: qsoDateOff,
                 state: theirState ?? "", sig: pota ? "POTA" : "", sigInfo: parkRef ?? "", extra: notes);
 
@@ -3308,7 +3307,7 @@ namespace WSJTX_Controller
             // for a contact SQLite never actually stored would itself be a false-success signal
             // (the same class of problem this whole block exists to prevent), not a separate
             // over-the-air-event exception like the TX-hold counters below.
-            if (pota && !localWriteFailed) _potaLog.Add(call, DateTime.UtcNow, band, mode);      // UTC: the POTA day
+            if (pota && !localWriteFailed) _potaLog.Add(call, DateTime.UtcNow, band, mode, parkRef);      // UTC: the POTA day; the park when known
             consecCqCount = 0;
             consecTimeoutCount = 0;
             consecTxCount = 0;
@@ -4354,7 +4353,7 @@ namespace WSJTX_Controller
                 // Decodes row, IsHrcWasNeeded, MatchedAwardRuleId).
                 // Phase D (2026-09-14): canonical Semantic cached at ingress (Phase B) instead
                 // of re-parsing msg's text.
-                string g = msg.Semantic?.Grid ?? WsjtxMessage.Grid(msg.Message);
+                string g = msg.EffectiveSemantic(myCall).Grid;
                 string qrzState = null;
                 if (lookupManager != null && lookupManager.Enabled)
                 {

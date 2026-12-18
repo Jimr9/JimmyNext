@@ -1308,10 +1308,6 @@ namespace WSJTX_Controller
         private void DirectCheckSemanticEnvelopeContract(DirectSnapshot snap)
         {
             if (snap == null) return;
-            // If the operator has explicitly rolled the migration back (useNexusSemantics=False,
-            // an undocumented .ini valve), the envelope is deliberately unused -- a missing one
-            // is then not worth a warning. The debug tally below still records coverage.
-            if (!SemanticCutover.UseNexusSemantics) return;
             // Once per EngineHost session: a Direct reconnect to the SAME host echoes the same
             // token and must not re-warn; a NEW host (new token) is re-checked. Empty token =
             // an unauthenticated test client -- skip (matches the auth check's own skip).
@@ -1586,6 +1582,8 @@ namespace WSJTX_Controller
         // mid-over switch, to the snapshot as a Mine row stamped with the second it went out.
         // curTxMsg still drives every QSO decision; this only names what is being sent.
         private string _onAirTxMsg;
+        // Nexus's reading of _onAirTxMsg (its row's envelope).
+        private SemanticDecode _onAirTxSem;
         private long _txStartedUnix;
         // Counts DirectApplyStatus polls: renders of the same poll share one value (ShowStatus's
         // logged-line carry, WsjtxClient.Display.cs).
@@ -1593,7 +1591,7 @@ namespace WSJTX_Controller
 
         private void TrackOnAirTxMsg(DirectSnapshot snap, bool txStarted)
         {
-            if (!transmitting) { _onAirTxMsg = null; return; }
+            if (!transmitting) { _onAirTxMsg = null; _onAirTxSem = null; return; }
             if (txStarted) _txStartedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             DirectDecodeRow newest = null;
             if (snap.RecentDecodes != null)
@@ -1603,8 +1601,9 @@ namespace WSJTX_Controller
                         newest = row;
             // This transmission's own over only: keyed at most a poll before Jimmy saw it start.
             string before = _onAirTxMsg;
-            _onAirTxMsg = newest != null && newest.TxAt.Value >= _txStartedUnix - 2
-                ? WsjtxMessage.NormalizeDecodedMessage(newest.Message) : null;
+            bool thisOver = newest != null && newest.TxAt.Value >= _txStartedUnix - 2;
+            _onAirTxMsg = thisOver ? WsjtxMessage.NormalizeDecodedMessage(newest.Message) : null;
+            _onAirTxSem = thisOver ? SemanticDecode.FromNexus(newest, DirectEnvelopeFor(snap, newest), myCall) : null;
             if (!txStarted && before != null && _onAirTxMsg != null && _onAirTxMsg != before)
                 AnnounceOverSwitched(_onAirTxMsg);
         }
@@ -1614,18 +1613,32 @@ namespace WSJTX_Controller
         // of ours gets the reply there (ReplyTo) -- KF4CCG 2026-11-23: 3B8/E70A answered a call
         // sent at 401 Hz and Best Free moved the R-07 to 1421 Hz; 3B8 never copied it. Cleared
         // with the band's audio offsets (ClearAudioOffsets).
+        // The decodeSemantics envelope our EngineHost sent for this row (matched by its exact text),
+        // or -- under JimmyTests, whose snapshots carry none -- the real engine's reading of it
+        // (SemanticDecode.TestEnvelope). Null live only from a host that broke its contract.
+        private static DirectDecodeSemantics DirectEnvelopeFor(DirectSnapshot snap, DirectDecodeRow row)
+        {
+            if (row == null || string.IsNullOrEmpty(row.Message)) return null;
+            if (snap?.DecodeSemantics != null)
+                foreach (var e in snap.DecodeSemantics)
+                    if (e != null && string.Equals(e.RawMessage, row.Message, StringComparison.Ordinal))
+                        return e;
+            return SemanticDecode.TestEnvelope?.Invoke(row.Message, snap?.Mycall, snap?.Qso?.Dxcall);
+        }
+
         private readonly Dictionary<string, (long At, uint Hz)> _calledOnHz =
             new Dictionary<string, (long At, uint Hz)>(StringComparer.OrdinalIgnoreCase);
         private const long CalledOnHzMaxAgeSec = 15 * 60;
 
-        private void RememberCalledOnHz(IEnumerable<DirectDecodeRow> rows)
+        private void RememberCalledOnHz(DirectSnapshot snap)
         {
-            if (rows == null) return;
-            foreach (var row in rows)
+            if (snap?.RecentDecodes == null) return;
+            foreach (var row in snap.RecentDecodes)
             {
                 if (row == null || !row.Mine || !row.TxAt.HasValue || row.FreqHz <= 0 || string.IsNullOrEmpty(row.Message)) continue;
-                string to = WsjtxMessage.ToCall(WsjtxMessage.NormalizeDecodedMessage(row.Message));
-                if (string.IsNullOrEmpty(to) || to == "CQ") continue;
+                // Whom our own over was to, by Nexus's reading of it (null for a CQ).
+                string to = SemanticDecode.FromNexus(row, DirectEnvelopeFor(snap, row), myCall).To;
+                if (string.IsNullOrEmpty(to)) continue;
                 if (_calledOnHz.TryGetValue(to, out var had) && had.At > row.TxAt.Value) continue;
                 _calledOnHz[to] = (row.TxAt.Value, (uint)Math.Round(row.FreqHz));
             }
@@ -1638,7 +1651,8 @@ namespace WSJTX_Controller
             return DateTimeOffset.UtcNow.ToUnixTimeSeconds() - c.At <= CalledOnHzMaxAgeSec ? c.Hz : 0;
         }
 
-        internal void TestRememberCalledOnHz(IEnumerable<DirectDecodeRow> rows) => RememberCalledOnHz(rows);
+        internal void TestRememberCalledOnHz(IEnumerable<DirectDecodeRow> rows) =>
+            RememberCalledOnHz(new DirectSnapshot { Mycall = myCall, RecentDecodes = rows == null ? null : new List<DirectDecodeRow>(rows) });
 
         // A late decode switched the over already on the air (Nexus 1.20's mid-over switch): said
         // once, as the "Sending ..." notification, wherever focus is (operator, 2026-10-22). With
@@ -1647,7 +1661,7 @@ namespace WSJTX_Controller
         {
             DebugOutput($"{Time()} [TX] the over on the air switched to '{onAir}'");
             if (_statusForegroundLast) return;
-            var sem = SemanticDecode.FromWsjtxMessage(onAir, myCall);
+            var sem = _onAirTxSem;
             string words = SpacifyPayload(NarrationText.StructuredPayload(sem) ?? NarrationText.ResidualDisplayText(onAir));
             if (string.IsNullOrEmpty(words)) return;
             Notify?.Publish(new TxMessageChangedEvent(sem?.To ?? "", words,
@@ -1687,7 +1701,6 @@ namespace WSJTX_Controller
         private void DirectApplyStatus(DirectSnapshot snap)
         {
             StationLocation.RefreshIfDue();   // POTA spots and Nexus's grid table, once a minute, off this thread
-            RadioPower.Poll(snap.Radio?.DialMhz ?? 0, ctrl.Radio, msg => DebugOutput(msg));
             _completedThisPollTick.Clear();
             // Per-poll: true only for the tick DirectApplyStatus sets _finishingCall, so the
             // DX-signoff-decode clear in DirectApplyDecodes (same tick, runs right after) does
@@ -2333,7 +2346,7 @@ namespace WSJTX_Controller
             transmitting = radio.Transmitting;
             bool transmittingChanged = wasTransmitting != transmitting;
             TrackOnAirTxMsg(snap, transmittingChanged && transmitting);
-            RememberCalledOnHz(snap.RecentDecodes);
+            RememberCalledOnHz(snap);
             _directPollSeq++;
             // Direct mode's own real transmitting-flag transition -- edge-triggered (only on an
             // actual change), matching the UDP path's ProcessTxStart/ProcessTxEnd exactly. See
@@ -2686,7 +2699,7 @@ namespace WSJTX_Controller
             // only if somehow nothing was ever cached (e.g. curTxMsg pre-dates this field).
             AdoptEnginePartnerSpelling(snap);
             var txSem = _curTxMsgSemantic ?? SemanticExtensions.EffectiveTxSemantic(curTxMsg, snap.QsoTxSemantics, myCall);
-            bool txSemFromNexus = SemanticCutover.UseNexusSemantics && snap.QsoTxSemantics != null;
+            bool txSemFromNexus = snap.QsoTxSemantics != null;
             string engineQsoPartner = snap.Qso?.Dxcall;
             // "The current TX over is addressed to <who>." Nexus's Dxcall is authoritative when
             // the TX envelope is on the wire; otherwise _curTxMsgSemantic.To -- the semantics
@@ -3230,66 +3243,19 @@ namespace WSJTX_Controller
                         NewDxcc = row.NewDxcc ?? false, NewBand = row.NewBand ?? false, Country = row.Country,
                     };
 
-                // Nexus modernization Stage 5: shadow-compare Jimmy's own WsjtxMessage parse of
-                // this decode against Nexus's parse (the Stage 3 DecodeRow flags + the Stage 4
-                // decodeSemantics envelope). Records a per-field disagreement tally always, and
-                // writes a detailed line only when logSemanticParityMismatches=True. Nothing
-                // here changes behaviour -- SemanticCutover.UseNexusSemantics is still false and
-                // no consumer reads the Nexus side yet. Remove with the Semantic/ diagnostic
-                // once the migration is field-proven. See C:\chat gpt\nexus plan.txt Section 9.
+                // Nexus's reading of this decode: the decodeSemantics envelope our EngineHost
+                // sends with every row (DirectEnvelopeFor). A 0.1 multi-answer frame's parts come
+                // from the same envelope.
                 List<DirectDecodeSemantics> rowParts = null;
                 {
-                    string myCallForSem = myCall;
-                    var semOld = SemanticDecode.FromWsjtxMessage(normMsg, myCallForSem);
-                    DirectDecodeSemantics envForRow = null;
-                    if (snap.DecodeSemantics != null)
-                    {
-                        foreach (var e in snap.DecodeSemantics)
-                            if (e != null && string.Equals(e.RawMessage, row.Message, StringComparison.Ordinal))
-                            { envForRow = e; break; }
-                    }
-                    var semNew = SemanticDecode.FromNexus(row, envForRow, myCallForSem);
+                    DirectDecodeSemantics envForRow = DirectEnvelopeFor(snap, row);
                     rowParts = envForRow?.Parts;
                     // S2 (2026-09-08): running per-session coverage tally for the support ZIP.
                     _directDecodeRowsSeen++;
                     if (envForRow != null) _directDecodeRowsWithSemantics++;
-                    SemanticParityLogger.CheckAndLog(semOld, semNew, row.Message, normMsg, CurrentBandStr, myCallForSem);
-                    // Stage 6+: carry the Nexus-derived view on the decode so migrated consumers
-                    // can read it via EffectiveSemantic(). ONLY when the full Stage 4
-                    // decodeSemantics envelope was present -- without it FromNexus has just the
-                    // Stage 3 row flags (IsCq / Grid / Signoff / DirectedToMe) and NOT the
-                    // recipient / report-kind facts, so attaching it would make a migrated
-                    // consumer read a null To / false IsReport instead of falling back to the
-                    // WsjtxMessage parse. A v1.10.3 EngineHost always emits the envelope; this
-                    // guard only matters for an older host or a partial test snapshot.
-                    // semOld is only for the parity log above.
-                    if (envForRow != null)
-                        enq.Semantic = semNew;
-                    else
-                        // Phase B (2026-09-14): store canonical identity/semantics AT INGRESS
-                        // unconditionally, not only when a real envelope exists -- so every
-                        // downstream consumer (CallQueueRanker, AwardTagger, TargetMonitor, ...)
-                        // can read enq.Semantic directly, with no myCall and no re-parsing.
-                        // Reuses EffectiveSemantic's own Phase-A-hardened decision (live decode
-                        // -> rejected/unknown identity; test mode -> the WsjtxMessage fallback;
-                        // explicit rollback -> the same fallback, sanctioned) instead of
-                        // duplicating that logic here. enq.Semantic is still null at this exact
-                        // point, so this correctly falls through to that decision rather than
-                        // re-reading a value that isn't set yet.
-                        enq.Semantic = enq.EffectiveSemantic(myCallForSem);
+                    enq.Semantic = SemanticDecode.FromNexus(row, envForRow, myCall);
                 }
 
-                // Finishing (see _finishingCall): the just-worked station's own closing over --
-                // 73, RR73, or a bare RRR -- means both sides are done, so end Finishing right
-                // away. Its repeated R-reports are handled entirely by the engine (Nexus keeps
-                // re-sending RR73); Jimmy neither counts nor acts on those.
-                // Stage 10/12: classify this decode via EffectiveSemantic (Nexus's parse when
-                // the cutover is on). Stage 5 proved AddressedToMe / IsRr73 / Is73 / IsRrr
-                // identical to the WsjtxMessage equivalents. Stage 12 audit (2026-09-14): the
-                // sender check migrates too (was enq.DeCall(), left as a DTO method at the time)
-                // -- this gates a real safety net (the orphan-TX backstop's Finishing exemption),
-                // so it should agree with finSem's other facts rather than risk disagreeing with
-                // its own AddressedToMe/IsRr73 on the same decode.
                 var finSem = enq.EffectiveSemantic(myCall);
                 if (_finishingCall != null
                     && !_finishingCallSetThisPoll   // Problem 1 / KB2SLO: not the SAME decode that just completed the QSO
@@ -4757,10 +4723,10 @@ namespace WSJTX_Controller
         // confirmed-band-change flush clears them, without needing a full real-Reply round trip.
         // Phase C (2026-09-14): also caches _curCmdSemantic, the same way every real curCmd
         // assignment site now does -- test mode is explicitly exempt from the no-fallback
-        // contract (Phase A), so computing it here via FromWsjtxMessage is the correct
+        // contract (Phase A), so computing it here via ForText (the engine's reading) is the correct
         // simulation of "whatever real assignment site would have cached at this exact
         // moment," not a production reliance on the old parser.
-        internal void TestSetCurCmd(string v) { curCmd = v; _curCmdSemantic = v == null ? null : SemanticDecode.FromWsjtxMessage(v, myCall); }
+        internal void TestSetCurCmd(string v) { curCmd = v; _curCmdSemantic = v == null ? null : SemanticDecode.ForText(v, myCall); }
         // internal (not private): Rx/Tx frequency-control tests seed the analyzed best-free
         // offsets directly (a real slot analysis needs a live decode stream) so ReplyTo's
         // BestFree branch has a non-zero offset to send.
@@ -5338,7 +5304,7 @@ namespace WSJTX_Controller
         public int Rv { get; set; }
 
         // Nexus's worked-before facts (DecodeRow.worked / worked_band / new_dxcc / new_band /
-        // country), read only by WorkedShadowComparer. Null when the engine did not send them.
+        // country), which decide worked before and new country (NexusWorked). Null when absent.
         public bool? Worked { get; set; }
         public bool? WorkedBand { get; set; }
         public bool? NewDxcc { get; set; }

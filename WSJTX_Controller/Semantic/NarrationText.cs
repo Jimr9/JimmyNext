@@ -79,6 +79,14 @@ namespace WSJTX_Controller
         // StructuredPayload above and never reaches here. The Phase G replacement can be as
         // simple as returning "" for the rare fieldDay/other case; it does not need to preserve
         // WsjtxMessage's exact heuristic, only that this stays presentation-only.
-        public static string ResidualDisplayText(string rawMessage) => WsjtxMessage.Payload(rawMessage);
+        // The text's last word for a 3- or 4-word message ("2A MO" -> "MO" is how WSJT-X-style
+        // payload display always read a field-day fragment), else nothing. Display only: the
+        // structured facts all come from Nexus's reading (StructuredPayload).
+        public static string ResidualDisplayText(string rawMessage)
+        {
+            if (rawMessage == null || rawMessage.Contains("...") || rawMessage.IndexOfAny(new[] { '<', '>' }) >= 0) return "";
+            string[] words = rawMessage.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            return words.Length >= 3 && words.Length <= 4 ? words[words.Length - 1] : "";
+        }
     }
 }

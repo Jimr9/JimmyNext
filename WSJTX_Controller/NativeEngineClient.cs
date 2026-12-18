@@ -332,6 +332,12 @@ namespace WSJTX_Controller
             // Nexus's own diagnostic log (nexus-diag.log, ~8 MB at most, passwords masked by Nexus):
             // audio and CAT failures in Nexus's words, and Record CAT traffic (Create Support Report).
             args += $" --diag-log {EscapeCommandLineArg(DiagLogPath)}";
+            // Nexus's country list from Jimmy Next's weekly copy of AD1C's cty.dat (2026-12-17).
+            string ctyFile = Path.Combine(LookupManager.DataRoot, "ClubLog", "bigcty.dat");
+            if (File.Exists(ctyFile)) args += $" --cty-file {EscapeCommandLineArg(ctyFile)}";
+            // The LoTW user list, downloaded and judged by Nexus (2026-12-17), in the folder Jimmy
+            // Next's own copy always lived in, so a list already downloaded is used at once.
+            args += $" --lotw-dir {EscapeCommandLineArg(Path.Combine(LookupManager.DataRoot, "LoTW"))}";
             // Nexus 1.25's kept reports of who heard you (Who Hears Me, 24 hours and 7 days).
             args += $" --heard-reports {EscapeCommandLineArg(Path.Combine(JimmyFolder, HeardReportsFileName))}";
             // Options > Logbook "Save space weather with each contact" (NativeEngineSettings.

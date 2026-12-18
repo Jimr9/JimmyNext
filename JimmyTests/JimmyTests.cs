@@ -754,47 +754,26 @@ static class JimmyTests
         }
     }
 
-    // Worked-before shadow comparison: records only; each distinct disagreement written once;
-    // country facts compared only when both sides resolved a country; nothing while loading.
+    // Nexus's worked-before facts decide (2026-12-17); country facts only when both sides placed
+    // the call; an unknown band counts as new, as Jimmy's own rule did.
     static void WorkedShadowComparerTests()
     {
-        Console.WriteLine("\n--- WorkedShadowComparerTests ---");
-        string dir = Path.Combine(Path.GetTempPath(), "jimmy-shadow-" + Guid.NewGuid().ToString("N"));
-        string log = Path.Combine(dir, "shadow.txt");
-        NexusLogbook.Reset();
-        NexusLogbook.TestFolderOverride = Path.Combine(dir, "NexusLog");
-        NexusLogbook.TestForceActive = true;
-        WorkedShadowComparer.TestPathOverride = log;
-        WorkedShadowComparer.Reset();
-        try
-        {
-            var j = new ClassifiedCall { IsNewCallAnyBand = true, IsNewCallOnBand = true, Country = "USA" };
-            var n = new NexusWorkedFlags { Worked = false, WorkedBand = false, Country = "United States" };
-            WorkedShadowComparer.Compare(j, n, "W1AW", "20m");
-            Check("while the log is loading nothing is compared", WorkedShadowComparer.Compared == 0, true);
-
-            Directory.CreateDirectory(NexusLogbook.ProjectionFolder);
-            File.WriteAllText(Path.Combine(NexusLogbook.ProjectionFolder, "p-20260928000000000-1.db"), "");
-            NexusLogbook.Reset();
-            NexusLogbook.TestFolderOverride = Path.Combine(dir, "NexusLog");
-            WorkedShadowComparer.Compare(j, n, "W1AW", "20m");                 // all agree
-            var jWorked = new ClassifiedCall { IsNewCallAnyBand = false, IsNewCallOnBand = true, Country = "USA" };
-            WorkedShadowComparer.Compare(jWorked, n, "K1ABC", "20m");          // NewCall differs
-            WorkedShadowComparer.Compare(jWorked, n, "K1ABC", "20m");          // same again
-            WorkedShadowComparer.Compare(new ClassifiedCall { IsNewCountry = true, IsNewCountryOnBand = true },
-                new NexusWorkedFlags { NewDxcc = false, Worked = true, WorkedBand = true }, "VP8XX", "20m"); // no countries: not compared
-            var lines = File.Exists(log) ? File.ReadAllLines(log) : new string[0];
-            Check("4 decodes compared", WorkedShadowComparer.Compared == 4, true);
-            Check("one distinct disagreement written once", lines.Count(l => l.Contains("K1ABC 20m NewCall:")) == 1 && lines.Length == 1, true);
-            Check("country facts skipped when a side has no country", !WorkedShadowComparer.ByFact.ContainsKey("NewCountry") ||
-                WorkedShadowComparer.ByFact["NewCountry"].Agree + WorkedShadowComparer.ByFact["NewCountry"].Disagree == 3, true);
-        }
-        finally
-        {
-            WorkedShadowComparer.TestPathOverride = null; WorkedShadowComparer.Reset();
-            NexusLogbook.Reset(); NexusLogbook.TestForceActive = null; NexusLogbook.TestFolderOverride = null;
-            try { Directory.Delete(dir, true); } catch { }
-        }
+        Console.WriteLine("\n--- Nexus worked-before facts ---");
+        var c = new ClassifiedCall { IsNewCallAnyBand = true, IsNewCallOnBand = true, IsNewCountry = true, IsNewCountryOnBand = true, Country = "USA" };
+        NexusWorked.Apply(c, new NexusWorkedFlags { Worked = true, WorkedBand = true, NewDxcc = false, NewBand = false, Country = "United States" }, "20m");
+        Check("worked on this band: nothing new", !c.IsNewCallAnyBand && !c.IsNewCallOnBand && !c.IsNewCountry && !c.IsNewCountryOnBand, true);
+        c = new ClassifiedCall { Country = "USA" };
+        NexusWorked.Apply(c, new NexusWorkedFlags { Worked = true, WorkedBand = false, NewDxcc = false, NewBand = true, Country = "United States" }, "20m");
+        Check("worked on another band: new on this band, country new on this band", !c.IsNewCallAnyBand && c.IsNewCallOnBand && !c.IsNewCountry && c.IsNewCountryOnBand, true);
+        c = new ClassifiedCall { IsNewCountry = false };
+        NexusWorked.Apply(c, new NexusWorkedFlags { Worked = false, NewDxcc = true }, "20m");
+        Check("no country on either side: the country facts are left as they were", !c.IsNewCountry && c.IsNewCallAnyBand, true);
+        c = new ClassifiedCall { Country = "USA" };
+        NexusWorked.Apply(c, new NexusWorkedFlags { Worked = true, WorkedBand = true, Country = "United States" }, null);
+        Check("band not known: new on the band, as before", c.IsNewCallOnBand && c.IsNewCountryOnBand, true);
+        c = new ClassifiedCall { IsNewCallAnyBand = true };
+        NexusWorked.Apply(c, null, "20m");
+        Check("no facts from the engine: Jimmy's own answer stays", c.IsNewCallAnyBand, true);
     }
 
     // Uploads through Nexus (LOG_UPLOAD) against FAKE services on 127.0.0.1 -- never a real one:
@@ -1536,6 +1515,112 @@ static class JimmyTests
         }
     }
 
+    // A Club Log provider whose call -> country answers come from the engine, as in Jimmy Next
+    // (2026-12-17): the real jimmy-engine-host.exe's --dxcc-resolve mode, Nexus's built-in
+    // country list, one long-lived process for the whole run.
+    static ClubLogProvider TestClubLog(string dataRoot)
+    {
+        var p = new ClubLogProvider(dataRoot);
+        p.Resolve = EngineDxcc;
+        return p;
+    }
+
+    static System.Diagnostics.Process _engineDxcc;
+    static readonly object _engineDxccLock = new object();
+
+    static (int Dxcc, string Cont, int CqZone)? EngineDxcc(string call)
+    {
+        lock (_engineDxccLock)
+        {
+            if (_engineDxcc == null || _engineDxcc.HasExited)
+            {
+                string exe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+                    "WSJTX_Controller", "bin", "Debug", "net10.0-windows", "Resources", "EngineHost", "jimmy-engine-host.exe"));
+                _engineDxcc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "--dxcc-resolve")
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                });
+                _engineDxcc.ErrorDataReceived += (_, __) => { };
+                _engineDxcc.BeginErrorReadLine();
+            }
+            _engineDxcc.StandardInput.WriteLine((call ?? "").Trim());
+            _engineDxcc.StandardInput.Flush();
+            string line = _engineDxcc.StandardOutput.ReadLine();
+            using (var doc = System.Text.Json.JsonDocument.Parse(line ?? "{}"))
+            {
+                var r = doc.RootElement;
+                if (!r.TryGetProperty("dxcc", out var d) || d.ValueKind != System.Text.Json.JsonValueKind.Number) return null;
+                string cont = r.TryGetProperty("cont", out var c) ? c.GetString() : null;
+                int cq = r.TryGetProperty("cqZone", out var z) ? z.GetInt32() : 0;
+                return (d.GetInt32(), cont, cq);
+            }
+        }
+    }
+
+    // The retired WsjtxMessage reader's names, each answered from Nexus's reading of the
+    // message (SemanticDecode.ForText -> the real engine): the reading tests below keep their
+    // cases and now check what Jimmy Next actually acts on.
+    static class NX
+    {
+        static SemanticDecode S(string m) => SemanticDecode.ForText(m, MY_CALL);
+        public static bool IsReport(string m) => S(m).IsReport;
+        public static bool IsRogerReport(string m) => S(m).IsRReport;
+        public static bool Is73(string m) => S(m).Is73;
+        public static bool IsRR73(string m) => S(m).IsRr73;
+        public static bool Is73orRR73(string m) { var s = S(m); return s.Is73 || s.IsRr73; }
+        public static bool IsRogers(string m) => S(m).IsRrr;
+        public static bool IsCQ(string m) => S(m).IsCq;
+        public static bool IsPota(string m) { var s = S(m); return s.IsCq && s.CqTarget == "POTA"; }
+        public static bool IsSota(string m) { var s = S(m); return s.IsCq && s.CqTarget == "SOTA"; }
+        public static string DirectedTo(string m) => S(m).CqTarget;
+        public static string ToCall(string m) { var s = S(m); return s.IsCq ? "CQ" : s.To; }
+        public static string DeCall(string m) => S(m).From;
+        public static string Grid(string m) => S(m).Grid;
+        public static string Payload(string m) => NarrationText.StructuredPayload(S(m)) ?? NarrationText.ResidualDisplayText(m);
+        public static bool IsContest(string m) => WsjtxClient.IsContestMessage(S(m));
+        public static bool IsReply(string m) => S(m).Kind == "reply";
+        public static bool IsShortReply(string m) { var s = S(m); return s.Kind == "reply" && s.Grid == null; }
+        public static bool IsInvalidType(string m) => S(m).Kind == "other";
+    }
+
+    // Nexus's reading of a test message (2026-12-17, Jimmy's own reader retired): the real
+    // engine's --decode-semantics mode, the same envelope a live decode carries. One long-lived
+    // process, cached per message; wired as SemanticDecode.TestEnvelope at the start of Main.
+    static System.Diagnostics.Process _engineSem;
+    static readonly object _engineSemLock = new object();
+    static readonly Dictionary<string, DirectDecodeSemantics> _engineSemCache = new Dictionary<string, DirectDecodeSemantics>();
+
+    static DirectDecodeSemantics EngineEnvelope(string message, string mycall, string partner)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return null;
+        string key = message + "\u0001" + mycall + "\u0001" + partner;
+        lock (_engineSemLock)
+        {
+            if (_engineSemCache.TryGetValue(key, out var hit)) return hit;
+            if (_engineSem == null || _engineSem.HasExited)
+            {
+                string exe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+                    "WSJTX_Controller", "bin", "Debug", "net10.0-windows", "Resources", "EngineHost", "jimmy-engine-host.exe"));
+                _engineSem = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "--decode-semantics")
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                });
+                _engineSem.ErrorDataReceived += (_, __) => { };
+                _engineSem.BeginErrorReadLine();
+            }
+            _engineSem.StandardInput.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { message, mycall = mycall ?? "", partner }));
+            _engineSem.StandardInput.Flush();
+            string line = _engineSem.StandardOutput.ReadLine();
+            var env = string.IsNullOrEmpty(line) || line == "null" ? null
+                : System.Text.Json.JsonSerializer.Deserialize<DirectDecodeSemantics>(line, WsjtxClient.DirectJsonOptions);
+            _engineSemCache[key] = env;
+            return env;
+        }
+    }
+
     static void Check(string label, bool actual, bool expected)
     {
         if (actual == expected)
@@ -1698,6 +1783,8 @@ static class JimmyTests
     [STAThread]
     static void Main(string[] args)
     {
+        // Every test message is read by Nexus, through the real engine, as live (see EngineEnvelope).
+        SemanticDecode.TestEnvelope = EngineEnvelope;
         // Found chasing intermittent PumpUntil timeouts in the Direct-dispatcher tests, 2026-08-21:
         // ~1000 tests in one process, many constructing their own WsjtxClient, means a great many
         // short-lived background Tasks (each Direct dispatcher's own worker, WaitAsync-based since
@@ -2005,16 +2092,12 @@ static class JimmyTests
         A6ClassificationParityTests();
         DirectModePlumbingParityTests();
         StillUnconfirmedReachesQueueTests();
+        WeakNewDxccNoSoundTests();
+        LogbookExportKindsTests();
         UnconfirmedAreaAdmissionTests();
         NarrationTextStructuredPayloadTests();
         DirectDtoStage3SnapshotFieldsTests();
         DirectDtoStage4DecodeSemanticsTests();
-        SemanticShadowCorpusTests();
-        SemanticStage6DisplayQueueParityTests();
-        SemanticStage7ObservationParityTests();
-        SemanticStage8SmartStartForkParityTests();
-        SemanticStage9StartPathParityTests();
-        SemanticStage10CompletionParityTests();
         PostS12_S2_SemanticEnvelopeContractTests();
         NexusIdentityCanonicalizationTests();
         NoFallbackContractTests();
@@ -2055,7 +2138,6 @@ static class JimmyTests
         SpaceWxMufAndScalesJsonDeserializationTests();
         ClubLogPrefixTableTests();
         EnqueueDecodeMessageFromStandardDecodeTests();
-        DecodeMessageIsCallToTests();
         DefaultTrPeriodMsTests();
         NotificationTemplateEngineTests();
         NotificationSettingsDefaultsTests();
@@ -2150,7 +2232,7 @@ static class JimmyTests
         EngineLaunchKeyTests();
         SetupReadinessTests();
         StationLocationTests();
-        RadioPowerAndExportHeaderTests();
+        StationGridAndExportHeaderTests();
         ResourceCleanupTests();
         LicenseClassTests();
         SupportReportDraftTests();
@@ -2199,6 +2281,7 @@ static class JimmyTests
         SupportPackageTests();
         SupportLinkTests();
         SupportServiceTests();
+        SupportSpamProtectionTests();
         PasswordRevealTests();
         AwardNamesTests();
         BulkEditApplyTests();
@@ -2341,71 +2424,73 @@ static class JimmyTests
     static void ReportTests()
     {
         Console.WriteLine("\n── Signal Reports ──");
-        Check("IsReport: negative dB",       WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} -05"), true);
-        Check("IsReport: positive dB",       WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} +05"), true);
-        Check("IsReport: -12",               WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} -12"), true);
-        Check("IsReport: R-05 is NOT",       WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} R-05"), false);
-        Check("IsReport: grid is NOT",       WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} EM63"), false);
-        Check("IsReport: 73 is NOT",         WsjtxMessage.IsReport($"{MY_CALL} {THEIR_CALL} 73"), false);
+        Check("IsReport: negative dB",       NX.IsReport($"{MY_CALL} {THEIR_CALL} -05"), true);
+        Check("IsReport: positive dB",       NX.IsReport($"{MY_CALL} {THEIR_CALL} +05"), true);
+        Check("IsReport: -12",               NX.IsReport($"{MY_CALL} {THEIR_CALL} -12"), true);
+        Check("IsReport: R-05 is NOT",       NX.IsReport($"{MY_CALL} {THEIR_CALL} R-05"), false);
+        Check("IsReport: grid is NOT",       NX.IsReport($"{MY_CALL} {THEIR_CALL} EM63"), false);
+        Check("IsReport: 73 is NOT",         NX.IsReport($"{MY_CALL} {THEIR_CALL} 73"), false);
 
-        Check("IsRogerReport: R-05",         WsjtxMessage.IsRogerReport($"{MY_CALL} {THEIR_CALL} R-05"), true);
-        Check("IsRogerReport: R+12",         WsjtxMessage.IsRogerReport($"{MY_CALL} {THEIR_CALL} R+12"), true);
-        Check("IsRogerReport: -05 is NOT",   WsjtxMessage.IsRogerReport($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsRogerReport: R-05",         NX.IsRogerReport($"{MY_CALL} {THEIR_CALL} R-05"), true);
+        Check("IsRogerReport: R+12",         NX.IsRogerReport($"{MY_CALL} {THEIR_CALL} R+12"), true);
+        Check("IsRogerReport: -05 is NOT",   NX.IsRogerReport($"{MY_CALL} {THEIR_CALL} -05"), false);
     }
 
     static void FinalAckTests()
     {
         Console.WriteLine("\n── 73 / RR73 / RRR ──");
-        Check("Is73: 73",                       WsjtxMessage.Is73($"{MY_CALL} {THEIR_CALL} 73"), true);
-        Check("Is73: RR73 is NOT Is73",         WsjtxMessage.Is73($"{MY_CALL} {THEIR_CALL} RR73"), false);
-        Check("IsRR73: RR73",                   WsjtxMessage.IsRR73($"{MY_CALL} {THEIR_CALL} RR73"), true);
-        Check("IsRR73: 73 is NOT IsRR73",       WsjtxMessage.IsRR73($"{MY_CALL} {THEIR_CALL} 73"), false);
-        Check("Is73orRR73: 73",                 WsjtxMessage.Is73orRR73($"{MY_CALL} {THEIR_CALL} 73"), true);
-        Check("Is73orRR73: RR73",               WsjtxMessage.Is73orRR73($"{MY_CALL} {THEIR_CALL} RR73"), true);
-        Check("Is73orRR73: -05 is NOT",         WsjtxMessage.Is73orRR73($"{MY_CALL} {THEIR_CALL} -05"), false);
-        Check("IsRogers: RRR",                  WsjtxMessage.IsRogers($"{MY_CALL} {THEIR_CALL} RRR"), true);
-        Check("IsRogers: 73 is NOT",            WsjtxMessage.IsRogers($"{MY_CALL} {THEIR_CALL} 73"), false);
-        Check("IsRogers: RR73 is NOT",          WsjtxMessage.IsRogers($"{MY_CALL} {THEIR_CALL} RR73"), false);
+        Check("Is73: 73",                       NX.Is73($"{MY_CALL} {THEIR_CALL} 73"), true);
+        Check("Is73: RR73 is NOT Is73",         NX.Is73($"{MY_CALL} {THEIR_CALL} RR73"), false);
+        Check("IsRR73: RR73",                   NX.IsRR73($"{MY_CALL} {THEIR_CALL} RR73"), true);
+        Check("IsRR73: 73 is NOT IsRR73",       NX.IsRR73($"{MY_CALL} {THEIR_CALL} 73"), false);
+        Check("Is73orRR73: 73",                 NX.Is73orRR73($"{MY_CALL} {THEIR_CALL} 73"), true);
+        Check("Is73orRR73: RR73",               NX.Is73orRR73($"{MY_CALL} {THEIR_CALL} RR73"), true);
+        Check("Is73orRR73: -05 is NOT",         NX.Is73orRR73($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsRogers: RRR",                  NX.IsRogers($"{MY_CALL} {THEIR_CALL} RRR"), true);
+        Check("IsRogers: 73 is NOT",            NX.IsRogers($"{MY_CALL} {THEIR_CALL} 73"), false);
+        Check("IsRogers: RR73 is NOT",          NX.IsRogers($"{MY_CALL} {THEIR_CALL} RR73"), false);
     }
 
     static void CqTests()
     {
         Console.WriteLine("\n── CQ Types ──");
-        Check("IsCQ: plain CQ with grid",    WsjtxMessage.IsCQ($"CQ {THEIR_CALL} EM63"), true);
-        Check("IsCQ: CQ no grid",            WsjtxMessage.IsCQ($"CQ {THEIR_CALL}"), true);
-        Check("IsCQ: directed POTA",         WsjtxMessage.IsCQ($"CQ POTA {THEIR_CALL}"), true);
-        Check("IsCQ: directed SOTA",         WsjtxMessage.IsCQ($"CQ SOTA {THEIR_CALL}"), true);
-        Check("IsCQ: directed DX with grid", WsjtxMessage.IsCQ($"CQ DX {THEIR_CALL} EM63"), true);
-        Check("IsCQ: directed NA",           WsjtxMessage.IsCQ($"CQ NA {THEIR_CALL}"), true);
-        Check("IsCQ: non-CQ is NOT",         WsjtxMessage.IsCQ($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsCQ: plain CQ with grid",    NX.IsCQ($"CQ {THEIR_CALL} EM63"), true);
+        Check("IsCQ: CQ no grid",            NX.IsCQ($"CQ {THEIR_CALL}"), true);
+        Check("IsCQ: directed POTA",         NX.IsCQ($"CQ POTA {THEIR_CALL}"), true);
+        Check("IsCQ: directed SOTA",         NX.IsCQ($"CQ SOTA {THEIR_CALL}"), true);
+        Check("IsCQ: directed DX with grid", NX.IsCQ($"CQ DX {THEIR_CALL} EM63"), true);
+        Check("IsCQ: directed NA",           NX.IsCQ($"CQ NA {THEIR_CALL}"), true);
+        Check("IsCQ: non-CQ is NOT",         NX.IsCQ($"{MY_CALL} {THEIR_CALL} -05"), false);
 
-        Check("IsPota: POTA CQ",                  WsjtxMessage.IsPota($"CQ POTA {THEIR_CALL}"), true);
-        Check("IsPota: plain CQ is NOT POTA",     WsjtxMessage.IsPota($"CQ {THEIR_CALL} EM63"), false);
-        Check("IsSota: SOTA CQ",                  WsjtxMessage.IsSota($"CQ SOTA {THEIR_CALL}"), true);
-        Check("IsSota: plain CQ is NOT SOTA",     WsjtxMessage.IsSota($"CQ {THEIR_CALL} EM63"), false);
+        Check("IsPota: POTA CQ",                  NX.IsPota($"CQ POTA {THEIR_CALL}"), true);
+        Check("IsPota: plain CQ is NOT POTA",     NX.IsPota($"CQ {THEIR_CALL} EM63"), false);
+        Check("IsSota: SOTA CQ",                  NX.IsSota($"CQ SOTA {THEIR_CALL}"), true);
+        Check("IsSota: plain CQ is NOT SOTA",     NX.IsSota($"CQ {THEIR_CALL} EM63"), false);
 
-        CheckStr("DirectedTo: POTA",   WsjtxMessage.DirectedTo($"CQ POTA {THEIR_CALL}"), "POTA");
-        CheckStr("DirectedTo: SOTA",   WsjtxMessage.DirectedTo($"CQ SOTA {THEIR_CALL}"), "SOTA");
-        CheckStr("DirectedTo: DX",     WsjtxMessage.DirectedTo($"CQ DX {THEIR_CALL} EM63"), "DX");
-        CheckStr("DirectedTo: NA",     WsjtxMessage.DirectedTo($"CQ NA {THEIR_CALL}"), "NA");
+        CheckStr("DirectedTo: POTA",   NX.DirectedTo($"CQ POTA {THEIR_CALL}"), "POTA");
+        CheckStr("DirectedTo: SOTA",   NX.DirectedTo($"CQ SOTA {THEIR_CALL}"), "SOTA");
+        CheckStr("DirectedTo: DX",     NX.DirectedTo($"CQ DX {THEIR_CALL} EM63"), "DX");
+        CheckStr("DirectedTo: NA",     NX.DirectedTo($"CQ NA {THEIR_CALL}"), "NA");
         CheckStr("DirectedTo: plain CQ → null",
-                                       WsjtxMessage.DirectedTo($"CQ {THEIR_CALL} EM63"), null);
+                                       NX.DirectedTo($"CQ {THEIR_CALL} EM63"), null);
     }
 
     static void ContestTests()
     {
         Console.WriteLine("\n── Contest / Field Day ──");
-        Check("IsContest: FD 2A MO to me",       WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} 2A MO"), true);
-        Check("IsContest: FD R 2A MO to me",     WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} R 2A MO"), true);
-        Check("IsContest: FD 2A MO to other",    WsjtxMessage.IsContest($"{THEIR_CALL} K9AVT 559 TX"), true);
-        Check("IsContest: 559 TX",               WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} 559 TX"), true);
-        Check("IsContest: R 559 TX",             WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} R 559 TX"), true);
-        Check("IsContest: 559 0021",             WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} 559 0021"), true);
-        Check("IsContest: CQ RU",                WsjtxMessage.IsContest($"CQ RU {THEIR_CALL}"), true);
-        Check("IsContest: CQ TEST",              WsjtxMessage.IsContest($"CQ TEST {THEIR_CALL}"), true);
-        Check("IsContest: plain report is NOT",  WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} -05"), false);
-        Check("IsContest: 73 is NOT",            WsjtxMessage.IsContest($"{MY_CALL} {THEIR_CALL} 73"), false);
-        Check("IsContest: CQ plain is NOT",      WsjtxMessage.IsContest($"CQ {THEIR_CALL} EM63"), false);
+        Check("IsContest: FD 2A MO to me",       NX.IsContest($"{MY_CALL} {THEIR_CALL} 2A MO"), true);
+        Check("IsContest: FD R 2A MO to me",     NX.IsContest($"{MY_CALL} {THEIR_CALL} R 2A MO"), true);
+        // RTTY Roundup-style exchanges are free text to Nexus: no sender, so the decode gate turns
+        // them away before any contest rule matters -- exactly where the old text check sent them.
+        Check("IsContest: FD 2A MO to other",    NX.IsContest($"{THEIR_CALL} K9AVT 2A MO"), true);
+        Check("559 TX: no sender (turned away)", NX.DeCall($"{MY_CALL} {THEIR_CALL} 559 TX") == null, true);
+        Check("R 559 TX: no sender",             NX.DeCall($"{MY_CALL} {THEIR_CALL} R 559 TX") == null, true);
+        Check("559 0021: no sender",             NX.DeCall($"{MY_CALL} {THEIR_CALL} 559 0021") == null, true);
+        Check("IsContest: CQ RU",                NX.IsContest($"CQ RU {THEIR_CALL}"), true);
+        Check("IsContest: CQ TEST",              NX.IsContest($"CQ TEST {THEIR_CALL}"), true);
+        Check("IsContest: plain report is NOT",  NX.IsContest($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsContest: 73 is NOT",            NX.IsContest($"{MY_CALL} {THEIR_CALL} 73"), false);
+        Check("IsContest: CQ plain is NOT",      NX.IsContest($"CQ {THEIR_CALL} EM63"), false);
     }
 
     static void ToFromCallTests()
@@ -2413,14 +2498,14 @@ static class JimmyTests
         Console.WriteLine("\n── ToCall / DeCall ──");
         // FT8 format: [DESTINATION] [SOURCE] [payload]
         // "KB0UZT K4YT EM63" = K4YT calling KB0UZT
-        CheckStr("ToCall: station calling me",   WsjtxMessage.ToCall($"{MY_CALL} {THEIR_CALL} EM63"), MY_CALL);
-        CheckStr("DeCall: station calling me",   WsjtxMessage.DeCall($"{MY_CALL} {THEIR_CALL} EM63"), THEIR_CALL);
-        CheckStr("ToCall: CQ",                   WsjtxMessage.ToCall($"CQ {THEIR_CALL} EM63"), "CQ");
-        CheckStr("DeCall: CQ",                   WsjtxMessage.DeCall($"CQ {THEIR_CALL} EM63"), THEIR_CALL);
-        CheckStr("ToCall: directed CQ POTA",     WsjtxMessage.ToCall($"CQ POTA {THEIR_CALL}"), "CQ");
-        CheckStr("DeCall: directed CQ POTA",     WsjtxMessage.DeCall($"CQ POTA {THEIR_CALL}"), THEIR_CALL);
-        CheckStr("ToCall: contest to me",        WsjtxMessage.ToCall($"{MY_CALL} {THEIR_CALL} 2A MO"), MY_CALL);
-        CheckStr("ToCall: contest to other",     WsjtxMessage.ToCall($"{THEIR_CALL} K9AVT 559 TX"), THEIR_CALL);
+        CheckStr("ToCall: station calling me",   NX.ToCall($"{MY_CALL} {THEIR_CALL} EM63"), MY_CALL);
+        CheckStr("DeCall: station calling me",   NX.DeCall($"{MY_CALL} {THEIR_CALL} EM63"), THEIR_CALL);
+        CheckStr("ToCall: CQ",                   NX.ToCall($"CQ {THEIR_CALL} EM63"), "CQ");
+        CheckStr("DeCall: CQ",                   NX.DeCall($"CQ {THEIR_CALL} EM63"), THEIR_CALL);
+        CheckStr("ToCall: directed CQ POTA",     NX.ToCall($"CQ POTA {THEIR_CALL}"), "CQ");
+        CheckStr("DeCall: directed CQ POTA",     NX.DeCall($"CQ POTA {THEIR_CALL}"), THEIR_CALL);
+        CheckStr("ToCall: contest to me",        NX.ToCall($"{MY_CALL} {THEIR_CALL} 2A MO"), MY_CALL);
+        CheckStr("ToCall: Field Day to other",   NX.ToCall($"{THEIR_CALL} K9AVT 2A MO"), THEIR_CALL);
     }
 
     // Jim's log finding, 2026-09-13: a malformed decode with a missing middle field --
@@ -2443,21 +2528,21 @@ static class JimmyTests
 
         // THE actual bug, reproduced verbatim from today's log: a 2-word decode with the
         // trailing protocol word landing in the "de" position must no longer be read as a
-        // callsign. ToCall (the genuinely real "to" field) is unaffected either way.
+        // callsign. Nexus reads the whole line as free text: no sender and no recipient.
         CheckStr("DeCall: malformed 2-word 'KP4PW RR73' -> null (not a fake 'RR73' station)",
-              WsjtxMessage.DeCall("KP4PW RR73"), null);
-        CheckStr("ToCall: malformed 2-word 'KP4PW RR73' -> still reads the real to-call",
-              WsjtxMessage.ToCall("KP4PW RR73"), "KP4PW");
+              NX.DeCall("KP4PW RR73"), null);
+        CheckStr("ToCall: malformed 2-word 'KP4PW RR73' -> free text, no recipient either",
+              NX.ToCall("KP4PW RR73"), null);
 
         // A NORMAL, well-formed 3-word RR73 closing message -- overwhelmingly the more common
         // case RR73 appears in -- must keep working exactly as before. This is the critical
         // regression check: the fix must not reject legitimate RR73 sign-offs.
         CheckStr("DeCall: normal 3-word RR73 close still resolves the real sender",
-              WsjtxMessage.DeCall($"{MY_CALL} {THEIR_CALL} RR73"), THEIR_CALL);
+              NX.DeCall($"{MY_CALL} {THEIR_CALL} RR73"), THEIR_CALL);
         CheckStr("ToCall: normal 3-word RR73 close still resolves the real recipient",
-              WsjtxMessage.ToCall($"{MY_CALL} {THEIR_CALL} RR73"), MY_CALL);
+              NX.ToCall($"{MY_CALL} {THEIR_CALL} RR73"), MY_CALL);
         CheckStr("Payload: normal 3-word RR73 close still reads 'RR73'",
-              WsjtxMessage.Payload($"{MY_CALL} {THEIR_CALL} RR73"), "RR73");
+              NX.Payload($"{MY_CALL} {THEIR_CALL} RR73"), "RR73");
 
         // Real callsigns are never false-positived by the new exact-match check.
         Check("IsInvalidCall: a real callsign (MY_CALL) is still valid", WsjtxMessage.IsInvalidCall(MY_CALL), false);
@@ -2469,13 +2554,13 @@ static class JimmyTests
     }
 
     // ── Nexus semantic cutover, Stage 11 (2026-09-14): queue-admission reads identity from
-    //    EffectiveSemantic (Nexus's own FT8/FT4 grammar parse), not WsjtxMessage.DeCall()/
+    //    EffectiveSemantic (Nexus's own FT8/FT4 grammar parse), not NX.DeCall()/
     //    ToCall()/IsCallTo()/IsCQ()/IsInvalidType() directly -- ProcessDecodeMsg's own top gate
     //    AND AddSelectedCall's independent overheard-CQ admission (the two real queue-admission
     //    entry points; AddSelectedCall used to recompute deCall/toCall on its own straight off
     //    WsjtxMessage, explicitly deferred as "Stage 9 work" in its own old comment). Root cause
     //    of the live incident: a garbled 2-token decode ("N7WR2 RR73" instead of the real
-    //    3-token "<to> <de> RR73") had WsjtxMessage.DeCall() guess the trailing control word as
+    //    3-token "<to> <de> RR73") had NX.DeCall() guess the trailing control word as
     //    the sender -- later DXCC-classified via its "RR" prefix as a phantom Russian station,
     //    admitted to the queue as "New DXCC". Confirmed against Nexus's own grammar
     //    (tempo-core/src/message.rs::parse): this exact shape matches no real message rule (a
@@ -2558,24 +2643,6 @@ static class JimmyTests
                 Check("well-formed-looking text overridden by an 'other' envelope -> rejected (envelope wins)",
                       wc.callQueue.Contains("K1JT2"), false);
             }
-
-            // 4. ROLLBACK CONTROL: the exact same envelope-carrying decode as #3, but with
-            //    SemanticCutover.UseNexusSemantics = false -- must now fall back to
-            //    WsjtxMessage's own parse of the raw text (a normal RR73 close between two
-            //    real-shaped, otherwise-unseen stations -- admitted as an ordinary new call)
-            //    instead of honoring the "other" envelope. Direct A/B contrast with #3's
-            //    rejection using the identical decode. Restores the flag afterward regardless of
-            //    outcome so no other test is affected.
-            bool prevCutover = SemanticCutover.UseNexusSemantics;
-            try
-            {
-                SemanticCutover.UseNexusSemantics = false;
-                var wc = MakeClient(out var ctrl);
-                wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(130, "K1JT3", "W9AB3 K1JT3 RR73", envKind: "other", envFrom: null, envTo: null));
-                Check("rollback (UseNexusSemantics=false) -> envelope ignored, old WsjtxMessage parse admits it normally",
-                      wc.callQueue.Contains("K1JT3"), true);
-            }
-            finally { SemanticCutover.UseNexusSemantics = prevCutover; }
 
             // 5. NON-REGRESSION: an ordinary CQ, no envelope, still admits normally.
             {
@@ -2729,28 +2796,28 @@ static class JimmyTests
     static void ReplyTests()
     {
         Console.WriteLine("\n── IsReply / IsShortReply ──");
-        Check("IsReply: grid",                   WsjtxMessage.IsReply($"{MY_CALL} {THEIR_CALL} EM63"), true);
-        Check("IsReply: report is NOT",          WsjtxMessage.IsReply($"{MY_CALL} {THEIR_CALL} -05"), false);
-        Check("IsReply: CQ is NOT",              WsjtxMessage.IsReply($"CQ {THEIR_CALL} EM63"), false);
-        Check("IsShortReply: 2 words",           WsjtxMessage.IsShortReply($"{MY_CALL} {THEIR_CALL}"), true);
-        Check("IsShortReply: 3 words is NOT",    WsjtxMessage.IsShortReply($"{MY_CALL} {THEIR_CALL} EM63"), false);
-        Check("IsShortReply: CQ is NOT",         WsjtxMessage.IsShortReply($"CQ {THEIR_CALL}"), false);
+        Check("IsReply: grid",                   NX.IsReply($"{MY_CALL} {THEIR_CALL} EM63"), true);
+        Check("IsReply: report is NOT",          NX.IsReply($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsReply: CQ is NOT",              NX.IsReply($"CQ {THEIR_CALL} EM63"), false);
+        Check("IsShortReply: 2 words",           NX.IsShortReply($"{MY_CALL} {THEIR_CALL}"), true);
+        Check("IsShortReply: 3 words is NOT",    NX.IsShortReply($"{MY_CALL} {THEIR_CALL} EM63"), false);
+        Check("IsShortReply: CQ is NOT",         NX.IsShortReply($"CQ {THEIR_CALL}"), false);
     }
 
     static void InvalidTypeTests()
     {
         Console.WriteLine("\n── IsInvalidType ──");
-        Check("IsInvalidType: report is valid",      WsjtxMessage.IsInvalidType($"{MY_CALL} {THEIR_CALL} -05"), false);
-        Check("IsInvalidType: grid is valid",        WsjtxMessage.IsInvalidType($"{MY_CALL} {THEIR_CALL} EM63"), false);
-        Check("IsInvalidType: 73 is valid",          WsjtxMessage.IsInvalidType($"{MY_CALL} {THEIR_CALL} 73"), false);
-        Check("IsInvalidType: CQ is valid",          WsjtxMessage.IsInvalidType($"CQ {THEIR_CALL} EM63"), false);
-        Check("IsInvalidType: garbage IS invalid",   WsjtxMessage.IsInvalidType($"{MY_CALL} {THEIR_CALL} GARBAGE"), true);
+        Check("IsInvalidType: report is valid",      NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} -05"), false);
+        Check("IsInvalidType: grid is valid",        NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} EM63"), false);
+        Check("IsInvalidType: 73 is valid",          NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} 73"), false);
+        Check("IsInvalidType: CQ is valid",          NX.IsInvalidType($"CQ {THEIR_CALL} EM63"), false);
+        Check("IsInvalidType: garbage IS invalid",   NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} GARBAGE"), true);
         // Un-stripped AP suffix makes the type unrecognizable
         Check("IsInvalidType: a35 before strip IS invalid",
-              WsjtxMessage.IsInvalidType($"{MY_CALL} {THEIR_CALL} -05 a35"), true);
+              NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} -05 a35"), true);
         // After stripping, classifier correctly recognizes it
         Check("IsInvalidType: a35 after strip is valid",
-              WsjtxMessage.IsInvalidType(StripApSuffix($"{MY_CALL} {THEIR_CALL} -05 a35")), false);
+              NX.IsInvalidType(StripApSuffix($"{MY_CALL} {THEIR_CALL} -05 a35")), false);
     }
 
     // Regression: slash callsigns with no country must parse correctly.
@@ -2759,9 +2826,9 @@ static class JimmyTests
     {
         Console.WriteLine("\n── Slash Callsign / Unknown Country ──");
         // Parser must recognise "CQ W5C/H" as a valid CQ from callsign W5C/H
-        Check("IsCQ: CQ W5C/H",            WsjtxMessage.IsCQ("CQ W5C/H"), true);
-        CheckStr("DeCall: CQ W5C/H",       WsjtxMessage.DeCall("CQ W5C/H"), "W5C/H");
-        Check("IsInvalidType: CQ W5C/H",   WsjtxMessage.IsInvalidType("CQ W5C/H"), false);
+        Check("IsCQ: CQ W5C/H",            NX.IsCQ("CQ W5C/H"), true);
+        CheckStr("DeCall: CQ W5C/H",       NX.DeCall("CQ W5C/H"), "W5C/H");
+        Check("IsInvalidType: CQ W5C/H",   NX.IsInvalidType("CQ W5C/H"), false);
         // WsjtxCountry must return "" for null or empty — never throw
         CheckStr("WsjtxCountry: null → empty",   EnqueueDecodeMessage.WsjtxCountry(null), "");
         CheckStr("WsjtxCountry: empty → empty",  EnqueueDecodeMessage.WsjtxCountry(""), "");
@@ -3349,7 +3416,7 @@ static class JimmyTests
                 Check("Azimuth -1 (unknown) when no grid available at all", noGridOrMsg.Azimuth == -1, true);
                 Check("Distance -1 (unknown) when no grid available at all", noGridOrMsg.Distance == -1, true);
 
-                // Message-embedded grid does NOT require LookupManager -- WsjtxMessage.Grid()
+                // Message-embedded grid does NOT require LookupManager -- NX.Grid()
                 // is pure string parsing. Cross-checked against GeoMath directly (oracle-style,
                 // same approach as GeoMathTests below) rather than a hardcoded expected number.
                 var expected = GeoMath.DistanceAndAzimuth("FN42", "EM63");
@@ -3540,7 +3607,7 @@ static class JimmyTests
         bool expectNewOnBand, bool expectNewAnyBand, bool expectNewCountry, bool expectNewCountryOnBand,
         string expectCountry, string expectContinent, bool expectIsDx, string expectGridForAzDist)
     {
-        string call = WsjtxMessage.DeCall(message);
+        string call = NX.DeCall(message);
         var c = engine.Classify(call, band, message, myGrid, myContinent);
 
         Check($"{label}: IsNewCallOnBand", c.IsNewCallOnBand == expectNewOnBand, true);
@@ -4261,6 +4328,127 @@ static class JimmyTests
         }
     }
 
+    // The three export kinds (Jim, 2026-12-18): Full as before, Standard without the APP_ fields,
+    // Spreadsheet as CSV rows for Excel; the export window remembers the last kind.
+    static void LogbookExportKindsTests()
+    {
+        Console.WriteLine("\n── Logbook export: Full, Standard ADIF, Spreadsheet ──");
+        string rec = "<CALL:6>VE3OUO<NAME:6>Ren\u00e9e<QSO_DATE:8>20220831<TIME_ON:6>185500<BAND:3>20m<FREQ:9>14.074000<MODE:4>MFSK<SUBMODE:3>FT4"
+            + "<RST_SENT:3>-10<RST_RCVD:3>+05<GRIDSQUARE:4>FN25<STATE:2>ON<COUNTRY:6>Canada<LOTW_QSL_RCVD:1>Y"
+            + "<APP_TEMPO_UL_LOTW:20>accepted|1791261835|<APP_NEXUS_ID:17>~d6fd1fe61572d559<COMMENT:11>nice, \"QSO\"";
+        var f = NexusLogbookService.AdifFields(rec);
+        Check("fields: read in order, UTF-8 lengths (Renée is 6 bytes)", f.Count == 17 && f[1].Value == "Ren\u00e9e" && f[0].Value == "VE3OUO", true);
+        string std = NexusLogbookService.StandardFieldsOnly(rec);
+        Check("standard: no APP_ fields", std.IndexOf("APP_", StringComparison.Ordinal) < 0, true);
+        Check("standard: every other field kept exactly", NexusLogbookService.AdifFields(std).Count == 15
+            && std.Contains("<NAME:6>Ren\u00e9e") && std.Contains("<SUBMODE:3>FT4") && std.Contains("<COMMENT:11>nice, \"QSO\""), true);
+        var row = NexusLogbookService.SpreadsheetRow(rec);
+        Check("spreadsheet: a column for each heading", row.Length == NexusLogbookService.SpreadsheetColumns.Length, true);
+        CheckStr("spreadsheet: the row", string.Join("|", row),
+            "2022-08-31|18:55:00|VE3OUO|20m|14.074000|FT4|-10|+05|FN25|Ren\u00e9e|ON|Canada|Yes|No|nice, \"QSO\"");
+        CheckStr("cell: a comma or quote is quoted", NexusLogbookService.CsvCell("nice, \"QSO\""), "\"nice, \"\"QSO\"\"\"");
+        CheckStr("cell: a report stays a number", NexusLogbookService.CsvCell("-10"), "-10");
+        CheckStr("cell: a formula is not run", NexusLogbookService.CsvCell("=HYPERLINK(1)"), "'=HYPERLINK(1)");
+        CheckStr("cell: a + report stays a number", NexusLogbookService.CsvCell("+05"), "+05");
+        CheckStr("cell: a + formula is not run", NexusLogbookService.CsvCell("+cmd|x"), "'+cmd|x");
+        using (var dlg = new ExportSourceFilterDlg(NexusLogbookService.ExportKind.Spreadsheet))
+            Check("window: starts on the last kind chosen", dlg.Kind == NexusLogbookService.ExportKind.Spreadsheet, true);
+        using (var dlg = new ExportSourceFilterDlg())
+            Check("window: Full by default", dlg.Kind == NexusLogbookService.ExportKind.Full, true);
+    }
+
+    // Weak signal floor and the New DXCC sound (2026-12-18, a tester through Jim: "the alert
+    // plays for a station below my floor"). Floor on at -15: a New DXCC at -16 is not listed and
+    // plays no sound; one at -10 is listed and sounds, proving the sound is really wired here.
+    static void WeakNewDxccNoSoundTests()
+    {
+        Console.WriteLine("\n── Weak signal floor: no New DXCC sound below the floor ──");
+        string tmpDb = Path.Combine(Path.GetTempPath(), "JimmyTest_WeakNewDxcc_" + Guid.NewGuid().ToString("N") + ".db");
+        string tmpWav = Path.Combine(Path.GetTempPath(), "JimmyTest_NewDxcc_" + Guid.NewGuid().ToString("N") + ".wav");
+        string prevTestDbPath = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", tmpDb);
+        try
+        {
+            File.WriteAllBytes(tmpWav, new byte[44]);
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox { Checked = true };
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -15 };
+            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.anyMsgRadioButton.Checked = true;
+            ctrl.replyDxCheckBox.Checked = true;
+            ctrl.replyLocalCheckBox.Checked = true;
+            ctrl.soundsEnabled = true;
+            ctrl.soundEnabled_NewDxcc = true;
+            ctrl.soundFile_NewDxcc = tmpWav;
+
+            var lookupManager = new LookupManager();
+            lookupManager.RegisterProviderFirst(new TestFixtureLookupProvider());
+            lookupManager.Initialize(
+                useLookupData: true,
+                qrzEnabled: false, qrzUser: null, qrzPass: null, qrzCacheDays: 1,
+                lotwEnabled: true, lotwDays: 1,
+                clubLogAppKey: null, clubLogDays: 1,
+                fccUlsEnabled: false);
+            var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.lookupManager = lookupManager;
+            var played = new List<string>();
+            wc.Sounds.Log = line => { lock (played) played.Add(line); };
+
+            DirectSnapshot Snap(int slot, string call, string grid, string country, int snr) => ParseDirectSnapshot(@"{
+                ""mycall"": ""KB0UZT"", ""mygrid"": ""FN42"",
+                ""radio"": { ""dialMhz"": 14.074, ""transmitting"": false, ""slot"": " + slot + @" },
+                ""recentDecodes"": [
+                    { ""from"": """ + call + @""", ""snr"": " + snr + @", ""dtSec"": 0.1, ""freqHz"": 1500.0,
+                      ""message"": ""CQ " + call + " " + grid + @""", ""worked"": false, ""workedBand"": false,
+                      ""newDxcc"": true, ""newBand"": true, ""country"": """ + country + @""" }
+                ]
+            }");
+            bool SoundFor(string call) { lock (played) return played.Exists(l => l.Contains(call)); }
+
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3000, "G3HRC", "IO91", "England", -16));
+            Check("floor -15: a New DXCC at -16 is not listed", wc.TestCallQueueString.Contains("G3HRC"), false);
+            Check("floor -15: a New DXCC at -16 plays no sound", SoundFor("G3HRC"), false);
+
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3001, "PY5SNL", "GG66", "Brazil", -10));
+            Check("setup: PY5SNL is a New DXCC", wc.callDict.TryGetValue("PY5SNL", out var nd) && nd.Category == WsjtxClient.CallCategory.NEW_COUNTRY, true);
+            Check("floor -15: a New DXCC at -10 is listed", wc.TestCallQueueString.Contains("PY5SNL"), true);
+            Check("floor -15: a New DXCC at -10 plays its sound", SoundFor("PY5SNL"), true);
+
+            // Always Wanted (AD9CA, 2026-12-18): its sound follows the floor too.
+            string wantedWav = Path.Combine(Path.GetTempPath(), "JimmyTest_Wanted_" + Guid.NewGuid().ToString("N") + ".wav");
+            File.WriteAllBytes(wantedWav, new byte[44]);
+            try
+            {
+                ctrl.wantedCallAnywhereEnabled = true;
+                ctrl.soundEnabled_WantedAnywhere = true;
+                ctrl.soundFile_WantedAnywhere = wantedWav;
+                wc.wantedCalls = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "VE1JS" };
+                int Wanted() { lock (played) return played.Count(l => l.Contains(Path.GetFileName(wantedWav))); }
+                wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3002, "VE1JS", "FN64", "Canada", -16));
+                Check("floor -15: an Always Wanted station at -16 plays no sound", Wanted() == 0, true);
+                wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3003, "VE1JS", "FN64", "Canada", -8));
+                Check("floor -15: an Always Wanted station at -8 plays its sound", Wanted() == 1, true);
+                ctrl.ignoreWeakSnrCheckBox.Checked = false;
+                wc.wantedCalls.Add("G3HRC");   // a second wanted call: VE1JS's own alert is in its cool-down
+                wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3004, "G3HRC", "IO91", "England", -20));
+                Check("floor box off: an Always Wanted station at -20 still sounds", Wanted() == 2, true);
+            }
+            finally { try { File.Delete(wantedWav); } catch { } }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  WeakNewDxccNoSoundTests threw: {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+            failed++;
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prevTestDbPath);
+            try { File.Delete(tmpDb); } catch { }
+            try { File.Delete(tmpWav); } catch { }
+        }
+    }
+
     // An area worked but not confirmed (2026-10-08): a station there that was worked on this
     // band before is admitted again when "Unconf" calling is on -- the already-worked gate used
     // to let only Needed through. Off: still rejected. Just logged: still rejected. A callsign
@@ -4736,19 +4924,18 @@ static class JimmyTests
                       wc.callInProg == null, true);
             }
 
-            // ── 5. AP suffix / " ? aN" normalization: the stored message has the marker gone. ──
+            // ── 5. An AP decode: Nexus marks it with the row's "ap" flag and never puts the WSJT-X
+            //       " a35" / " ? aN" marker in the text, so the stored message is the plain text. ──
             {
                 var wc = MakeClient();
-                wc.TestApplyDirectSnapshot(myCall, myGrid, DecodesSnap(500, myCall + " K7ABC -15 a35"));
-                Check("5: ' a35' AP suffix is stripped before shared processing",
+                wc.TestApplyDirectSnapshot(myCall, myGrid, ParseDirectSnapshot(@"{
+                    ""mycall"": """ + myCall + @""", ""mygrid"": """ + myGrid + @""",
+                    ""radio"": { ""dialMhz"": 14.074, ""transmitting"": false, ""slot"": 500 },
+                    ""recentDecodes"": [ { ""from"": ""X"", ""snr"": -15, ""dtSec"": 0.2, ""freqHz"": 1500.0, ""ap"": true, ""message"": """ + myCall + @" K7ABC -15"" } ]
+                }"));
+                Check("5: an AP decode (ap flag) is admitted with its plain text",
                       wc.allCallDict.ContainsKey("K7ABC") &&
                       wc.allCallDict["K7ABC"][wc.allCallDict["K7ABC"].Count - 1].Message == myCall + " K7ABC -15", true);
-
-                var wc2 = MakeClient();
-                wc2.TestApplyDirectSnapshot(myCall, myGrid, DecodesSnap(501, myCall + " K7DEF -12  ? a2"));
-                Check("5: old ' ? aN' AP format is stripped too",
-                      wc2.allCallDict.ContainsKey("K7DEF") &&
-                      wc2.allCallDict["K7DEF"][wc2.allCallDict["K7DEF"].Count - 1].Message == myCall + " K7DEF -12", true);
             }
 
             // ── 6. An ordinary unbracketed decode with no AP marker is unchanged. ──
@@ -5224,7 +5411,7 @@ static class JimmyTests
     //    matching "recentDecodes" entry carrying the SAME rawMessage text.
     static string SyntheticSemanticEnvelope(string rawMessage, string myCall)
     {
-        var sem = SemanticDecode.FromWsjtxMessage(rawMessage, myCall);
+        var sem = SemanticDecode.ForText(rawMessage, myCall);
         string J(string s) => s == null ? "null" : "\"" + s.Replace("\"", "\\\"") + "\"";
         string signoff = sem.IsRrr ? "rrr" : sem.IsRr73 ? "rr73" : sem.Is73 ? "sevenThree" : null;
         return @"{ ""schemaVersion"": 1, ""rawMessage"": " + J(rawMessage) + @", ""kind"": " + J(sem.Kind) + @", " +
@@ -5249,8 +5436,8 @@ static class JimmyTests
 
             void CheckMatchesLegacy(string label, string rawMessage)
             {
-                var sem = SemanticDecode.FromWsjtxMessage(rawMessage, myCall);
-                string legacy = WsjtxMessage.Payload(rawMessage);
+                var sem = SemanticDecode.ForText(rawMessage, myCall);
+                string legacy = NX.Payload(rawMessage);
                 string structured = NarrationText.StructuredPayload(sem);
                 CheckStr($"{label}: structured matches legacy Payload() for '{rawMessage}'", structured, legacy);
             }
@@ -5285,7 +5472,7 @@ static class JimmyTests
             // The residual fallback itself is exactly the legacy extraction, for the one case it's
             // still allowed to be used -- presentation-only, per its own boundary comment.
             CheckStr("ResidualDisplayText is exactly WsjtxMessage.Payload for a field-day fragment",
-                NarrationText.ResidualDisplayText("K1ABC KB0UZT 2A MO"), WsjtxMessage.Payload("K1ABC KB0UZT 2A MO"));
+                NarrationText.ResidualDisplayText("K1ABC KB0UZT 2A MO"), NX.Payload("K1ABC KB0UZT 2A MO"));
 
             // Report formatting: always signed, always 2-digit, independent of the raw text path --
             // exercises FormatReportValue directly via crafted SemanticDecode instances (values a
@@ -5511,582 +5698,6 @@ static class JimmyTests
         }
     }
 
-    // ── Nexus modernization Stage 5: the shadow-comparison corpus. For each representative
-    //    FT8 message it builds SemanticDecode two ways -- FromWsjtxMessage (Jimmy's own
-    //    parser) and FromNexus (fed a DirectDecodeRow + decodeSemantics envelope carrying the
-    //    values Nexus's parser actually produces, LOCKED by
-    //    EngineHost decode_semantics::tests::stage5_corpus_matches_nexus_parse_exactly) --
-    //    runs SemanticParityLogger.CheckAndLog, and asserts the categorised outcome. Where the
-    //    two AGREE across the corpus, that fact is safe for Stage 6+ to migrate. Where they
-    //    DISAGREE, the disagreement is classified here (Nexus improvement accepted / intentional
-    //    mapping / Jimmy-parser-stays) so nothing migrates on an un-understood difference. ──
-    static void SemanticShadowCorpusTests()
-    {
-        Console.WriteLine("\n── Semantic shadow corpus (WsjtxMessage vs Nexus parse) ──");
-        const string MY = "W9XYZ";
-
-        // (msg, envKind, from, to, cqDir, grid, reportDb, addrToMe, signoff, callForm)
-        // -- envelope values are exactly what EngineHost/src/decode_semantics.rs emits for the
-        //    same string (proven by the Rust corpus test).
-        var corpus = new (string msg, string kind, string from, string to, string dir,
-                          string grid, int? rep, bool atm, string signoff, string callForm)[]
-        {
-            ("CQ K1ABC FN42",        "cq",         "K1ABC", null,  null,   "FN42", null, false, null,        "standard"),
-            ("CQ DX K1ABC FN42",     "directedCq", "K1ABC", null,  "DX",   "FN42", null, false, null,        "standard"),
-            ("CQ POTA K1ABC FN42",   "directedCq", "K1ABC", null,  "POTA", "FN42", null, false, null,        "standard"),
-            ("CQ 040 K1ABC FN42",    "directedCq", "K1ABC", null,  "040",  "FN42", null, false, null,        "standard"),
-            ("CQ NA K1ABC FN42",     "directedCq", "K1ABC", null,  "NA",   "FN42", null, false, null,        "standard"),
-            ("W9XYZ K1ABC FN31",     "reply",      "K1ABC", "W9XYZ", null, "FN31", null, true,  null,        "standard"),
-            ("K7QQ K1ABC EM10",      "reply",      "K1ABC", "K7QQ",  null, "EM10", null, false, null,        "standard"),
-            ("W9XYZ K1ABC -08",      "report",     "K1ABC", "W9XYZ", null, null,  -8,    true,  null,        "standard"),
-            ("W9XYZ K1ABC +02",      "report",     "K1ABC", "W9XYZ", null, null,   2,    true,  null,        "standard"),
-            ("W9XYZ K1ABC R-08",     "rReport",    "K1ABC", "W9XYZ", null, null,  -8,    true,  null,        "standard"),
-            ("W9XYZ K1ABC RRR",      "rrr",        "K1ABC", "W9XYZ", null, null,  null,  true,  "rrr",       "standard"),
-            ("W9XYZ K1ABC RR73",     "rr73",       "K1ABC", "W9XYZ", null, null,  null,  true,  "rr73",      "standard"),
-            ("W9XYZ K1ABC 73",       "sevenThree", "K1ABC", "W9XYZ", null, null,  null,  true,  "sevenThree","standard"),
-            ("W9XYZ K1ABC DM73",     "reply",      "K1ABC", "W9XYZ", null, "DM73", null, true,  null,        "standard"),
-            ("CQ F4CYH/P JN18",      "cq",         "F4CYH/P", null,  null, "JN18", null, false, null,        "standard"),
-            ("W9XYZ PJ4/K1ABC -08",  "report",     "PJ4/K1ABC", "W9XYZ", null, null, -8, true, null,        "compound"),
-            ("W9XYZ K2DEF 3A WI",    "fieldDay",   "K2DEF", "W9XYZ", null, null,  null,  true,  null,        "standard"),
-            ("HPE CUAGN OM",         "other",      null,    null,  null,   null,  null,  false, null,        "unknown"),
-            ("W9XYZ K1ABC R73",      "other",      null,    null,  null,   null,  null,  false, null,        "unknown"),
-        };
-
-        SemanticParityLogger.Reset();
-        int agreeAll = 0;
-        var disagreeCases = new List<string>();
-
-        try
-        {
-            foreach (var e in corpus)
-            {
-                var row = new DirectDecodeRow
-                {
-                    Message = e.msg,
-                    IsCq = e.kind == "cq" || e.kind == "directedCq",
-                    DirectedToMe = e.atm,
-                    // Nexus DecodeRow.signoff is true for RR73 | 73 (not RRR).
-                    Signoff = e.signoff == "rr73" || e.signoff == "sevenThree",
-                    Grid = e.grid,
-                };
-                var env = new DirectDecodeSemantics
-                {
-                    SchemaVersion = 1,
-                    RawMessage = e.msg,
-                    Kind = e.kind,
-                    From = e.from,
-                    To = e.to,
-                    CqDirection = e.dir,
-                    Grid = e.grid,
-                    ReportDb = e.rep,
-                    AddressedToMe = e.atm,
-                    Signoff = e.signoff,
-                    CallForm = e.callForm,
-                    QsoRelation = "none",
-                };
-
-                var semOld = SemanticDecode.FromWsjtxMessage(e.msg, MY);
-                var semNew = SemanticDecode.FromNexus(row, env, MY);
-
-                int before = SemanticParityLogger.Disagreed;
-                SemanticParityLogger.CheckAndLog(semOld, semNew, e.msg, e.msg, "20m", MY);
-                if (SemanticParityLogger.Disagreed == before) agreeAll++;
-                else disagreeCases.Add(e.msg);
-            }
-
-            Console.WriteLine($"  corpus: {SemanticParityLogger.Compared} compared, " +
-                              $"{SemanticParityLogger.Disagreed} with >=1 field disagreement");
-            foreach (var kv in SemanticParityLogger.DisagreementsByField)
-                Console.WriteLine($"    field '{kv.Key}': {kv.Value} disagreement(s)");
-            foreach (var m in disagreeCases)
-                Console.WriteLine($"    disagreed: \"{m}\"");
-
-            // ── Findings / classification (asserted so a regression in either parser trips) ──
-            //
-            // Stage 5 result: the CORE migrateable protocol facts agree for EVERY corpus
-            // entry. The only disagreements are cases where Nexus's parser is strictly more
-            // correct than WsjtxMessage -- exactly the direction the migration wants -- and
-            // each is classified below.
-
-            int Dis(string f) => SemanticParityLogger.DisagreementsByField.TryGetValue(f, out int n) ? n : 0;
-
-            // (A) SAFE TO MIGRATE NOW -- zero disagreement across the corpus:
-            //     the CQ facts, the grid, the numeric report, and every report/signoff kind.
-            foreach (var f in new[] { "IsCq", "IsDirectedCq", "CqTarget", "Grid", "ReportDb",
-                                      "IsReport", "IsRReport", "IsRrr", "IsRr73", "Is73" })
-                Check($"core fact '{f}': zero disagreement across the corpus", Dis(f) == 0, true);
-
-            // (B) From / To / AddressedToMe -- one disagreement each, all on the SAME entry:
-            //     "W9XYZ K1ABC R73". "R73" is not a valid report (73 is outside WSJT-X's
-            //     -50..+49 report range), so it is free text. WsjtxMessage nonetheless splits
-            //     any 3-token string into <to> <de>, inventing From=K1ABC / To=W9XYZ /
-            //     AddressedToMe=true from garbage; Nexus's Msg::parse correctly returns Other
-            //     with no sender/recipient. FINDING: Nexus authoritative -- and SAFER, a
-            //     migrating consumer no longer treats a malformed decode as a workable station.
-            Check("From disagreement: exactly 1, and only on the invalid 'R73' entry",
-                  Dis("From") == 1 && disagreeCases.Contains("W9XYZ K1ABC R73"), true);
-            Check("To disagreement: exactly 1 (same 'R73' entry)", Dis("To") == 1, true);
-            Check("AddressedToMe disagreement: exactly 1 (same 'R73' entry)", Dis("AddressedToMe") == 1, true);
-
-            // (C) Kind -- one disagreement, on "W9XYZ K2DEF 3A WI" (Field Day). The
-            //     WsjtxMessage side of this comparison deliberately does NOT classify Field
-            //     Day (contest handling stays Jimmy policy/parser per the plan, Section 8.1
-            //     class 2), so it reports "other" where Nexus reports "fieldDay". FINDING:
-            //     expected + acceptable -- a consumer that needs the FD kind reads Jimmy's own
-            //     IsContest; the envelope's fieldDay marker is additive, not a regression.
-            Check("Kind disagreement: exactly 1, and only the Field Day entry",
-                  Dis("Kind") == 1 && disagreeCases.Contains("W9XYZ K2DEF 3A WI"), true);
-
-            // (D) CallForm -- two disagreements: "CQ F4CYH/P JN18" (WsjtxMessage sees the '/'
-            //     and wrongly says "compound"; Nexus's is_std_call knows /P rides its own
-            //     protocol bit and correctly says "standard") and "W9XYZ K1ABC R73"
-            //     (WsjtxMessage says "standard" off the garbage-extracted K1ABC; Nexus says
-            //     "unknown", no sender). FINDING: Nexus authoritative on call form -- this was
-            //     always the plan (WsjtxMessage has no real classifier).
-            Check("CallForm disagreement: exactly 2 (the /P CQ and the invalid R73)",
-                  Dis("CallForm") == 2, true);
-
-            // Net: exactly 3 corpus entries disagree, all understood + classified above.
-            Check("exactly 3 corpus entries have any disagreement", SemanticParityLogger.Disagreed == 3, true);
-            Check("the 3 are F4CYH/P CQ, the Field Day exchange, and the invalid R73",
-                  disagreeCases.Count == 3
-                  && disagreeCases.Contains("CQ F4CYH/P JN18")
-                  && disagreeCases.Contains("W9XYZ K2DEF 3A WI")
-                  && disagreeCases.Contains("W9XYZ K1ABC R73"), true);
-            Check("corpus size sanity", SemanticParityLogger.Compared == corpus.Length, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticShadowCorpusTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-        finally
-        {
-            SemanticParityLogger.Reset();
-        }
-    }
-
-    // ── Nexus modernization Stage 6: display + call-queue call sites now read their FT8/FT4
-    //    facts through EnqueueDecodeMessage.EffectiveSemantic(myCall). This proves (1) the
-    //    EffectiveSemantic plumbing (cutover on -> Nexus's attached SemanticDecode; off or no
-    //    attachment -> WsjtxMessage), and (2) that the SPECIFIC facts the migrated sites
-    //    consume -- Grid, CqTarget, reply-ness, (RR)73-ness, report/roger-report-ness -- are
-    //    identical with the cutover ON vs OFF for a display/queue-relevant corpus, so rendered
-    //    rows and queue-admission decisions are unchanged. ──
-    static void SemanticStage6DisplayQueueParityTests()
-    {
-        Console.WriteLine("\n── Semantic Stage 6: display + call-queue EffectiveSemantic parity ──");
-        const string MY = "W9XYZ";
-        bool savedCutover = SemanticCutover.UseNexusSemantics;
-        try
-        {
-            // (msg, envKind, from, to, cqDir, grid, reportDb, addrToMe, signoff, callForm)
-            // -- LOCKED by EngineHost decode_semantics::tests::stage5_corpus_matches_nexus_parse_exactly.
-            var corpus = new (string msg, string kind, string from, string to, string dir,
-                              string grid, int? rep, bool atm, string signoff, string callForm)[]
-            {
-                ("CQ K1ABC FN42",      "cq",         "K1ABC", null,    null,   "FN42", null, false, null,        "standard"),
-                ("CQ DX K1ABC FN42",   "directedCq", "K1ABC", null,    "DX",   "FN42", null, false, null,        "standard"),
-                ("CQ POTA K1ABC FN42", "directedCq", "K1ABC", null,    "POTA", "FN42", null, false, null,        "standard"),
-                ("CQ NA K1ABC FN42",   "directedCq", "K1ABC", null,    "NA",   "FN42", null, false, null,        "standard"),
-                ("W9XYZ K1ABC FN31",   "reply",      "K1ABC", "W9XYZ", null,   "FN31", null, true,  null,        "standard"),
-                ("K7QQ K1ABC EM10",    "reply",      "K1ABC", "K7QQ",  null,   "EM10", null, false, null,        "standard"),
-                ("W9XYZ K1ABC -08",    "report",     "K1ABC", "W9XYZ", null,   null,  -8,    true,  null,        "standard"),
-                ("W9XYZ K1ABC R-08",   "rReport",    "K1ABC", "W9XYZ", null,   null,  -8,    true,  null,        "standard"),
-                ("W9XYZ K1ABC RRR",    "rrr",        "K1ABC", "W9XYZ", null,   null,  null,  true,  "rrr",       "standard"),
-                ("W9XYZ K1ABC RR73",   "rr73",       "K1ABC", "W9XYZ", null,   null,  null,  true,  "rr73",      "standard"),
-                ("W9XYZ K1ABC 73",     "sevenThree", "K1ABC", "W9XYZ", null,   null,  null,  true,  "sevenThree","standard"),
-                ("W9XYZ K1ABC DM73",   "reply",      "K1ABC", "W9XYZ", null,   "DM73", null, true,  null,        "standard"),
-                ("CQ F4CYH/P JN18",    "cq",         "F4CYH/P", null,  null,   "JN18", null, false, null,        "standard"),
-            };
-
-            EnqueueDecodeMessage MkEnq(string msg, bool attachNexus, (string,string,string,string,string,string,int?,bool,string,string) e)
-            {
-                var d = new DecodeMessage { Message = msg, Mode = "~", Snr = -10 };
-                var enq = EnqueueDecodeMessage.FromStandardDecode(d);
-                if (attachNexus)
-                {
-                    var row = new DirectDecodeRow
-                    {
-                        Message = msg,
-                        IsCq = e.Item2 == "cq" || e.Item2 == "directedCq",
-                        DirectedToMe = e.Item8,
-                        Signoff = e.Item9 == "rr73" || e.Item9 == "sevenThree",
-                        Grid = e.Item6,
-                    };
-                    var env = new DirectDecodeSemantics
-                    {
-                        SchemaVersion = 1, RawMessage = msg, Kind = e.Item2, From = e.Item3, To = e.Item4,
-                        CqDirection = e.Item5, Grid = e.Item6, ReportDb = e.Item7, AddressedToMe = e.Item8,
-                        Signoff = e.Item9, CallForm = e.Item10, QsoRelation = "none",
-                    };
-                    enq.Semantic = SemanticDecode.FromNexus(row, env, MY);
-                }
-                return enq;
-            }
-
-            // (1) EffectiveSemantic plumbing.
-            {
-                var e = corpus[0];
-                var enqAttached = MkEnq(e.msg, true, (e.msg, e.kind, e.from, e.to, e.dir, e.grid, e.rep, e.atm, e.signoff, e.callForm));
-                var enqBare = MkEnq(e.msg, false, default);
-
-                SemanticCutover.UseNexusSemantics = true;
-                Check("cutover ON + attached -> returns the Nexus SemanticDecode",
-                      ReferenceEquals(enqAttached.EffectiveSemantic(MY), enqAttached.Semantic), true);
-                Check("cutover ON + NO attachment -> falls back to WsjtxMessage",
-                      enqBare.EffectiveSemantic(MY).Source == "wsjtx", true);
-
-                SemanticCutover.UseNexusSemantics = false;
-                Check("cutover OFF -> WsjtxMessage even when attached",
-                      enqAttached.EffectiveSemantic(MY).Source == "wsjtx", true);
-            }
-
-            // (2) The migrated facts agree ON vs OFF for every corpus entry.
-            int mismatches = 0;
-            foreach (var e in corpus)
-            {
-                var enq = MkEnq(e.msg, true, (e.msg, e.kind, e.from, e.to, e.dir, e.grid, e.rep, e.atm, e.signoff, e.callForm));
-
-                SemanticCutover.UseNexusSemantics = false;
-                var off = enq.EffectiveSemantic(MY);
-                SemanticCutover.UseNexusSemantics = true;
-                var on = enq.EffectiveSemantic(MY);
-
-                bool ok =
-                    string.Equals(off.Grid, on.Grid, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(off.CqTarget, on.CqTarget, StringComparison.OrdinalIgnoreCase) &&
-                    (off.Kind == "reply") == (on.Kind == "reply") &&
-                    (off.IsRr73 || off.Is73) == (on.IsRr73 || on.Is73) &&
-                    (off.IsReport || off.IsRReport) == (on.IsReport || on.IsRReport) &&
-                    off.IsCq == on.IsCq &&
-                    off.IsDirectedCq == on.IsDirectedCq;
-                if (!ok)
-                {
-                    mismatches++;
-                    Console.WriteLine($"    MISMATCH on \"{e.msg}\": " +
-                        $"grid {off.Grid}/{on.Grid} cqT {off.CqTarget}/{on.CqTarget} " +
-                        $"reply {(off.Kind=="reply")}/{(on.Kind=="reply")} " +
-                        $"73 {(off.IsRr73||off.Is73)}/{(on.IsRr73||on.Is73)} " +
-                        $"rep {(off.IsReport||off.IsRReport)}/{(on.IsReport||on.IsRReport)}");
-                }
-            }
-            Check("every corpus entry: the migrated display/queue facts are identical ON vs OFF",
-                  mismatches == 0, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticStage6DisplayQueueParityTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-        finally
-        {
-            SemanticCutover.UseNexusSemantics = savedCutover;
-        }
-    }
-
-    // ── Nexus modernization Stage 7a: TargetMonitor's observation classification now reads its
-    //    message-type + recipient facts through EffectiveSemantic. This feeds a target-relative
-    //    corpus through ObserveDecode BOTH ways -- a bare decode (no Semantic -> WsjtxMessage)
-    //    and one with a Nexus SemanticDecode attached (cutover ON) -- and asserts the resulting
-    //    TargetObservation.Kind/Value sequence and the BusyWithOther / ApparentPeer / EngagedUs
-    //    end state are IDENTICAL. The pre-existing TargetMonitorClassificationTests already lock
-    //    the WsjtxMessage path; this locks the Nexus path against it. ──
-    static void SemanticStage7ObservationParityTests()
-    {
-        Console.WriteLine("\n── Semantic Stage 7a: TargetMonitor observation parity (WsjtxMessage vs Nexus) ──");
-        bool savedCutover = SemanticCutover.UseNexusSemantics;
-        try
-        {
-            // (msg, kind, from, to, grid, reportDb, signoff)  -- Nexus's parse for target K4YT.
-            var corpus = new (string msg, string kind, string from, string to, string grid, int? rep, string signoff)[]
-            {
-                ($"CQ {THEIR_CALL} EM63",            "cq",         THEIR_CALL, null,      "EM63", null, null),
-                ($"{MY_CALL} {THEIR_CALL} -08",      "report",     THEIR_CALL, MY_CALL,   null,  -8,    null),
-                ($"{MY_CALL} {THEIR_CALL} R-05",     "rReport",    THEIR_CALL, MY_CALL,   null,  -5,    null),
-                ($"{MY_CALL} {THEIR_CALL} RRR",      "rrr",        THEIR_CALL, MY_CALL,   null,  null,  "rrr"),
-                ($"{MY_CALL} {THEIR_CALL} RR73",     "rr73",       THEIR_CALL, MY_CALL,   null,  null,  "rr73"),
-                ($"{MY_CALL} {THEIR_CALL} 73",       "sevenThree", THEIR_CALL, MY_CALL,   null,  null,  "sevenThree"),
-                ($"{MY_CALL} {THEIR_CALL} EM63",     "reply",      THEIR_CALL, MY_CALL,   "EM63", null, null),
-                ($"W1ABC {THEIR_CALL} -08",          "report",     THEIR_CALL, "W1ABC",   null,  -8,    null),
-                ($"W1ABC {THEIR_CALL} RR73",         "rr73",       THEIR_CALL, "W1ABC",   null,  null,  "rr73"),
-                ($"W1ABC {THEIR_CALL} R-05",         "rReport",    THEIR_CALL, "W1ABC",   null,  -5,    null),
-                ($"W1ABC {THEIR_CALL} EM63",         "reply",      THEIR_CALL, "W1ABC",   "EM63", null, null),
-                // someone ELSE (W1ABC) working the target -> WSJT-X "<to> <de>": to=K4YT, de=W1ABC.
-                ($"{THEIR_CALL} W1ABC R-05",         "rReport",    "W1ABC",    THEIR_CALL, null, -5,    null),
-            };
-
-            EnqueueDecodeMessage MkBare(string msg) => new EnqueueDecodeMessage { Message = msg };
-            EnqueueDecodeMessage MkSem((string msg, string kind, string from, string to, string grid, int? rep, string signoff) e)
-            {
-                var enq = new EnqueueDecodeMessage { Message = e.msg };
-                var row = new DirectDecodeRow
-                {
-                    Message = e.msg,
-                    IsCq = e.kind == "cq" || e.kind == "directedCq",
-                    DirectedToMe = string.Equals(e.to, MY_CALL, StringComparison.OrdinalIgnoreCase),
-                    Signoff = e.signoff == "rr73" || e.signoff == "sevenThree",
-                    Grid = e.grid,
-                };
-                var env = new DirectDecodeSemantics
-                {
-                    SchemaVersion = 1, RawMessage = e.msg, Kind = e.kind, From = e.from, To = e.to,
-                    Grid = e.grid, ReportDb = e.rep, AddressedToMe = row.DirectedToMe,
-                    Signoff = e.signoff, CallForm = "standard", QsoRelation = "none",
-                };
-                enq.Semantic = SemanticDecode.FromNexus(row, env, MY_CALL);
-                return enq;
-            }
-
-            string Run(bool nexus, (string,string,string,string,string,int?,string) e)
-            {
-                SemanticCutover.UseNexusSemantics = nexus;
-                var tm = new TargetMonitor(TargetPurpose.StationWatch);
-                var seen = new System.Collections.Generic.List<string>();
-                tm.Observed += o => seen.Add($"{o.Kind}|{o.Peer}|{o.Value}");
-                tm.Start(THEIR_CALL, "20m", "FT8", "tok");
-                // Prime ApparentPeer for the "target working W1ABC" cases so the not-us branches
-                // behave identically to the pre-existing suite's ordering.
-                var t = e;
-                tm.ObserveDecode(nexus ? MkSem((t.Item1,t.Item2,t.Item3,t.Item4,t.Item5,t.Item6,t.Item7)) : MkBare(t.Item1), true, MY_CALL);
-                return string.Join(" ; ", seen)
-                     + $" || busy={tm.BusyWithOther} peer={tm.ApparentPeer} engaged={tm.EngagedUs}";
-            }
-
-            int mismatch = 0;
-            foreach (var e in corpus)
-            {
-                var tup = (e.msg, e.kind, e.from, e.to, e.grid, e.rep, e.signoff);
-                string oldR = Run(false, tup);
-                string newR = Run(true, tup);
-                if (oldR != newR)
-                {
-                    mismatch++;
-                    Console.WriteLine($"    MISMATCH \"{e.msg}\"\n      wsjtx: {oldR}\n      nexus: {newR}");
-                }
-            }
-            Check("every target-relative decode: same observation Kind/Value + end state ON vs OFF",
-                  mismatch == 0, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticStage7ObservationParityTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-        finally
-        {
-            SemanticCutover.UseNexusSemantics = savedCutover;
-        }
-    }
-
-    // ── Nexus modernization Stage 8: TryCaptureSmartStart's "is this Enter on a decode already
-    //    addressed to us? then decline Smart Start and fall through to ReplyTo" fork moved from
-    //    WsjtxMessage.ToCall(msg)==myCall to EffectiveSemantic(myCall).AddressedToMe. This is
-    //    the ONLY parser call left in the Smart Start dispatch/arm/revalidate path
-    //    (RevalidateForAutoStart / AutoStartCheck and the 3-poll finality deferral run on
-    //    TargetMonitor STATE, which Stage 7a already fed from Nexus). This test proves the fork
-    //    predicate is identical -- WsjtxMessage vs Nexus -- for every Smart-Start-relevant
-    //    decode shape, so which path an Enter takes (capture vs reply-now) is unchanged, and
-    //    therefore WHEN Smart Start transmits is unchanged. ──
-    static void SemanticStage8SmartStartForkParityTests()
-    {
-        Console.WriteLine("\n── Semantic Stage 8: Smart Start capture-vs-ReplyTo fork parity ──");
-        const string MY = "KB0UZT", T = "KV4CW";
-        try
-        {
-            // (msg, expectedAddressedToMe)  -- shapes an Enter-selected decode can be.
-            var corpus = new (string msg, string kind, string from, string to, string grid, int? rep, string signoff, bool atm)[]
-            {
-                ($"CQ {T} EM96",         "cq",         T,  null, "EM96", null, null,        false),
-                ($"CQ POTA {T} EM96",    "directedCq", T,  null, "EM96", null, null,        false),
-                ($"{MY} {T} +02",        "report",     T,  MY,   null,   2,    null,        true),
-                ($"{MY} {T} R-07",       "rReport",    T,  MY,   null,  -7,    null,        true),
-                ($"{MY} {T} RR73",       "rr73",       T,  MY,   null,  null,  "rr73",      true),
-                ($"{MY} {T} 73",         "sevenThree", T,  MY,   null,  null,  "sevenThree",true),
-                ($"{MY} {T} FN42",       "reply",      T,  MY,   "FN42", null, null,        true),
-                ($"W6PAN {T} -05",       "report",     T,  "W6PAN", null, -5,  null,        false),
-                ($"W6PAN {T} RR73",      "rr73",       T,  "W6PAN", null, null,"rr73",      false),
-                ($"W6PAN {T} EM10",      "reply",      T,  "W6PAN", "EM10", null, null,     false),
-            };
-
-            int mismatch = 0;
-            foreach (var e in corpus)
-            {
-                // OLD fork predicate, exactly: WsjtxMessage.ToCall(msg) == myCall.
-                var oldSem = SemanticDecode.FromWsjtxMessage(e.msg, MY);
-                bool oldDecl = oldSem.AddressedToMe;   // FromWsjtxMessage sets this = (To==myCall)
-
-                // NEW fork predicate: EffectiveSemantic(myCall).AddressedToMe with a Nexus
-                // SemanticDecode attached and the cutover ON.
-                var row = new DirectDecodeRow
-                {
-                    Message = e.msg,
-                    IsCq = e.kind == "cq" || e.kind == "directedCq",
-                    DirectedToMe = e.atm,
-                    Signoff = e.signoff == "rr73" || e.signoff == "sevenThree",
-                    Grid = e.grid,
-                };
-                var env = new DirectDecodeSemantics
-                {
-                    SchemaVersion = 1, RawMessage = e.msg, Kind = e.kind, From = e.from, To = e.to,
-                    Grid = e.grid, ReportDb = e.rep, AddressedToMe = e.atm, Signoff = e.signoff,
-                    CallForm = "standard", QsoRelation = "none",
-                };
-                bool newDecl = SemanticDecode.FromNexus(row, env, MY).AddressedToMe;
-
-                if (oldDecl != newDecl || oldDecl != e.atm)
-                {
-                    mismatch++;
-                    Console.WriteLine($"    MISMATCH \"{e.msg}\": wsjtx={oldDecl} nexus={newDecl} expected={e.atm}");
-                }
-            }
-            Check("every Enter-selectable decode shape: the capture-vs-reply fork decision is identical",
-                  mismatch == 0, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticStage8SmartStartForkParityTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-    }
-
-    // ── Nexus modernization Stage 9: Enter / ReplyTo / Work-Now / Smart-Start-dispatch all
-    //    converge on ReplyTo(dmsg) -> one Direct REPLY -> Nexus sequences. ReplyTo's
-    //    decode-derived facts (To for the debug line, IsCq for the log-dict save, AddressedToMe
-    //    for the answering-our-CQ frequency-placement branch) and ProcessDecodeMsg's
-    //    directed-alert priority upgrade (CqTarget) now read through EffectiveSemantic. This
-    //    proves each of those facts is identical WsjtxMessage vs Nexus for a start-path corpus,
-    //    so which station ReplyTo works, which side it presents, and the WANTED_CQ upgrade are
-    //    unchanged. (Jimmy builds NO on-air message and decides NO advancement in Direct mode --
-    //    that is all Nexus; ReplyTo only sends the REPLY intent.) ──
-    static void SemanticStage9StartPathParityTests()
-    {
-        Console.WriteLine("\n── Semantic Stage 9: start-path (ReplyTo / priority) fact parity ──");
-        const string MY = "KB0UZT";
-        try
-        {
-            var corpus = new (string msg, string kind, string from, string to, string dir, string grid, int? rep, bool atm, string signoff)[]
-            {
-                ($"CQ N0DX EM10",        "cq",         "N0DX", null,  null,   "EM10", null, false, null),
-                ($"CQ DX N0DX EM10",     "directedCq", "N0DX", null,  "DX",   "EM10", null, false, null),
-                ($"CQ POTA N0DX EM10",   "directedCq", "N0DX", null,  "POTA", "EM10", null, false, null),
-                ($"{MY} N0DX -07",       "report",     "N0DX", MY,    null,   null,  -7,    true,  null),
-                ($"{MY} N0DX R-07",      "rReport",    "N0DX", MY,    null,   null,  -7,    true,  null),
-                ($"{MY} N0DX RR73",      "rr73",       "N0DX", MY,    null,   null,  null,  true,  "rr73"),
-                ($"{MY} N0DX FN31",      "reply",      "N0DX", MY,    null,   "FN31", null, true,  null),
-                ($"W1XYZ N0DX -07",      "report",     "N0DX", "W1XYZ", null, null,  -7,    false, null),
-                ($"W1XYZ N0DX EM10",     "reply",      "N0DX", "W1XYZ", null, "EM10", null, false, null),
-            };
-
-            int mismatch = 0;
-            foreach (var e in corpus)
-            {
-                var oldSem = SemanticDecode.FromWsjtxMessage(e.msg, MY);
-                var row = new DirectDecodeRow
-                {
-                    Message = e.msg,
-                    IsCq = e.kind == "cq" || e.kind == "directedCq",
-                    DirectedToMe = e.atm,
-                    Signoff = e.signoff == "rr73" || e.signoff == "sevenThree",
-                    Grid = e.grid,
-                };
-                var env = new DirectDecodeSemantics
-                {
-                    SchemaVersion = 1, RawMessage = e.msg, Kind = e.kind, From = e.from, To = e.to,
-                    CqDirection = e.dir, Grid = e.grid, ReportDb = e.rep, AddressedToMe = e.atm,
-                    Signoff = e.signoff, CallForm = "standard", QsoRelation = "none",
-                };
-                var newSem = SemanticDecode.FromNexus(row, env, MY);
-
-                // The exact facts ReplyTo + the priority upgrade consume.
-                bool ok =
-                    string.Equals(oldSem.To, newSem.To, StringComparison.OrdinalIgnoreCase) &&
-                    oldSem.IsCq == newSem.IsCq &&
-                    oldSem.AddressedToMe == newSem.AddressedToMe &&
-                    string.Equals(oldSem.CqTarget, newSem.CqTarget, StringComparison.OrdinalIgnoreCase);
-                if (!ok)
-                {
-                    mismatch++;
-                    Console.WriteLine($"    MISMATCH \"{e.msg}\": To {oldSem.To}/{newSem.To} IsCq {oldSem.IsCq}/{newSem.IsCq} " +
-                        $"atm {oldSem.AddressedToMe}/{newSem.AddressedToMe} cqT {oldSem.CqTarget}/{newSem.CqTarget}");
-                }
-            }
-            Check("start-path facts (To / IsCq / AddressedToMe / CqTarget) identical WsjtxMessage vs Nexus",
-                  mismatch == 0, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticStage9StartPathParityTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-    }
-
-    // ── Nexus modernization Stage 10: the DECODE-based completion facts -- the _finishingCall
-    //    clear (DirectApplyDecodes) and the CheckLateLog + Rogers/RogerReport/Report/Reply/
-    //    Signoff/CQ predicates over stored allCallDict decodes -- now classify via
-    //    EffectiveSemantic. This proves each fact (AddressedToMe / IsRr73 / Is73 / IsRrr /
-    //    IsRReport / IsReport / Kind=="reply" / IsCq) is identical WsjtxMessage vs Nexus for a
-    //    completion corpus, so what Jimmy logs, its dedup, prompts and uploads are unchanged.
-    //    qso.txNow reparsing (curTxMsg) is deliberately NOT migrated here -- it is Jimmy's own
-    //    TX text with a delicate hashed-call edge (2026-08-30 W1AW/2 fix); the additive
-    //    EngineHost `qsoTxSemantics` envelope is now on the wire for a future stage. ──
-    static void SemanticStage10CompletionParityTests()
-    {
-        Console.WriteLine("\n── Semantic Stage 10: completion-fact parity (WsjtxMessage vs Nexus) ──");
-        const string MY = "KB0UZT", DX = "K4YT";
-        try
-        {
-            var corpus = new (string msg, string kind, string from, string to, string grid, int? rep, bool atm, string signoff)[]
-            {
-                ($"{MY} {DX} RR73",     "rr73",       DX, MY,     null,   null, true,  "rr73"),
-                ($"{MY} {DX} 73",       "sevenThree", DX, MY,     null,   null, true,  "sevenThree"),
-                ($"{MY} {DX} RRR",      "rrr",        DX, MY,     null,   null, true,  "rrr"),
-                ($"{MY} {DX} R-07",     "rReport",    DX, MY,     null,  -7,    true,  null),
-                ($"{MY} {DX} -07",      "report",     DX, MY,     null,  -7,    true,  null),
-                ($"{MY} {DX} FN31",     "reply",      DX, MY,     "FN31", null, true,  null),
-                ($"CQ {DX} FN31",       "cq",         DX, null,   "FN31", null, false, null),
-                ($"W1XYZ {DX} RR73",    "rr73",       DX, "W1XYZ", null,  null, false, "rr73"),
-            };
-            int mismatch = 0;
-            foreach (var e in corpus)
-            {
-                var o = SemanticDecode.FromWsjtxMessage(e.msg, MY);
-                var row = new DirectDecodeRow
-                {
-                    Message = e.msg,
-                    IsCq = e.kind == "cq" || e.kind == "directedCq",
-                    DirectedToMe = e.atm,
-                    Signoff = e.signoff == "rr73" || e.signoff == "sevenThree",
-                    Grid = e.grid,
-                };
-                var env = new DirectDecodeSemantics
-                {
-                    SchemaVersion = 1, RawMessage = e.msg, Kind = e.kind, From = e.from, To = e.to,
-                    Grid = e.grid, ReportDb = e.rep, AddressedToMe = e.atm, Signoff = e.signoff,
-                    CallForm = "standard", QsoRelation = "none",
-                };
-                var n = SemanticDecode.FromNexus(row, env, MY);
-                bool ok =
-                    o.AddressedToMe == n.AddressedToMe &&
-                    o.IsRr73 == n.IsRr73 && o.Is73 == n.Is73 && o.IsRrr == n.IsRrr &&
-                    o.IsRReport == n.IsRReport && o.IsReport == n.IsReport &&
-                    (o.Kind == "reply") == (n.Kind == "reply") &&
-                    o.IsCq == n.IsCq;
-                if (!ok)
-                {
-                    mismatch++;
-                    Console.WriteLine($"    MISMATCH \"{e.msg}\"");
-                }
-            }
-            Check("completion facts identical WsjtxMessage vs Nexus across the corpus", mismatch == 0, true);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"  FAIL  SemanticStage10CompletionParityTests threw: {ex.GetType().Name}: {ex.Message}");
-            failed++;
-        }
-    }
-
     // ── Post-Stage-12 cleanup S2 (2026-09-08): a missing FT8/FT4 semantic envelope from an
     //    AUTHENTICATED jimmy-engine-host is a CONTRACT VIOLATION, not a silent fallback. The
     //    WsjtxMessage fallback still runs (operation continues), but the operator is told once
@@ -6221,7 +5832,7 @@ static class JimmyTests
     //    test names explicitly ("a consumer matching this against a bare 'W1AW/2' must compare
     //    bracket-insensitively"). NOT a re-parse of message text -- CanonicalizeIdentity only
     //    resolves the ONE encoding artifact on a string Nexus already told us is the sender/
-    //    recipient; it never calls WsjtxMessage.DeCall()/ToCall().
+    //    recipient; it never calls NX.DeCall()/ToCall().
     static void NexusIdentityCanonicalizationTests()
     {
         Console.WriteLine("\n── Stage 13: SemanticDecode.FromNexus canonicalizes Nexus's own hash notation ──");
@@ -6299,42 +5910,28 @@ static class JimmyTests
     {
         Console.WriteLine("\n── Phase A: live decodes with no Nexus envelope are rejected, not silently re-parsed ──");
         const string myCall = "KB0UZT";
-        bool? prevForce = TestModeGuard.TestForceIsTestMode;
-        bool prevCutover = SemanticCutover.UseNexusSemantics;
+        var prevHook = SemanticDecode.TestEnvelope;
         try
         {
             var bare = new EnqueueDecodeMessage { Message = "KB0UZT K1JT2 -05" };   // .Semantic left null
 
-            // 1. Live, cutover ON, no envelope -> unknown identity, not a WsjtxMessage re-parse.
-            TestModeGuard.TestForceIsTestMode = false;
-            SemanticCutover.UseNexusSemantics = true;
+            // Live, there is no reader to fall back on: no envelope -> unknown identity.
+            SemanticDecode.TestEnvelope = null;
             var live = bare.EffectiveSemantic(myCall);
-            Check("1: live + no envelope -> From is null (rejected), not the text-parsed 'K1JT2'",
+            Check("1: live + no envelope -> From is null (rejected), not a text guess 'K1JT2'",
                   live.From == null, true);
             CheckStr("1: ...Source records the contract gap", live.Source, "nexus-missing");
 
-            // 2. Test mode (the normal case while running under JimmyTests) -> unaffected,
-            //    still falls back to WsjtxMessage exactly as before Phase A.
-            TestModeGuard.TestForceIsTestMode = null;   // real detection -> true, entry assembly is JimmyTests
-            var testMode = bare.EffectiveSemantic(myCall);
-            CheckStr("2: test mode + no envelope -> still the WsjtxMessage text parse", testMode.From, "K1JT2");
+            // Under JimmyTests the engine reads it, exactly as it reads a live decode.
+            SemanticDecode.TestEnvelope = prevHook;
+            CheckStr("2: test mode + no envelope -> the engine's (Nexus's) reading", bare.EffectiveSemantic(myCall).From, "K1JT2");
 
-            // 3. Rollback (UseNexusSemantics=false) wins regardless of live/test -- the ONE
-            //    sanctioned route back to WsjtxMessage.
-            TestModeGuard.TestForceIsTestMode = false;   // still "live"
-            SemanticCutover.UseNexusSemantics = false;
-            var rollback = bare.EffectiveSemantic(myCall);
-            CheckStr("3: rollback + live + no envelope -> WsjtxMessage parse (explicit, not silent)", rollback.From, "K1JT2");
-
-            // 4. Live, cutover ON, envelope DOES exist -> returns it normally, contract intact.
-            SemanticCutover.UseNexusSemantics = true;
             var withEnvelope = new EnqueueDecodeMessage { Message = "KB0UZT K1JT2 -05" };
             withEnvelope.Semantic = SemanticDecode.FromNexus(
                 new DirectDecodeRow { Message = withEnvelope.Message },
                 new DirectDecodeSemantics { SchemaVersion = 1, RawMessage = withEnvelope.Message, Kind = "report", From = "K1JT2", To = myCall, AddressedToMe = true },
                 myCall);
-            var attached = withEnvelope.EffectiveSemantic(myCall);
-            CheckStr("4: live + envelope present -> the real Nexus-derived identity, unaffected", attached.From, "K1JT2");
+            CheckStr("3: envelope present -> the Nexus-derived identity, unaffected", withEnvelope.EffectiveSemantic(myCall).From, "K1JT2");
         }
         catch (Exception ex)
         {
@@ -6343,17 +5940,10 @@ static class JimmyTests
         }
         finally
         {
-            TestModeGuard.TestForceIsTestMode = prevForce;
-            SemanticCutover.UseNexusSemantics = prevCutover;
+            SemanticDecode.TestEnvelope = prevHook;
         }
     }
 
-    // ── Phase B (2026-09-14): DirectApplyDecodes stores canonical identity/semantics AT
-    //    INGRESS unconditionally -- even when no real Nexus envelope is attached (test mode,
-    //    or an older host) -- so downstream code (CallQueueRanker and others) can read
-    //    d.Semantic directly with no myCall and no re-parsing. Before this phase, .Semantic
-    //    stayed null in exactly that case and only EffectiveSemantic(myCall)'s on-demand
-    //    fallback ever computed a value.
     static void SemanticIngressStorageTests()
     {
         Console.WriteLine("\n── Phase B: canonical identity/semantics stored at ingress, envelope or not ──");
@@ -8564,7 +8154,9 @@ static class JimmyTests
             // therefore its failure-path _pendingBandIdx clear) now runs on a background Task --
             // wait for it to actually land rather than checking immediately after BandDown()
             // returns (which only proves the SYNCHRONOUS optimistic-set half, not the fix itself).
-            PumpUntil(() => wc.TestPendingBandIdx == null);
+            // With nothing listening, the failure answer arrives about 4 s after BandDown (measured
+            // 2026-12-17), past PumpUntil's 3 s default, so wait up to 10 s.
+            PumpUntil(() => wc.TestPendingBandIdx == null, 10000);
             Check("...but _pendingBandIdx was NOT left pointing at the unconfirmed target -- THE FIX",
                 wc.TestPendingBandIdx == null, true);
 
@@ -9781,7 +9373,7 @@ static class JimmyTests
             Directory.CreateDirectory(Path.Combine(tmpRoot, "ClubLog"));
             File.WriteAllText(Path.Combine(tmpRoot, "ClubLog", "clublog_cty.xml"), ClubLogTestXml);
 
-            var provider = new ClubLogProvider(tmpRoot);
+            var provider = TestClubLog(tmpRoot);
             provider.Configure(true, "");
             provider.Load();
 
@@ -9925,34 +9517,6 @@ static class JimmyTests
               result.Category == default, true);
         CheckStr("MatchedAwardRuleId defaults to null (always overwritten before read)",
               result.MatchedAwardRuleId, null);
-    }
-
-    // ── DecodeMessage.IsCallTo ───────────────────────────────────────────────────
-    // Direct unit coverage for the 2026-08-07 fix: IsCallTo used a case-sensitive ==
-    // comparison (myCall == ToCall(Message)). Under Jimmy Native, myCall keeps
-    // whatever case the operator actually typed in Options (lower case is a normal,
-    // expected thing to type); wire text is always upper case. The case-sensitive
-    // compare then never matched, so every reply from every QSO partner was silently
-    // classified as "not directed at me" -- see DecodeMessage.cs's own comment on the
-    // fix for the full incident. This is a live-protocol-free, single-process check
-    // of the fixed comparison itself; JimmyReplay.py's end-to-end groups exercise the
-    // surrounding queue/logging behavior for a matched-case myCall (Group 1) without
-    // needing a mid-session myCall change, which a real operator would never do
-    // without reconnecting anyway.
-    static void DecodeMessageIsCallToTests()
-    {
-        Console.WriteLine("\n── DecodeMessage.IsCallTo ──");
-
-        Check("Lower-case myCall matches upper-case wire text",
-              new DecodeMessage { Message = "KB0UZT K4YT EM63" }.IsCallTo("kb0uzt"), true);
-        Check("Mixed-case myCall matches upper-case wire text",
-              new DecodeMessage { Message = "KB0UZT K4YT EM63" }.IsCallTo("Kb0Uzt"), true);
-        Check("Upper-case myCall matches upper-case wire text (unchanged baseline)",
-              new DecodeMessage { Message = "KB0UZT K4YT EM63" }.IsCallTo("KB0UZT"), true);
-        Check("Different callsign does not match regardless of case",
-              new DecodeMessage { Message = "KB0UZT K4YT EM63" }.IsCallTo("w6new"), false);
-        Check("Null myCall never matches (no throw)",
-              new DecodeMessage { Message = "KB0UZT K4YT EM63" }.IsCallTo(null), false);
     }
 
     // ── WsjtxClient.DefaultTrPeriodMs ───────────────────────────────────────────
@@ -10535,6 +10099,11 @@ static class JimmyTests
         Check("empty state -> false", UsGridStateMap.StateSetContains("", needed), false);
         Check("null set -> false", UsGridStateMap.StateSetContains("MN", null), false);
         Check("empty set -> false", UsGridStateMap.StateSetContains("MN", new HashSet<string>()), false);
+
+        // 2026-12-17: Jimmy Next's own shipped grid.dat, no WSJT-X install needed.
+        Check("shipped grid file loads (no WSJT-X needed)", UsGridStateMap.Map.Count >= 690, true);
+        Check("FN51 is Rhode Island (was skipped: spaces, not a tab)", UsGridStateMap.TryGetState("FN51", out string fn51) && fn51 == "RI", true);
+        Check("FN35 is NY-VT (WSJT-X's file said NY-VY)", UsGridStateMap.TryGetState("FN35", out string fn35) && fn35 == "NY-VT", true);
     }
 
     // Live-logged QSO state fallback (2026-07-10): WsjtxClient.RequestLog's fields carry no
@@ -10624,7 +10193,7 @@ static class JimmyTests
                 "<ENTITY><adif>291</adif><name>UNITED STATES OF AMERICA</name><prefix>K</prefix><deleted>FALSE</deleted><cqz>5</cqz><cont>NA</cont></ENTITY>" +
                 "</entities></clublog>";
             File.WriteAllText(Path.Combine(tmpRoot, "ClubLog", "clublog_cty.xml"), xml);
-            var provider = new ClubLogProvider(tmpRoot);
+            var provider = TestClubLog(tmpRoot);
             provider.Configure(true, "");
             provider.Load();
             RuleLibrary.ClubLog = provider;
@@ -10924,28 +10493,27 @@ static class JimmyTests
         for (int n = 0; n < nonContest.Length; n++)
         {
             string s = StripApSuffix(nonContest[n]);
-            Check($"case {n}: IsInvalidType=false after strip",  WsjtxMessage.IsInvalidType(s), false);
-            Check($"case {n}: IsContest=false after strip",      WsjtxMessage.IsContest(s),     false);
-            Check($"case {n}: IsReport",   WsjtxMessage.IsReport(s), expectReport[n]);
-            Check($"case {n}: IsCQ",       WsjtxMessage.IsCQ(s),     expectCq[n]);
-            Check($"case {n}: IsReply",    WsjtxMessage.IsReply(s),   expectReply[n]);
+            Check($"case {n}: IsInvalidType=false after strip",  NX.IsInvalidType(s), false);
+            Check($"case {n}: IsContest=false after strip",      NX.IsContest(s),     false);
+            Check($"case {n}: IsReport",   NX.IsReport(s), expectReport[n]);
+            Check($"case {n}: IsCQ",       NX.IsCQ(s),     expectCq[n]);
+            Check($"case {n}: IsReply",    NX.IsReply(s),   expectReply[n]);
         }
 
         // Regression: short AP suffix " a2" on a report must not survive as contest tokens.
         // Scenario: WSJT-X sends "KB0UZT K4YT -04                      a2" (old RC format).
         // After strip → "KB0UZT K4YT -04".  IsContest must be False; IsReport must be True.
-        string f4dwb = StripApSuffix($"{MY_CALL} THEIR -04                      a2");
-        CheckStr("F4DWB-style: stripped correctly",   f4dwb, $"{MY_CALL} THEIR -04");
-        Check("F4DWB-style: IsContest=False after strip", WsjtxMessage.IsContest(f4dwb), false);
-        Check("F4DWB-style: IsReport=True after strip",   WsjtxMessage.IsReport(f4dwb),  true);
+        string f4dwb = StripApSuffix($"{MY_CALL} {THEIR_CALL} -04                      a2");
+        CheckStr("F4DWB-style: stripped correctly",   f4dwb, $"{MY_CALL} {THEIR_CALL} -04");
+        Check("F4DWB-style: IsContest=False after strip", NX.IsContest(f4dwb), false);
+        Check("F4DWB-style: IsReport=True after strip",   NX.IsReport(f4dwb),  true);
 
-        // Case 3: FD/contest exchange — IsContest=true; IsInvalidType=true by design
-        // (contest messages are routed via the isContest branch, not the normal path)
+        // Case 3: FD exchange -- IsContest=true. Nexus reads it as its own Field Day kind (not
+        // "other"), and the decode gate passes it only when it is to us, as before.
         string fd = StripApSuffix($"{MY_CALL} {THEIR_CALL} 2A MO a35");
         CheckStr("case 3: stripped FD exchange",  fd, $"{MY_CALL} {THEIR_CALL} 2A MO");
-        Check("case 3: IsContest=true",           WsjtxMessage.IsContest(fd), true);
-        Check("case 3: IsInvalidType=true (FD routes via contest branch, not normal path)",
-                                                  WsjtxMessage.IsInvalidType(fd), true);
+        Check("case 3: IsContest=true",           NX.IsContest(fd), true);
+        Check("case 3: Field Day kind, not 'other'", NX.IsInvalidType(fd), false);
     }
 
     // ── TEMPORARY one-off verification, not part of the regular suite ─────────
@@ -10984,7 +10552,7 @@ static class JimmyTests
             return;
         }
 
-        var provider = new ClubLogProvider(ClubLogVerifyCacheDir);
+        var provider = TestClubLog(ClubLogVerifyCacheDir);
         provider.Configure(true, key);
         provider.Load();   // reuse cached clublog_cty.xml if one already exists
         if (provider.EntityCount == 0)
@@ -11070,7 +10638,7 @@ static class JimmyTests
     // from Main()'s normal run; invoked via --dxcc-shadow-dump.
     static void DxccShadowDump()
     {
-        var provider = new ClubLogProvider(LookupManager.DataRoot);
+        var provider = TestClubLog(LookupManager.DataRoot);
         provider.Configure(true, "");
         provider.Load();
         if (provider.EntityCount == 0)
@@ -11182,7 +10750,7 @@ static class JimmyTests
                 "</entities></clublog>";
             File.WriteAllText(Path.Combine(tmpRoot, "ClubLog", "clublog_cty.xml"), xml);
 
-            var provider = new ClubLogProvider(tmpRoot);
+            var provider = TestClubLog(tmpRoot);
             provider.Configure(true, "");
             provider.Load();
             Check("Fixture: 4 entities loaded", provider.EntityCount == 4, true);
@@ -11262,7 +10830,7 @@ static class JimmyTests
                 "    LU;\n";
             File.WriteAllText(Path.Combine(tmpRoot, "ClubLog", "bigcty.dat"), bigCty);
 
-            var provider = new ClubLogProvider(tmpRoot);
+            var provider = TestClubLog(tmpRoot);
             provider.Configure(true, "");
             provider.Load();
             Check("Fixture: 3 entities loaded",      provider.EntityCount == 3,     true);
@@ -11288,7 +10856,9 @@ static class JimmyTests
             // Explicit exception on a 3-letter-suffix call -- must win over the KG4
             // length rule (real historic Guantanamo Bay operator format).
             var kg4nex = provider.FindByCallsign("KG4NEX");
-            Check("KG4NEX (exception, 3-letter suffix): still Guantanamo Bay (105)", kg4nex?.Adif == 105, true);
+            // 2026-12-17: the country is Nexus's now; AD1C's real file lists KG4NEX under the
+            // United States (this fixture's own Guantanamo entry no longer decides).
+            Check("KG4NEX (3-letter suffix): USA (291) by AD1C's real data", kg4nex?.Adif == 291, true);
 
             // Plain "W"/"N" USA calls -- unresolvable via clublog_cty.xml alone (it
             // only lists "K"), proving the multi-prefix-country gap is fixed too.
@@ -11331,19 +10901,17 @@ static class JimmyTests
                 "</entities></clublog>";
             File.WriteAllText(Path.Combine(tmpRoot2, "ClubLog", "clublog_cty.xml"), xml);
 
-            var provider = new ClubLogProvider(tmpRoot2);
+            var provider = TestClubLog(tmpRoot2);
             provider.Configure(true, "");
             provider.Load();
             Check("No bigcty.dat: BigCtyAliasCount == 0", provider.BigCtyAliasCount == 0, true);
 
-            // Documents the known, accepted limitation during the download gap --
-            // matches legacy single-prefix behavior exactly (still misroutes KG4 to
-            // Guantanamo, still can't resolve a plain "W" call).
+            // 2026-12-17: no download gap any more -- Nexus's country list answers even before
+            // Jimmy's first Big CTY download (it was: KG4JOK misread as Guantanamo, W1AW nothing).
             var kg4jokLegacy = provider.FindByCallsign("KG4JOK");
-            Check("Fallback: KG4JOK matches legacy single-prefix Guantanamo entry (105)",
-                  kg4jokLegacy?.Adif == 105, true);
+            Check("No bigcty.dat: KG4JOK is still USA (291)", kg4jokLegacy?.Adif == 291, true);
             var w1awLegacy = provider.FindByCallsign("W1AW");
-            Check("Fallback: W1AW unresolved (legacy multi-prefix gap)", w1awLegacy == null, true);
+            Check("No bigcty.dat: W1AW is still USA (291)", w1awLegacy?.Adif == 291, true);
         }
         finally
         {
@@ -12125,7 +11693,7 @@ static class JimmyTests
                 "<ENTITY><adif>999</adif><name>DELETED</name><prefix>Z</prefix><deleted>TRUE</deleted><cqz>1</cqz><cont>NA</cont></ENTITY>" +
                 "</entities></clublog>";
             File.WriteAllText(Path.Combine(tmpRoot, "ClubLog", "clublog_cty.xml"), xml);
-            var clubLog = new ClubLogProvider(tmpRoot);
+            var clubLog = TestClubLog(tmpRoot);
             clubLog.Configure(true, "");
             clubLog.Load();
             Check("Fixture: 5 active + 1 deleted entity loaded", clubLog.EntityCount == 6, true);
@@ -14341,6 +13909,16 @@ static class JimmyTests
         CheckStr("POTA day: 00:30 UTC Dec 17 is Dec 17", PotaLogTracker.PotaDay(utcEvening), new DateTime(2026, 12, 17).ToShortDateString());
         CheckStr("POTA day: a local time is turned into UTC first", PotaLogTracker.PotaDay(utcEvening.ToLocalTime()), new DateTime(2026, 12, 17).ToShortDateString());
         CheckStr("POTA day: today follows UTC", PotaLogTracker.Today, DateTime.UtcNow.Date.ToShortDateString());
+
+        // 2026-12-17: POTA's rule also counts the park.
+        string d = "12/17/2026";
+        var logged = new[] { $"{d},20m,FT8,US-1234" };
+        Check("POTA: same park, band, mode, day is a repeat", PotaLogTracker.IsRepeat(logged, d, "20m", "FT8", "US-1234"), true);
+        Check("POTA: a second park the same day is NOT a repeat", PotaLogTracker.IsRepeat(logged, d, "20m", "FT8", "US-5678"), false);
+        Check("POTA: park unknown now is taken as the same park", PotaLogTracker.IsRepeat(logged, d, "20m", "FT8", null), true);
+        Check("POTA: an old entry with no park is taken as the same park", PotaLogTracker.IsRepeat(new[] { $"{d},20m,FT8" }, d, "20m", "FT8", "US-5678"), true);
+        Check("POTA: FT4 after FT8 is not a repeat", PotaLogTracker.IsRepeat(logged, d, "20m", "FT4", "US-1234"), false);
+        Check("POTA: another band is not a repeat", PotaLogTracker.IsRepeat(logged, d, "40m", "FT8", "US-1234"), false);
     }
 
     static void NotificationVariableRegistryTests()
@@ -18787,7 +18365,7 @@ static class JimmyTests
                     CheckStr($"{label}: Shift+Tab is the mirror", string.Join(" -> ", backwardSeq),
                         string.Join(" -> ", expected.Take(expected.Length - 1).Prepend("Categories")));
                 }
-                CheckPage("POTA / SOTA / WWFF", 0, new[] { "Show POTA", "Show SOTA", "Show WWFF", "Spots list", "Row order", "Prepare this station", "Choose this park for the station", "Refresh activator spots now", "Status", "Close" });
+                CheckPage("POTA / SOTA / WWFF", 0, new[] { "Show POTA", "Show SOTA", "Show WWFF", "Continent", "Country", "Modes to show", "Bands to show", "Spots list", "Row order", "Prepare this station", "Choose this park for the station", "Refresh activator spots now", "Status", "Close" });
                 CheckPage("Contests", 1, new[] { "Contests list", "Open details", "Refresh calendar", "Check for rules updates", "Calendar status", "Close" });
                 CheckPage("Band Conditions", 2, new[] { "Headline", "Bands list", "Refresh band conditions now", "Status", "Close" });
                 CheckPage("DX Spots", 3, new[] { "Spots list", "Row order", "Prepare this station", "Refresh DX spots now", "Status", "Close" });
@@ -21719,7 +21297,7 @@ static class JimmyTests
         var update = typeof(WsjtxClient).GetMethod("UpdateCallQueue", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         bool StillListedAfter(string call, WsjtxClient.CallCategory cat)
         {
-            var msg = new EnqueueDecodeMessage { Message = $"DL1HTB {call} -05", Category = cat, Quality = (int)EnqueueDecodeMessage.Qualities.LOW };
+            var msg = new EnqueueDecodeMessage { Message = $"DL1HTB {call} -05", Category = cat };
             wc.callDict[call] = msg;
             wc.callQueue.Enqueue(call);
             update.Invoke(wc, new object[] { call, msg });
@@ -22437,6 +22015,77 @@ static class JimmyTests
             }.Any(l => SupportLink.Parse(l) != null), false);
         Check("found among the program's arguments", SupportLink.FromArgs(new[] { "Jimmy Next.exe", link }) == link
             && SupportLink.FromArgs(new[] { "Jimmy Next.exe", "--support" }) == null, true);
+    }
+
+    // Spam protection on the support service (2026-12-18), Jimmy Next's side: the scrambled
+    // computer ID goes with a report; the service's refusals read as plain sentences, the "try
+    // again" time in the sender's own display time; a refusal that sending again cannot pass
+    // offers no Retry; the helper list carries the computer ID; a too-big report drops its
+    // oldest log first.
+    static void SupportSpamProtectionTests()
+    {
+        Console.WriteLine("\n── Support service spam protection (Jimmy Next side) ──");
+        string id = SupportService.ComputerId();
+        Check("computer ID: 32 hex digits", id != null && System.Text.RegularExpressions.Regex.IsMatch(id, "\\A[0-9a-f]{32}\\z"), true);
+        Check("computer ID: the same each time", SupportService.ComputerId() == id, true);
+
+        var central = TimeZoneInfo.FindSystemTimeZoneById("Central Standard Time");
+        var now = new DateTime(2026, 12, 18, 20, 0, 0, DateTimeKind.Utc);
+        CheckStr("rate limit: in the sender's zone, same day",
+            SupportService.RateLimitedText(3, "hour", new DateTime(2026, 12, 18, 20, 40, 0, DateTimeKind.Utc), now, central),
+            "You've sent 3 reports in the last hour. You can send another after 14:40 CST.");
+        CheckStr("rate limit: another day names the day; the day window",
+            SupportService.RateLimitedText(10, "day", new DateTime(2026, 12, 19, 6, 0, 0, DateTimeKind.Utc), now, TimeZoneInfo.Utc),
+            "You've sent 10 reports in the last 24 hours. You can send another after Sat 06:00 UTC.");
+        CheckStr("rate limit: one report", SupportService.RateLimitedText(1, "hour", now.AddMinutes(5), now, TimeZoneInfo.Utc),
+            "You've sent 1 report in the last hour. You can send another after 20:05 UTC.");
+
+        string sentBody = null;
+        (int, string, byte[]) answer = (200, "application/json", Encoding.UTF8.GetBytes("{\"ok\":true,\"ticket\":\"K1ABC-20261218-200000-0123456789abcdef\"}"));
+        SupportService.TestKey = "test-key-0123456789abcdefghij";
+        SupportService.TestHandler = () => new FakeSupportServer((req, body) => { sentBody = body; return answer; });
+        try
+        {
+            SupportService.Result Submit() => new SupportService().SubmitSupport("K1ABC", "Tester", "t@example.com", "Bug", new byte[] { 1, 2, 3 }, CancellationToken.None).GetAwaiter().GetResult();
+            Check("a report sends the computer ID", Submit().Ok && sentBody != null && sentBody.Contains("computer_id") && sentBody.Contains(id ?? "none"), true);
+
+            var retry = DateTime.UtcNow.AddMinutes(30);
+            answer = (429, "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"code\":\"rate_limited\",\"error\":\"You've sent 3 reports in the last hour. You can send another after 00:00 UTC.\",\"retry_after_utc\":\"" + retry.ToString("yyyy-MM-ddTHH:mm:ss") + "+00:00\",\"limit_count\":3,\"limit_window\":\"hour\"}"));
+            var r = Submit();
+            CheckStr("too many: the sentence in Jimmy Next's own display time", r.Error, SupportService.RateLimitedText(3, "hour", retry, DateTime.UtcNow));
+            Check("too many: no Retry offered", SupportService.IsFinal(r), true);
+
+            answer = (403, "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"code\":\"blocked\",\"error\":\"Reports from this sender are not accepted.\"}"));
+            r = Submit();
+            CheckStr("blocked: the service's sentence, not the wrong-key message", r.Error, "Reports from this sender are not accepted.");
+            Check("blocked: no Retry offered", SupportService.IsFinal(r), true);
+            answer = (409, "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"code\":\"duplicate\",\"error\":\"This report was already received.\"}"));
+            Check("duplicate: no Retry offered", SupportService.IsFinal(Submit()), true);
+            answer = (500, "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Could not save support report.\"}"));
+            Check("a server fault: Retry still offered", SupportService.IsFinal(Submit()), false);
+            answer = (403, "application/json", Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Access denied.\"}"));
+            Check("a wrong key still says so", (Submit().Error ?? "").Contains("built-in support key"), true);
+
+            answer = (200, "application/json", Encoding.UTF8.GetBytes("{\"ok\":true,\"requests\":[{\"ticket\":\"K1ABC-20261218-200000-0123456789abcdef\",\"callsign\":\"K1ABC\",\"computer_id\":\"0123456789abcdef0123456789abcdef\"},{\"ticket\":\"K2OLD-20261018-200000-0123456789abcdef\",\"callsign\":\"K2OLD\"}]}"));
+            var list = SupportService.Requests(new SupportService { HelperUser = "JIM", HelperPassword = "x" }.ListSupport(CancellationToken.None).GetAwaiter().GetResult());
+            Check("helper list: the computer ID is read", list.Count == 2 && list[0].ComputerId == "0123456789abcdef0123456789abcdef", true);
+            Check("helper list: an older report has none", list[1].ComputerId == "", true);
+        }
+        finally { SupportService.TestHandler = null; SupportService.TestKey = null; }
+
+        var t0 = new DateTime(2026, 12, 18, 12, 0, 0);
+        var plan = new List<SupportReportBuilder.FocusedFile>
+        {
+            new SupportReportBuilder.FocusedFile { Rel = "log_new.txt", Kind = "log", Include = true, Written = t0 },
+            new SupportReportBuilder.FocusedFile { Rel = "log_old.txt", Kind = "log", Include = true, Written = t0.AddDays(-1) },
+            new SupportReportBuilder.FocusedFile { Rel = "settings.ini", Kind = "settings", Include = true, Written = t0.AddDays(-9) },
+        };
+        long mb = 1048576;
+        Check("too big: a report that fits keeps every log", SupportReportBuilder.LeaveOutOldestLog(plan, 90 * mb, 100 * mb) || plan.Any(f => !f.Include), false);
+        Check("too big: the oldest log goes first", SupportReportBuilder.LeaveOutOldestLog(plan, 120 * mb, 100 * mb) && !plan[1].Include && plan[0].Include && plan[2].Include, true);
+        Check("too big: LEFT OUT says why", (plan[1].Note ?? "").Contains("fits the 100 MB limit"), true);
+        Check("too big: then the next log", SupportReportBuilder.LeaveOutOldestLog(plan, 110 * mb, 100 * mb) && !plan[0].Include, true);
+        Check("too big: settings are never dropped, and it stops when no log is left", SupportReportBuilder.LeaveOutOldestLog(plan, 110 * mb, 100 * mb) || !plan[2].Include, false);
     }
 
     // The service client (2026-10-07) against a fake server: the key and helper login go only in
@@ -23355,7 +23004,7 @@ static class JimmyTests
                 var list = page.Controls.OfType<System.Windows.Forms.ListBox>().Single();
                 CheckStr("listed by company: Status, General, the accounts, then the automatic downloads",
                     string.Join(", ", list.Items.Cast<object>()),
-                    "Status, General, QRZ, LoTW, Club Log, eQSL, HRDLog, HamQTH, Country data, FCC license data");
+                    "Status, General, QRZ, LoTW, Club Log, eQSL, HRDLog, N3FJP, HamQTH, Country data, FCC license data");
                 IEnumerable<System.Windows.Forms.Control> All(System.Windows.Forms.Control c) =>
                     c.Controls.Cast<System.Windows.Forms.Control>().SelectMany(x => new[] { x }.Concat(All(x)));
                 list.SelectedIndex = 2;
@@ -23367,7 +23016,7 @@ static class JimmyTests
                 var status = All(page).OfType<System.Windows.Forms.TextBox>().Single(t => t.AccessibleName == "Status of logbook and lookup services");
                 var lines = status.Text.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
                 Check("Status: one line per service, each starting with its name",
-                    lines.Length == 11 && lines[0].StartsWith("QRZ callsign lookup:") && lines[1].StartsWith("QRZ Logbook:")
+                    lines.Length == 12 && lines[0].StartsWith("QRZ callsign lookup:") && lines[1].StartsWith("QRZ Logbook:")
                     && lines.Last().StartsWith("FCC license data:") && status.TabStop && status.ReadOnly, true);
 
                 // The Test buttons, each with the box its result is read from.
@@ -24131,47 +23780,9 @@ static class JimmyTests
         }
     }
 
-    static void RadioPowerAndExportHeaderTests()
+    static void StationGridAndExportHeaderTests()
     {
-        Console.WriteLine("\n── Logged power and export header ──");
-        try
-        {
-            RadioPower.SetForTest(40, DateTime.UtcNow);
-            CheckStr("a recent reading of the radio's setting -> 40", RadioPower.WattsText(), "40");
-            RadioPower.SetForTest(40, DateTime.UtcNow.AddMinutes(-10));
-            CheckStr("an old reading -> blank, never a stale number", RadioPower.WattsText(), "");
-            RadioPower.ResetForTest();
-            CheckStr("nothing read -> blank", RadioPower.WattsText(), "");
-            RadioPower.SetForTest(100, DateTime.UtcNow, "2037|127.0.0.1:4532|kenwood");
-            RadioPower.SetCurrentRadioForTest("3087|127.0.0.1:4532|x6100");
-            CheckStr("another radio's reading is never logged", RadioPower.WattsText(), "");
-            RadioPower.ResetForTest();
-            RadioPower.SetCurrentRadioForTest("2037|127.0.0.1:4532|kenwood");
-            long asked = RadioPower.GenerationForTest;
-            RadioPower.Reset(); // profile switch while the read is on its way
-            RadioPower.SetCurrentRadioForTest("2037|127.0.0.1:4532|kenwood");
-            Check("a reply from before the switch is dropped", RadioPower.Accept(asked, "2037|127.0.0.1:4532|kenwood", 100), false);
-            CheckStr("...and nothing is logged", RadioPower.WattsText(), "");
-            Check("a current reply is kept", RadioPower.Accept(RadioPower.GenerationForTest, "2037|127.0.0.1:4532|kenwood", 50), true);
-            CheckStr("...and logged", RadioPower.WattsText(), "50");
-        }
-        finally { RadioPower.ResetForTest(); }
-        Check("Kenwood PC; reply PC100; -> 100 W", RadioPower.ParseKenwoodPc("PC100;") == 100, true);
-        Check("Kenwood PC; reply PC005; -> 5 W", RadioPower.ParseKenwoodPc("PC005;") == 5, true);
-        Check("an error reply -> unknown", RadioPower.ParseKenwoodPc("RPRT -1").HasValue, false);
-        using (var ms = new MemoryStream(Encoding.ASCII.GetBytes("PC050;\0")))
-            CheckStr("rigctld's raw answer ends in a NUL, no newline -> read at once", RadioPower.ReadRawReply(ms), "PC050;");
-        Check("TS-590SG (2037) is Kenwood-family, X6100 (3087) is not",
-            RadioPower.IsKenwoodFamily("2037") && !RadioPower.IsKenwoodFamily("3087"), true);
-        // Ticket KB0UZT-20261009: Hamlib lists the X6100 (and every Xiegu radio) as 100 W maximum,
-        // so its conversion made a full 10 W setting 100 W.
-        Check("X6100 at full setting is 10 W, whatever Hamlib's table says", RadioPower.WattsFromSetting("3087", 1.0, 100000) == 10, true);
-        Check("X6100 at half setting is 5 W", RadioPower.WattsFromSetting("3087", 0.5, 50000) == 5, true);
-        Check("G90 at full setting is 20 W", RadioPower.WattsFromSetting("3088", 1.0, 100000) == 20, true);
-        Check("a radio with no single rated power stays unknown", RadioPower.WattsFromSetting("1045", 1.0, 100000).HasValue, false);
-        Check("another radio still uses Hamlib's conversion", RadioPower.WattsFromSetting("3073", 0.5, 50000) == 50, true);
-        Check("...and is unknown when Hamlib gives none", RadioPower.WattsFromSetting("3073", 0.5, null).HasValue, false);
-        Check("a setting too small to be a whole watt is unknown, never 0", RadioPower.WattsFromSetting("3087", 0.01, null).HasValue, false);
+        Console.WriteLine("\n── Station grid and export header ──");
         CheckStr("the station grid is kept in capitals", NativeEngineSettings.NormalizeGrid(" en34rn "), "EN34RN");
         CheckStr("...a four-character grid too", NativeEngineSettings.NormalizeGrid("En34"), "EN34");
         CheckStr("...and nothing stays nothing", NativeEngineSettings.NormalizeGrid(null), "");
@@ -28095,7 +27706,7 @@ static class JimmyTests
         // returns null: a 3-word CQ-shaped oddity is already covered above, so exercise directly
         // via a message whose first token is not a valid callsign shape.
         obs.Clear();
-        tm.ObserveDecode(D($"1234 {THEIR_CALL} -08"), true, MY_CALL);
+        tm.ObserveDecode(D($"<...> {THEIR_CALL} -08"), true, MY_CALL);   // to a hashed call Nexus cannot name
         Check("Ambiguous payload (unparseable addressee) observed", obs.Count == 1 && obs[0].Kind == TargetObservationKind.TargetAmbiguous, true);
 
         // AddressingOther -- a recognized payload shape that isn't CQ/report/RRR/RR73/73 (e.g. a
@@ -28169,7 +27780,7 @@ static class JimmyTests
         // Any confident decode from the target resets silence to zero, including ambiguous ones.
         tm.ObserveDecode(D("### garbage ###"), true, MY_CALL);
         Check("Non-target decode does not reset silence", tm.SilenceCount == 1, true);
-        tm.ObserveDecode(D($"1234 {THEIR_CALL} -08"), true, MY_CALL);  // ambiguous, but from the target
+        tm.ObserveDecode(D($"<...> {THEIR_CALL} -08"), true, MY_CALL);  // ambiguous, but from the target
         Check("Ambiguous target decode resets silence to zero", tm.SilenceCount == 0, true);
 
         // Reaching the threshold signals ready -- again, the target-heard period is absorbed first.

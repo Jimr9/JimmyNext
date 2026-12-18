@@ -936,18 +936,6 @@ namespace WSJTX_Controller
                 // ClassificationEngine-computed path). Set useClassificationEngine=False by
                 // hand-editing the .ini file only if a real-world edge case surfaces.
                 if (iniFile.KeyExists("useClassificationEngine")) ClassificationCutover.UseClassificationEngine = iniFile.Read("useClassificationEngine") != "False";
-                // TEMPORARY developer diagnostic (Classification/ClassificationParityLogger.cs) --
-                // intentionally undocumented/not exposed in OptionsDlg; default false (disabled).
-                // Set logClassificationParityMismatches=True by hand-editing the .ini file only
-                // to collect field-verification evidence for Stage A6; remove once confirmed.
-                if (iniFile.KeyExists("logClassificationParityMismatches")) ClassificationParityLogger.Enabled = iniFile.Read("logClassificationParityMismatches") == "True";
-                // Nexus modernization Stage 5+ semantic-migration valves (Semantic/*) --
-                // intentionally undocumented/not exposed in OptionsDlg. useNexusSemantics
-                // defaults FALSE (Stage 5 only shadow-compares; Stage 6+ flips it per family).
-                // logSemanticParityMismatches defaults FALSE -- set True by hand-editing the
-                // .ini to collect field-verification evidence; remove once field-proven.
-                if (iniFile.KeyExists("useNexusSemantics")) SemanticCutover.UseNexusSemantics = iniFile.Read("useNexusSemantics") == "True";
-                if (iniFile.KeyExists("logSemanticParityMismatches")) SemanticParityLogger.Enabled = iniFile.Read("logSemanticParityMismatches") == "True";
                 NativeEngine.LoadFromIni(iniFile);
                 Station.LoadFromIni(iniFile);
                 Radio.LoadFromIni(iniFile);
@@ -3567,7 +3555,6 @@ namespace WSJTX_Controller
             StopAllTimers(this);
             Wording.Changed -= ApplyWordingToScreen;
             wsjtxClient?.StopTimersForClose();
-            RadioPower.Reset(); // the next window's radio is read afresh
         }
 
         // Every System.Windows.Forms.Timer field of this object, found by type so a timer added
@@ -4388,11 +4375,20 @@ namespace WSJTX_Controller
         internal List<(string Tag, string Value)> OurLocationNow()
         {
             var f = new List<(string, string)>();
-            string state = StationSettings.NormalizeQthState(Station?.QthState);
-            string county = (Station?.County ?? "").Trim();
-            if (state.Length > 0) f.Add(("MY_STATE", state));
-            if (state.Length > 0 && county.Length > 0) f.Add(("MY_CNTY", $"{state},{county}"));
             string myCall = (wsjtxClient?.myCall ?? "").Trim().ToUpperInvariant();
+            // MY_STATE / MY_CNTY by Nexus's own rule (2026-12-17, #651): in the US and Canada only
+            // a state or province code, the county only behind it; elsewhere as typed. Nothing
+            // when the engine cannot answer -- it keeps the log, so no contact is written then.
+            string state = "";
+            if (new ExternalDataClient().OwnLocation(myCall, StationSettings.NormalizeQthState(Station?.QthState),
+                    (Station?.County ?? "").Trim(), out string myState, out string myCnty, out string locErr))
+            {
+                state = myState ?? "";
+                if (state.Length > 0) f.Add(("MY_STATE", state));
+                if (!string.IsNullOrEmpty(myCnty)) f.Add(("MY_CNTY", myCnty));
+            }
+            else
+                wsjtxClient?.DebugOutput($"{DateTime.UtcNow:HH:mm:ss} our state and county not set: {locErr}");
             int dxcc = 0; string country = "", cont = "";
             if (myCall.Length > 0) AdifImporter.FillEntityGaps(myCall, ref dxcc, ref country, ref cont);
             if (dxcc > 0) f.Add(("MY_DXCC", dxcc.ToString(System.Globalization.CultureInfo.InvariantCulture)));
@@ -6425,7 +6421,10 @@ namespace WSJTX_Controller
 
         private void LogEarlyHelpLabel_Click(object sender, EventArgs e)
         {
-            ShowHelp($"To maximize the chance of completed QSOs, consider 'early logging':" +
+            // 2026-12-17 (KC1QXL, KF4CCG): testers read "early" as "before my own 73"; say first what
+            // the option never changes.
+            ShowHelp($"A contact is always logged as soon as the other station sends RR73 or 73, and your own 73 still goes out after that. This option only decides whether an RRR is enough to log." +
+                $"{nl}{nl}To maximize the chance of completed QSOs, consider 'early logging':" +
                 $"{nl}{nl}" +
                 $"The defining requirement for any QSO is the exchange of call signs and signal reports." +
                 $"{nl}Once either party sends an 'RRR' message (and reports have been exchanged), those requirements have been met... a '73' is not necessary for logging the QSO." +

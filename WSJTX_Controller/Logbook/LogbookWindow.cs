@@ -1034,8 +1034,17 @@ namespace WSJTX_Controller
             _editLv.AccessibleName = "Contacts found";
             _editLv.SelectedIndexChanged += (s, e) => UpdateEditLogButtons();
             // Enter or Space on one contact opens it (read only until "Allow editing"), like Open.
+            // Control+A selects every contact in the list (2026-12-18).
             _editLv.KeyDown += (s, e) =>
             {
+                if (e.Control && !e.Alt && e.KeyCode == Keys.A)
+                {
+                    e.SuppressKeyPress = e.Handled = true;
+                    _editLv.BeginUpdate();
+                    try { foreach (ListViewItem it in _editLv.Items) it.Selected = true; }
+                    finally { _editLv.EndUpdate(); }
+                    return;
+                }
                 if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && !e.Control && !e.Alt && _editLv.SelectedItems.Count == 1)
                 {
                     e.SuppressKeyPress = true;
@@ -1430,7 +1439,25 @@ namespace WSJTX_Controller
         private void ExportSelectedBtn_Click(object sender, EventArgs e)
         {
             if (_db == null || _editLv.SelectedItems.Count == 0) return;
-            ExportAdif(SelectedEditIds());
+            var ids = SelectedEditIds();
+            // Everything shown is selected but the search found more (the list shows only the
+            // newest): ask which is meant, as Bulk Edit does (2026-12-18).
+            if (_editFoundIds.Count > _editLv.Items.Count && ids.Count == _editLv.Items.Count)
+            {
+                var all = new TaskDialogButton($"All {_editFoundIds.Count:N0}");
+                var shown = new TaskDialogButton($"Only these {ids.Count:N0}");
+                var chosen = TaskDialog.ShowDialog(this, new TaskDialogPage
+                {
+                    Caption = "Export",
+                    Heading = $"Export all {_editFoundIds.Count:N0} contacts found?",
+                    Text = $"The list shows only the newest {ids.Count:N0}.",
+                    Buttons = { all, shown, TaskDialogButton.Cancel },
+                    DefaultButton = all,
+                });
+                if (chosen == all) ids = _editFoundIds.ToList();
+                else if (chosen != shown) return;
+            }
+            ExportAdif(ids);
         }
 
         // ids == null exports every QSO in the database (used by the Sync tab's
@@ -1440,11 +1467,16 @@ namespace WSJTX_Controller
             if (_db == null) return;
 
             List<string> sources;
-            using (var sourceDlg = new ExportSourceFilterDlg())
+            NexusLogbookService.ExportKind kind;
+            Enum.TryParse(_ini?.Read("logExportKind"), out NexusLogbookService.ExportKind lastKind);
+            using (var sourceDlg = new ExportSourceFilterDlg(lastKind))
             {
                 if (sourceDlg.ShowDialog(this) != DialogResult.OK) return;
                 sources = sourceDlg.SelectedSources;
+                kind = sourceDlg.Kind;
             }
+            try { _ini?.Write("logExportKind", kind.ToString()); } catch { }
+            bool csv = kind == NexusLogbookService.ExportKind.Spreadsheet;
 
             // Handoff 33: the logbook in use is named in the title and the file name, so an event
             // log is not mistaken for the personal one.
@@ -1452,19 +1484,19 @@ namespace WSJTX_Controller
             string stem = book.Id.Length == 0 ? "jimmy_export" : new string(book.Name.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray()) + "_export";
             using (var dlg = new SaveFileDialog
             {
-                Title    = $"Export ADIF File, {book.Name}",
-                Filter   = "ADIF files (*.adi)|*.adi|All files (*.*)|*.*",
-                FileName = $"{stem}_{DateTime.Now:yyyyMMdd_HHmmss}.adi",
+                Title    = csv ? $"Export Spreadsheet, {book.Name}" : $"Export ADIF File, {book.Name}",
+                Filter   = csv ? "Spreadsheet files (*.csv)|*.csv|All files (*.*)|*.*" : "ADIF files (*.adi)|*.adi|All files (*.*)|*.*",
+                FileName = $"{stem}{(kind == NexusLogbookService.ExportKind.Standard ? "_standard" : "")}_{DateTime.Now:yyyyMMdd_HHmmss}.{(csv ? "csv" : "adi")}",
             })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
                     // Nexus's own exporter writes the records.
-                    var (written, note) = ((NexusLogbookService)_db).ExportAdif(ids, sources, dlg.FileName);
+                    var (written, note) = ((NexusLogbookService)_db).ExportAdif(ids, sources, dlg.FileName, kind);
                     // What went into the file, read back from it: how many, the UTC range and the
                     // station call(s). Exporting never marks anything as uploaded.
-                    string summary = ExportSummary(dlg.FileName);
+                    string summary = csv ? "" : ExportSummary(dlg.FileName);
                     SetStatus($"Exported {written:N0} QSO(s) from {book.Name}{(summary.Length > 0 ? ", " + summary : "")}, to {dlg.FileName}." + (note != null ? " " + note : ""));
                 }
                 catch (Exception ex) { SetStatus("Export error: " + ex.Message); }

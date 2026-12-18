@@ -3719,7 +3719,7 @@ namespace WSJTX_Controller
             int dxcc = 0; string country = "", cont = "";
             if (call.Length > 0) AdifImporter.FillEntityGaps(call.ToUpperInvariant(), ref dxcc, ref country, ref cont);
             if (dxcc != 291 && dxcc != 6 && dxcc != 110 && dxcc != 1) return true;
-            if (MessageBox.Show(this, $"{typed.ToUpperInvariant()} is not a state or province. LoTW needs its two-letter code, such as KY; a county goes in the County box.\n\nSave it anyway?",
+            if (MessageBox.Show(this, $"{typed.ToUpperInvariant()} is not a state or province. LoTW needs its two-letter code, such as KY; a county goes in the County box. If you save it anyway, it will not go on your contacts.\n\nSave it anyway?",
                     "State/Province", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes) return true;
             for (Control p = _stationQthStateTextBox; p != null; p = p.Parent)
             {
@@ -5665,10 +5665,6 @@ namespace WSJTX_Controller
             if (_radioBaudRateTextBox != null) _radioBaudRateTextBox.Enabled = !external;
         }
 
-        // Applies the fields above to a throwaway RigctldClient, launching the bundled copy
-        // (or connecting to the external one) exactly as SaveRadioTab would, then asks for the
-        // frequency once. If the engine's own rigctld already answers on the port, that is the
-        // PASS and nothing is launched, so a test never disturbs a working session.
         // Sets the test-result label's text AND fires the MSAA NameChanged notification --
         // JAWS/NVDA do not announce a plain Label.Text change on an unfocused control, so
         // without this the result was only ever visible to sighted users (confirmed live,
@@ -5696,51 +5692,20 @@ namespace WSJTX_Controller
         // A modal MessageBox always steals focus and is always announced by JAWS/NVDA, so it is
         // the result path that cannot be missed; the label is kept too for sighted users glancing
         // at the dialog.
-        private void RadioTestButton_Click(object sender, EventArgs e)
+        // Nexus's own Test CAT through the engine (2026-12-17): the engine's radio loop re-probes the
+        // radio with the saved settings and says what it found, as the Nexus desktop does. It
+        // replaces a separate rigctld test that only asked whether a port answered.
+        private async void RadioTestButton_Click(object sender, EventArgs e)
         {
             SetRadioTestResult("Testing...");
-            bool external = _radioUseExternalCheckBox.Checked;
-            string host = external ? _radioHostTextBox.Text.Trim() : "127.0.0.1";
-            int.TryParse(_radioPortTextBox.Text.Trim(), out int port);
-            if (port <= 0) port = 4532;
-
-            string resultText;
-            bool ok;
-            using (var test = new RigctldClient(host, port))
-            {
-                // Try whatever's already listening first -- e.g. the engine host's own rigctld,
-                // if a session happens to already be running -- before ever trying to launch a
-                // second one on the same port, which would just fail with a misleading "port
-                // already in use" error rather than the real PASS this should report.
-                bool alreadyAnswering = test.WaitUntilReady(500);
-
-                if (!alreadyAnswering && !external)
-                {
-                    if (!test.LaunchBundled(ExtractRigModelId(_radioRigModelCombo.Text.Trim()), _radioComPortTextBox.Text.Trim(), _radioBaudRateTextBox.Text.Trim()))
-                    {
-                        resultText = "FAIL: " + test.LastError;
-                        ok = false;
-                        SetRadioTestResult(resultText);
-                        System.Windows.Forms.MessageBox.Show(this, resultText, "Radio Test Result",
-                            System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Error);
-                        return;
-                    }
-                }
-
-                // A plain frequency query -- deliberately never "l RFPOWER"/"l SWR"/"l STRENGTH"
-                // here (which is what this used to do, via PollOnce()). This button only ever
-                // reports PASS/FAIL, never the actual meter values, so there was nothing to gain
-                // from those level queries -- and on a Kenwood rig, an RFPOWER read on a
-                // freshly-spawned rigctld can trip Hamlib bug #1595's destructive calibration
-                // sweep, dropping the operator's actual transmit power to 5W. A read must never
-                // be able to change anything on the radio.
-                ok = alreadyAnswering || test.WaitUntilReady(3000);
-                resultText = ok ? "PASS -- rigctld answered." : "FAIL: " + (test.LastError ?? "no response");
-                SetRadioTestResult(resultText);
-
-                if (!alreadyAnswering && !external) test.StopBundled();
-            }
-
+            _radioTestButton.Enabled = false;
+            bool ok = false; string detail = null, error = null;
+            await System.Threading.Tasks.Task.Run(() => ok = new ExternalDataClient().TestCat(out detail, out error));
+            if (IsDisposed) return;
+            _radioTestButton.Enabled = true;
+            string resultText = error != null ? "FAIL: " + error
+                              : (ok ? "PASS" : "FAIL") + (string.IsNullOrWhiteSpace(detail) ? "" : ": " + detail.Trim());
+            SetRadioTestResult(resultText);
             System.Windows.Forms.MessageBox.Show(this, resultText, "Radio Test Result",
                 System.Windows.Forms.MessageBoxButtons.OK,
                 ok ? System.Windows.Forms.MessageBoxIcon.Information : System.Windows.Forms.MessageBoxIcon.Error);
@@ -6362,7 +6327,7 @@ namespace WSJTX_Controller
             ReparentTo(ctrl.skipGridCheckBox,   rcvTransmitGroupBox, new Point(10, 40));
             ReparentTo(ctrl.useRR73CheckBox,    rcvTransmitGroupBox, new Point(110, 40));
             ReparentTo(ctrl.logEarlyCheckBox,   rcvTransmitGroupBox, new Point(10, 62));
-            ReparentTo(ctrl.LogEarlyHelpLabel,  rcvTransmitGroupBox, new Point(140, 64));
+            ReparentTo(ctrl.LogEarlyHelpLabel,  rcvTransmitGroupBox, new Point(190, 64));
             ReparentTo(ctrl.optimizeCheckBox,   rcvTransmitGroupBox, new Point(10, 84));
             ReparentTo(ctrl.limitLabel,         rcvTransmitGroupBox, new Point(10, 108));
             ReparentTo(ctrl.timeoutNumUpDown,   rcvTransmitGroupBox, new Point(57, 105));
@@ -8054,6 +8019,15 @@ namespace WSJTX_Controller
                 new ExternalDataClient().DownloadEqsl(user, pass, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out string error);
                 return error == null ? "Signed in to eQSL." : "Could not sign in to eQSL: " + error;
             });
+            AddTestRow(_svcClubLog, "Test sign-in", "Test the Club Log sign-in", "Club Log sign-in test result", font, () =>
+            {
+                string email = _clubLogUploadEmailTb.Text.Trim(), pass = _clubLogUploadPasswordTb.Text,
+                       call = _clubLogUploadCallsignTb.Text.Trim().ToUpperInvariant();
+                if (email.Length == 0 || pass.Length == 0 || call.Length == 0)
+                    return "Enter your Club Log email, Application Password and callsign first.";
+                new ExternalDataClient().TestClubLog(email, pass, call, ClubLogAppKey.Resolve(), out string error);
+                return error == null ? "Signed in to Club Log." : "Could not sign in to Club Log: " + error;
+            });
             AddTestRow(_svcN3fjp, "Test N3FJP", "Test the N3FJP connection", "N3FJP test result", font, () =>
             {
                 string host = _n3fjpHostTb.Text.Trim();
@@ -9303,11 +9277,13 @@ namespace WSJTX_Controller
             if (!string.IsNullOrEmpty(apiKey))
             {
                 if (!IsDisposed) _qrzStatusLbl.Text = "Testing login… Testing Logbook API key…";
-                var qrzLogbookClient = new QrzLogbookClient();
-                bool keyOk = await qrzLogbookClient.TestApiKeyAsync(apiKey);
+                // Nexus's own STATUS check through the engine (2026-12-17), as the Test key button.
+                string keyError = null;
+                bool keyOk = await System.Threading.Tasks.Task.Run(() =>
+                    new ExternalDataClient().TestQrzLogbook(apiKey, out _, out _, out keyError));
                 keyResult = keyOk
                     ? "Logbook API key valid."
-                    : $"Logbook API key error: {qrzLogbookClient.LastError}";
+                    : $"Logbook API key error: {keyError}";
             }
 
             if (!IsDisposed)

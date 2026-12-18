@@ -475,6 +475,66 @@ class JimmyVerifier:
 # which are the real, load-bearing contract this mirrors field-for-field.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# Countries (2026-12-17): Jimmy Next asks the engine for each call's country (DXCC_RESOLVE),
+# so the stand-in asks the real engine's own query mode (jimmy-engine-host.exe --dxcc-resolve,
+# Nexus's built-in country list): one long-lived process, one line per call.
+_ENGINE_EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "WSJTX_Controller", "bin", "Debug",
+                           "net10.0-windows", "Resources", "EngineHost", "jimmy-engine-host.exe")
+_dxcc_lock = threading.Lock()
+_dxcc_proc = None
+_dxcc_cache = {}
+
+
+def dxcc_resolve(call):
+    global _dxcc_proc
+    import subprocess
+    call = call.strip().upper()
+    with _dxcc_lock:
+        if call in _dxcc_cache:
+            return _dxcc_cache[call]
+        try:
+            if _dxcc_proc is None or _dxcc_proc.poll() is not None:
+                _dxcc_proc = subprocess.Popen([_ENGINE_EXE, "--dxcc-resolve"], stdin=subprocess.PIPE,
+                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                              text=True, bufsize=1)
+            _dxcc_proc.stdin.write(call + "\n")
+            _dxcc_proc.stdin.flush()
+            answer = "OK " + _dxcc_proc.stdout.readline().strip()
+        except Exception as e:
+            return f"ERR country lookup unavailable: {e}"
+        _dxcc_cache[call] = answer
+        return answer
+
+
+# Nexus's reading of each message (2026-12-17, Jimmy's own reader retired): the same envelope a
+# live snapshot carries in decodeSemantics / qsoTxSemantics, from the real engine's query mode
+# (jimmy-engine-host.exe --decode-semantics). One long-lived process, cached per message.
+_sem_lock = threading.Lock()
+_sem_proc = None
+_sem_cache = {}
+
+
+def decode_semantics(message, mycall, partner=None):
+    global _sem_proc
+    import subprocess
+    key = (message, mycall, partner)
+    with _sem_lock:
+        if key in _sem_cache:
+            return _sem_cache[key]
+        try:
+            if _sem_proc is None or _sem_proc.poll() is not None:
+                _sem_proc = subprocess.Popen([_ENGINE_EXE, "--decode-semantics"], stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                             text=True, bufsize=1, encoding="utf-8")
+            _sem_proc.stdin.write(json.dumps({"message": message, "mycall": mycall, "partner": partner}) + "\n")
+            _sem_proc.stdin.flush()
+            answer = json.loads(_sem_proc.stdout.readline())
+        except Exception:
+            return None
+        _sem_cache[key] = answer
+        return answer
+
+
 class FakeEngine:
     def __init__(self, mycall=MY_CALL, mygrid=MY_GRID, dial_mhz=14.074):
         self._lock = threading.Lock()
@@ -592,6 +652,10 @@ class FakeEngine:
                 "radio": radio,
                 "recentDecodes": list(self.recent_decodes),
                 "qso": qso,
+                # Nexus's reading of every row and of the QSO's own TX text, as the live engine sends.
+                "decodeSemantics": [e for e in (decode_semantics(r.get("message") or "", self.mycall)
+                                                for r in self.recent_decodes) if e],
+                "qsoTxSemantics": decode_semantics(self.qso_txnow, self.mycall) if self.qso_txnow else None,
             }
             return json.dumps(snap)
 
@@ -634,6 +698,8 @@ class FakeEngine:
                     with engine._lock:
                         engine.tuning = cmd.split(" ", 1)[1].strip() == "1"
                     resp = "OK"
+                elif cmd.startswith("DXCC_RESOLVE "):
+                    resp = dxcc_resolve(cmd[len("DXCC_RESOLVE "):])
                 elif cmd.startswith("SET_TIER "):
                     resp = "OK" if cmd.split(" ", 1)[1].strip() in ("FT8", "FT4") else "ERR bad tier"
                 elif cmd.startswith(("SET_PSKREPORTER ", "SET_MIC_GAIN ", "SET_TX_LEVEL ",

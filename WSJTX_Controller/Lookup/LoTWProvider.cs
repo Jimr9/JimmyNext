@@ -1,36 +1,41 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Net.Http;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
 
 namespace WSJTX_Controller
 {
+    // The LoTW user list, held by the engine since 2026-12-17: Nexus downloads ARRL's
+    // lotw-user-activity.csv into Jimmy Next's LoTW folder (--lotw-dir, NativeEngineClient), parses
+    // it, and answers by Nexus's rule -- a LoTW user only when the call uploaded within the last
+    // 365 days, as WSJT-X and Nexus mark decodes. Jimmy Next keeps its schedule and its Update Now
+    // button; the download, the file and the rule are Nexus's.
     public class LoTWProvider : ILookupProvider
     {
-        private readonly string _dir;
-        private readonly string _csvFile;
-        private readonly string _metaFile;
-        private Dictionary<string, DateTime> _users =
-            new Dictionary<string, DateTime>(0, StringComparer.OrdinalIgnoreCase);
-        private static readonly HttpClient _http =
-            new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-
-        private const string Url = "https://lotw.arrl.org/lotw-user-activity.csv";
+        // Answers per call, cleared whenever the list changes. Asked on the decode path (Smart Mode
+        // ranking), so a short engine wait, then quiet for 10 s after a failure.
+        private readonly ConcurrentDictionary<string, (bool User, DateTime? Last)> _answers =
+            new ConcurrentDictionary<string, (bool, DateTime?)>(StringComparer.OrdinalIgnoreCase);
+        private DateTime _engineQuietUntil = DateTime.MinValue;
+        private DateTime _statusAskedUtc = DateTime.MinValue;
+        private int _userCount;
 
         public string   SourceName => "LoTW";
         public bool     IsEnabled  { get; private set; }
         public string   LastError  { get; private set; }
         public DateTime LastUpdate { get; private set; }
-        public int      UserCount  => _users.Count;
 
-        public LoTWProvider(string dataRoot)
+        // How many calls the engine's list holds (0: not downloaded yet). Asked again at most
+        // every 30 s while it is 0 -- the engine may start after this does.
+        public int UserCount
         {
-            _dir      = Path.Combine(dataRoot, "LoTW");
-            _csvFile  = Path.Combine(_dir, "lotw-user-activity.csv");
-            _metaFile = Path.Combine(_dir, "metadata.txt");
-            Directory.CreateDirectory(_dir);
+            get
+            {
+                if (_userCount == 0 && (DateTime.UtcNow - _statusAskedUtc).TotalSeconds >= 30) Load();
+                return _userCount;
+            }
         }
+
+        public LoTWProvider(string dataRoot) { }
 
         public void Configure(bool enabled)
         {
@@ -39,36 +44,46 @@ namespace WSJTX_Controller
 
         public void Load()
         {
-            LastUpdate = ReadMeta();
-            if (File.Exists(_csvFile)) ParseFile(_csvFile);
+            _statusAskedUtc = DateTime.UtcNow;
+            if (!new ExternalDataClient().LotwUsersStatus(out int count, out DateTime fetched)) return;
+            if (count != _userCount) _answers.Clear();
+            _userCount = count;
+            LastUpdate = fetched;
         }
 
-        public bool IsUser(string call) =>
-            IsEnabled && !string.IsNullOrEmpty(call) && _users.ContainsKey(call);
-
-        public DateTime? LastActivity(string call)
+        private (bool User, DateTime? Last)? Answer(string call)
         {
             if (!IsEnabled || string.IsNullOrEmpty(call)) return null;
-            DateTime dt;
-            return _users.TryGetValue(call, out dt) ? (DateTime?)dt : null;
+            call = call.Trim().ToUpperInvariant();
+            if (_answers.TryGetValue(call, out var a)) return a;
+            if (DateTime.UtcNow < _engineQuietUntil) return null;
+            if (!new ExternalDataClient().LotwUser(call, out bool user, out DateTime? last))
+            {
+                _engineQuietUntil = DateTime.UtcNow.AddSeconds(10);
+                return null;   // not kept: asked again once the engine answers
+            }
+            if (_answers.Count > 50_000) _answers.Clear();
+            return _answers[call] = (user, last);
         }
 
-        // In-memory dictionary lookup only -- safe for the per-decode hot path.
+        public bool IsUser(string call) => Answer(call)?.User == true;
+
+        // The last upload date, whatever its age (the lookup window shows it beside "No").
+        public DateTime? LastActivity(string call) => Answer(call)?.Last;
+
         public void Contribute(LookupRecord record, string call)
         {
-            if (!IsEnabled || string.IsNullOrEmpty(call) || UserCount == 0) return;
-            DateTime activity;
-            if (!_users.TryGetValue(call, out activity)) return;
-
+            var a = Answer(call);
+            if (a == null || !a.Value.User) return;
             record.IsLoTWUser       = true;
-            record.LoTWLastActivity = activity;
+            record.LoTWLastActivity = a.Value.Last;
             record.Sources.Add(SourceName);
         }
 
         public bool NeedsRefresh(int days) =>
-            !File.Exists(_csvFile) || (DateTime.UtcNow - LastUpdate).TotalDays >= days;
+            UserCount == 0 || (DateTime.UtcNow - LastUpdate).TotalDays >= days;
 
-        public async Task<bool> RefreshAsync()
+        public Task<bool> RefreshAsync() => Task.Run(() =>
         {
             LastError = null;
             if (TestModeGuard.IsTestMode)
@@ -76,65 +91,16 @@ namespace WSJTX_Controller
                 LastError = "Blocked: JIMMY_TEST_DB_PATH is set (test mode) -- no real LoTW traffic allowed.";
                 return false;
             }
-            var tmp = Path.Combine(_dir, "lotw-user-activity.tmp");
-            try
+            if (!new ExternalDataClient().RefreshLotwUsers(out int count, out DateTime fetched, out string error))
             {
-                var data = await _http.GetStringAsync(Url).ConfigureAwait(false);
-                File.WriteAllText(tmp, data, System.Text.Encoding.UTF8);
-                File.Copy(tmp, _csvFile, overwrite: true);
-                try { File.Delete(tmp); } catch { }
-                LastUpdate = DateTime.UtcNow;
-                WriteMeta(LastUpdate);
-                ParseFile(_csvFile);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                LastError = ex.Message;
-                try { File.Delete(tmp); } catch { }
+                LastError = string.IsNullOrWhiteSpace(error) ? "the engine did not answer." : error;
                 return false;
             }
-        }
-
-        private void ParseFile(string path)
-        {
-            try
-            {
-                var users = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-                foreach (var line in File.ReadLines(path, System.Text.Encoding.UTF8))
-                {
-                    if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) continue;
-                    var comma = line.IndexOf(',');
-                    var call  = (comma > 0 ? line.Substring(0, comma) : line).Trim();
-                    if (string.IsNullOrEmpty(call)) continue;
-                    DateTime dt = DateTime.MinValue;
-                    if (comma > 0)
-                        DateTime.TryParse(line.Substring(comma + 1).Trim(), out dt);
-                    users[call.ToUpperInvariant()] = dt;
-                }
-                _users = users;
-            }
-            catch (Exception ex)
-            {
-                LastError = "Parse error: " + ex.Message;
-            }
-        }
-
-        private DateTime ReadMeta()
-        {
-            try
-            {
-                if (!File.Exists(_metaFile)) return DateTime.MinValue;
-                DateTime dt;
-                return DateTime.TryParse(File.ReadAllText(_metaFile).Trim(), out dt)
-                    ? dt : DateTime.MinValue;
-            }
-            catch { return DateTime.MinValue; }
-        }
-
-        private void WriteMeta(DateTime dt)
-        {
-            try { File.WriteAllText(_metaFile, dt.ToString("o")); } catch { }
-        }
+            _answers.Clear();
+            _userCount = count;
+            LastUpdate = fetched;
+            _statusAskedUtc = DateTime.UtcNow;
+            return true;
+        });
     }
 }

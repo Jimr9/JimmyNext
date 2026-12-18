@@ -3,20 +3,10 @@ using WsjtxUdpLib.Messages.Out;
 
 namespace WSJTX_Controller
 {
-    // Nexus modernization Stage 5 (2026-09-08): the canonical set of FT8/FT4 semantic facts
-    // about ONE decode, computed two independent ways so they can be diffed field by field:
-    //
-    //   * FromWsjtxMessage(text)          -- Jimmy's OWN parser (WsjtxMessage.*), the path
-    //                                        production still uses today.
-    //   * FromNexus(row, envelope, myCall) -- Nexus's parser, surfaced on the Direct snapshot
-    //                                        as DecodeRow flags (Stage 3) + the decodeSemantics
-    //                                        envelope (Stage 4, EngineHost/src/decode_semantics.rs,
-    //                                        which itself calls tempo_core::message::Msg::parse).
-    //
-    // Field names/semantics deliberately mirror each other so SemanticParityLogger can compare
-    // an instance from each source directly. NOTHING in production reads this yet -- Stage 6+
-    // migrates consumers only after the shadow comparison proves a fact equal across the corpus.
-    // Modelled on Classification/ClassifiedCall + ClassificationEngine.
+    // The canonical set of FT8/FT4 semantic facts about ONE decode, from Nexus's own parser
+    // (tempo_core::message::Msg::parse), surfaced on the Direct snapshot as DecodeRow flags plus
+    // the decodeSemantics envelope (EngineHost/src/decode_semantics.rs). Since 2026-12-17 the only
+    // reading: Jimmy's own WSJT-X-style text parser is retired.
     internal sealed class SemanticDecode
     {
         // Which parser produced this instance -- for the parity log only.
@@ -98,9 +88,6 @@ namespace WSJTX_Controller
         }
         public bool ToWasHashed { get; set; }
 
-        private static string NullIfCq(string toCall) =>
-            (toCall == null || string.Equals(toCall, "CQ", StringComparison.Ordinal)) ? null : toCall;
-
         // Stage 13 (2026-09-14, VP5/K5UR live incident): Nexus's own transmit-fidelity rule
         // (tempo-core/src/message.rs's resolve_hashed/Msg::unhashed, Nexus issue #84)
         // deliberately keeps a hashed COMPOUND call bracketed in From/To -- correct for what
@@ -133,76 +120,37 @@ namespace WSJTX_Controller
             return raw;
         }
 
-        private static string DeriveKind(SemanticDecode d)
+        // Nexus's reading of a message that arrived without its envelope (2026-12-17, the old
+        // reader's retirement). Live, the engine sends an envelope with every decode and with the
+        // QSO's own TX text, so this is only reached by JimmyTests, whose TestEnvelope hook asks a
+        // real engine (--decode-semantics) -- the same Nexus parse a live decode gets. With no
+        // hook it is an unknown identity, which the admission gates already reject.
+        internal static Func<string, string, string, DirectDecodeSemantics> TestEnvelope;
+
+        public static SemanticDecode ForText(string message, string myCall, string partner = null)
         {
-            if (d.IsDirectedCq) return "directedCq";
-            if (d.IsCq) return "cq";
-            if (d.Is73) return "73";
-            if (d.IsRr73) return "rr73";
-            if (d.IsRrr) return "rrr";
-            if (d.IsRReport) return "rReport";
-            if (d.IsReport) return "report";
-            if (d.Grid != null && d.From != null && d.To != null) return "reply";
-            return "other";
+            if (string.IsNullOrWhiteSpace(message)) return new SemanticDecode { Source = "nexus" };
+            var env = TestEnvelope?.Invoke(message, myCall, partner);
+            if (env == null) return new SemanticDecode { Source = "nexus-missing" };
+            return FromNexus(new DirectDecodeRow { Message = message }, env, myCall);
         }
 
-        // ── OLD path: Jimmy's own WsjtxMessage parser on the (already normalized) decode text ──
-        public static SemanticDecode FromWsjtxMessage(string message, string myCall)
-        {
-            var d = new SemanticDecode { Source = "wsjtx" };
-            if (string.IsNullOrWhiteSpace(message)) return d;
-
-            d.From = WsjtxMessage.DeCall(message);
-            d.To = NullIfCq(WsjtxMessage.ToCall(message));
-            d.IsCq = WsjtxMessage.IsCQ(message);
-            d.CqTarget = WsjtxMessage.DirectedTo(message);
-            d.IsDirectedCq = d.CqTarget != null;
-            d.AddressedToMe = d.To != null && !string.IsNullOrEmpty(myCall)
-                              && string.Equals(d.To, myCall, StringComparison.OrdinalIgnoreCase);
-            d.Grid = WsjtxMessage.Grid(message);
-
-            d.IsReport = WsjtxMessage.IsReport(message);
-            d.IsRReport = WsjtxMessage.IsRogerReport(message);
-            d.IsRrr = WsjtxMessage.IsRogers(message);
-            d.IsRr73 = WsjtxMessage.IsRR73(message);
-            d.Is73 = WsjtxMessage.Is73(message);
-
-            string rst = WsjtxMessage.RstRecd(message);
-            if (!string.IsNullOrEmpty(rst) && int.TryParse(rst.Replace("+", ""), out int r))
-                d.ReportDb = r;
-
-            // Best-effort call form from the sender (WsjtxMessage has no real classifier).
-            if (string.IsNullOrEmpty(d.From)) d.CallForm = "unknown";
-            else if (d.From.Contains("/")) d.CallForm = "compound";
-            else if (WsjtxMessage.IsInvalidCall(d.From)) d.CallForm = "nonstandard";
-            else d.CallForm = "standard";
-
-            d.Kind = DeriveKind(d);
-            return d;
-        }
-
-        // ── NEW path: Nexus's parser via the Direct snapshot (Stage 3 flags + Stage 4 envelope) ──
-        // `env` is the decodeSemantics entry for this row. A v1.10.3 EngineHost always emits it;
-        // when it is ABSENT (an older host, or a partial test snapshot) FromNexus has ONLY the
-        // Stage 3 DecodeRow flags -- not the recipient / report-kind facts -- so it fills the
-        // rest from the WsjtxMessage parse of row.Message rather than returning a crippled
-        // object a migrated consumer would then trust. DirectApplyDecodes additionally does not
-        // ATTACH the result to the decode when env was absent (EffectiveSemantic then uses
-        // FromWsjtxMessage directly), so this fallback is belt-and-braces.
+        // Nexus's parser via the Direct snapshot: `env` is the decodeSemantics entry for this row,
+        // which our EngineHost always emits.
         public static SemanticDecode FromNexus(DirectDecodeRow row, DirectDecodeSemantics env, string myCall)
         {
             if (row == null) return new SemanticDecode { Source = "nexus" };
 
             if (env == null || env.SchemaVersion <= 0)
             {
-                // No Stage 4 envelope: parse the text ourselves, then let the Stage 3 row flags
-                // that ARE present override where they are authoritative.
-                var f = FromWsjtxMessage(row.Message, myCall);
-                f.Source = "nexus-rowflags";
-                if (row.IsCq) f.IsCq = true;
-                if (!string.IsNullOrEmpty(row.Grid)) f.Grid = row.Grid;
-                if (row.DirectedToMe) f.AddressedToMe = true;
-                return f;
+                // No envelope: only the row's own flags, and no identity (see ForText).
+                return new SemanticDecode
+                {
+                    Source = "nexus-missing",
+                    IsCq = row.IsCq,
+                    Grid = string.IsNullOrEmpty(row.Grid) ? null : row.Grid,
+                    AddressedToMe = row.DirectedToMe,
+                };
             }
 
             var d = new SemanticDecode { Source = "nexus" };

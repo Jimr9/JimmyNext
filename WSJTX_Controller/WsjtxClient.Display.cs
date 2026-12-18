@@ -1733,7 +1733,7 @@ namespace WSJTX_Controller
                                 {
                                     string p;
                                     if (onAir != null && onAir != curTxMsg)
-                                        p = SpacifyPayload(NarrationText.StructuredPayload(SemanticDecode.FromWsjtxMessage(onAir, myCall))
+                                        p = SpacifyPayload(NarrationText.StructuredPayload(_onAirTxSem)
                                             ?? NarrationText.ResidualDisplayText(onAir));
                                     else
                                     {
@@ -2278,15 +2278,14 @@ namespace WSJTX_Controller
                     ctrl.label21.ForeColor = Color.Red;
                     chg = true;
                 }
-                ctrl.label8.Text = $"cmd from: {WsjtxMessage.DeCall(replyCmd)}";
+                ctrl.label8.Text = $"cmd: {replyCmd}";
                 lastReplyCmdDebug = replyCmd;
 
                 ctrl.label9.Text = $"opMode: {opMode}-{WsjtxMessage.NegoState}";
 
                 ctrl.label34.Text = $"decPr: {decodesProcessed.ToString().Substring(0, 1)}";
 
-                string txTo = (curTxMsg == null ? "" : WsjtxMessage.ToCall(curTxMsg));
-                s = (txTo == "CQ" ? null : txTo);
+                s = curTxMsg == null ? "" : _curTxMsgSemantic?.To;
                 ctrl.label12.Text = $"tx to: {s}";
 
                 if (callInProg != lastCallInProgDebug)
@@ -2424,7 +2423,7 @@ namespace WSJTX_Controller
                 }
                 else
                 {
-                    ctrl.label31.Text = $"replyDec: {replyDecode.DeCall()}: {replyDecode.Priority}";
+                    ctrl.label31.Text = $"replyDec: {replyDecode.EffectiveSemantic(myCall).From}: {replyDecode.Priority}";
                 }
 
                 ctrl.label33.Text = (decoding ? $"decCyc: {decodeCycle}" : "decCyc:");

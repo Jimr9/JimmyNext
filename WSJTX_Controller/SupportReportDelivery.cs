@@ -47,6 +47,14 @@ namespace WSJTX_Controller
                     ShowSaved(owner, "Support request sent.", zipPath);
                     return true;
                 }
+                // A limit, a block or a duplicate (2026-12-18): sending again would only be refused
+                // again, so no Retry; the form stays open with what was typed.
+                if (SupportService.IsFinal(r))
+                {
+                    MessageBox.Show(owner, $"The report was not sent: {r.Error}\n\nIt is saved on this computer:\n{zipPath}",
+                        Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
                 if (MessageBox.Show(owner,
                         $"The report was not sent: {r.Error}\n\nIt is saved on this computer:\n{zipPath}\n\nTry sending it again?",
                         Title, MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Retry)

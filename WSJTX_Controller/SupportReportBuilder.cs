@@ -62,6 +62,11 @@ namespace WSJTX_Controller
                 string dataRoot = GetLogDir();
                 string iniPath = GetIniPath();
                 var plan = PlanFocusedData(dataRoot, includeLogbook, iniPath, DateTime.Now);
+                // Too big for the support service (2026-12-18, Jim: "not the user's fault"): no
+                // warning; the oldest of the diagnostic logs is left out and the report built
+                // again until it fits, and LEFT OUT in 00_START_HERE.txt says so.
+                while (true)
+                {
                 var logResults = plan.Where(f => f.Kind == "log" && f.Include).Select(f => new LogFileResult
                 {
                     Path = Path.Combine(dataRoot, f.Rel.Replace('/', '\\')),
@@ -106,6 +111,9 @@ namespace WSJTX_Controller
 
                     try { AddFocusedData(zip, dataRoot, plan, includeLogbook, EngineLogbookExport); }
                     catch (Exception ex) { AddTextEntry(zip, "00_START_HERE.txt", "The data folder could not be collected: " + ex.Message); }
+                }
+
+                if (!LeaveOutOldestLog(plan, new FileInfo(zipPath).Length, SupportService.ReportLimitBytes)) break;
                 }
 
                 result.Success = true;
@@ -758,6 +766,19 @@ namespace WSJTX_Controller
         // downloaded lookup data, older logs, and the private Support folder.
         // 00_START_HERE.txt says what is in the ZIP and where to look; it lists every file put
         // in, every file that could not be read, and totals of what was left out and why.
+
+        // A report built bigger than the service takes (2026-12-18): the oldest diagnostic log
+        // still in it is left out, with the reason LEFT OUT shows. False: it fits, or no log is
+        // left to drop (the service then refuses it as too big).
+        internal static bool LeaveOutOldestLog(List<FocusedFile> plan, long builtBytes, long limitBytes)
+        {
+            if (builtBytes <= limitBytes) return false;
+            var oldest = plan.Where(f => f.Kind == "log" && f.Include).OrderBy(f => f.Written).FirstOrDefault();
+            if (oldest == null) return false;
+            oldest.Include = false;
+            oldest.Note = $"left out so the report fits the {limitBytes / 1048576} MB limit (oldest log first)";
+            return true;
+        }
 
         internal sealed class FocusedFile
         {

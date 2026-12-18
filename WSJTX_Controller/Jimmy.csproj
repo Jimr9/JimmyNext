@@ -40,8 +40,6 @@
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.3.0" />
     <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
-    <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
-    <PackageReference Include="MQTTnet.Extensions.ManagedClient" Version="4.3.7.1207" />
     <PackageReference Include="System.IO.Ports" Version="9.0.0" />
   </ItemGroup>
 
@@ -58,6 +56,11 @@
   <ItemGroup>
     <!-- Notification sounds: every .wav dropped in Resources\Sounds\ ships (JimmyNext.wxs
          harvests that folder); no per-file entry needed. -->
+    <!-- 2026-12-17: WSJT-X's grid -> US state file (with two corrections), so the WAS grid
+         hint never needs a WSJT-X install. Read by UsGridStateMap. -->
+    <None Include="Resources\grid.dat">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="Resources\Sounds\*.wav">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

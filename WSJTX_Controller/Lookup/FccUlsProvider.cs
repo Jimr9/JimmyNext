@@ -343,10 +343,54 @@ namespace WSJTX_Controller
             return up;
         }
 
+        // While the FCC file is missing or unreadable (a first start before its download ends, a
+        // failed download), each call is asked of Nexus's callook.info lookup instead -- the same
+        // FCC licence data, one call at a time through the engine (2026-12-17). Answers are kept
+        // for this run; one question at a time, a second apart; the display is told when one comes.
+        public Action FallbackAnswered;
+        private readonly Dictionary<string, (string State, string Name)> _callook =
+            new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+        private readonly Queue<string> _callookQueue = new Queue<string>();
+        private readonly HashSet<string> _callookAsked = new HashSet<string>(StringComparer.Ordinal);
+        private bool _callookRunning;
+
+        private (string State, string Name) CallookAnswer(string call)
+        {
+            lock (_callook)
+            {
+                if (_callook.TryGetValue(call, out var known)) return known;
+                if (_callookAsked.Count < 5000 && _callookAsked.Add(call)) _callookQueue.Enqueue(call);
+                if (_callookRunning || _callookQueue.Count == 0) return (null, null);
+                _callookRunning = true;
+            }
+            Task.Run(async () =>
+            {
+                while (true)
+                {
+                    string next;
+                    lock (_callook)
+                    {
+                        if (_callookQueue.Count == 0 || RecordCount > 0) { _callookRunning = false; return; }
+                        next = _callookQueue.Dequeue();
+                    }
+                    if (new ExternalDataClient().LookupCallook(next, out string state, out string name, out _))
+                    {
+                        lock (_callook) _callook[next] = (state, name);
+                        if (!string.IsNullOrEmpty(state) || !string.IsNullOrEmpty(name)) FallbackAnswered?.Invoke();
+                    }
+                    else
+                        lock (_callook) _callookAsked.Remove(next);   // not answered: asked again when next seen
+                    await Task.Delay(1000).ConfigureAwait(false);
+                }
+            });
+            return (null, null);
+        }
+
         private (string State, string Name) LookupStateAndName(string call)
         {
             if (string.IsNullOrEmpty(call)) return (null, null);
             call = FccLookupCall(call);
+            if (RecordCount == 0) return CallookAnswer(call);
             lock (_dbLock)
             {
                 if (_conn == null) return (null, null);

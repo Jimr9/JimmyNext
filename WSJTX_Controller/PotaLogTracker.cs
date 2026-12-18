@@ -6,7 +6,7 @@ using System.Text;
 namespace WSJTX_Controller
 {
     // Tracks which calls have already been logged for POTA today, backed by a simple
-    // "call,date,band,mode" text file (pota.txt) so repeat-POTA-QSO detection survives
+    // "call,date,band,mode[,park]" text file (pota.txt) so repeat-POTA-QSO detection survives
     // a Jimmy restart within the same day. Extracted from WsjtxClient (2026-07-09,
     // technique A of the WsjtxClient.cs modularization) -- its own state (the dict and
     // the file writer) has a small enough footprint outside these methods that it made
@@ -52,6 +52,29 @@ namespace WSJTX_Controller
 
         public bool TryGetValue(string call, out List<string> list) => potaLogDict.TryGetValue(call, out list);
 
+        // POTA's rule (docs.pota.app, 2026-12-17): a repeat contact counts when the band, the mode,
+        // the park or the UTC day differs. Already logged today on this band and mode is a repeat
+        // unless BOTH parks are known and differ -- an activator who moved to a second park is
+        // worked again. An unknown park on either side is taken as the same park, as before.
+        public bool AlreadyLogged(string call, string band, string mode, string parkNow)
+        {
+            if (!potaLogDict.TryGetValue(call, out var list)) return false;
+            return IsRepeat(list, Today, band, mode, parkNow);
+        }
+
+        internal static bool IsRepeat(IEnumerable<string> entries, string day, string band, string mode, string parkNow)
+        {
+            string now = (parkNow ?? "").Trim().ToUpperInvariant();
+            foreach (string e in entries)
+            {
+                string[] f = e.Split(',');
+                if (f.Length < 3 || f[0] != day || f[1] != band || f[2] != mode) continue;
+                string logged = f.Length > 3 ? f[3] : "";
+                if (logged.Length == 0 || now.Length == 0 || logged == now) return true;
+            }
+            return false;
+        }
+
         // The POTA day, as pota.txt and the repeat check write it (2026-12-16, KF4CCG): POTA days
         // run on UTC, whatever time Jimmy Next shows. It used the local date, so on Eastern time
         // a station worked before 7 PM stayed "already logged" until local midnight, though a
@@ -80,10 +103,10 @@ namespace WSJTX_Controller
 
                     while ((line = potaSr.ReadLine()) != null)
                     {
-                        string[] parts = line.Split(new char[] { ',' });   //call,date,band,mode
-                        if (parts.Length == 4 && parts[1] == today)
+                        string[] parts = line.Split(new char[] { ',' });   //call,date,band,mode[,park]
+                        if ((parts.Length == 4 || parts.Length == 5) && parts[1] == today)
                         {                       //date     band       mode
-                            string potaInfo = $"{parts[1]},{parts[2]},{parts[3]}";
+                            string potaInfo = $"{parts[1]},{parts[2]},{parts[3]}" + (parts.Length == 5 && parts[4].Length > 0 ? $",{parts[4]}" : "");
                             List<string> curList;
                             //                          call
                             if (potaLogDict.TryGetValue(parts[0], out curList))
@@ -133,11 +156,12 @@ namespace WSJTX_Controller
             _wc.DebugOutput($"{DictString()}");
         }
 
-        public void Add(string potaCall, DateTime potaDtUtc, string potaBand, string potaMode)     //UTC
+        public void Add(string potaCall, DateTime potaDtUtc, string potaBand, string potaMode, string park = null)     //UTC
         {
             bool updateLog = false;
 
-            string potaInfo = $"{PotaDay(potaDtUtc)},{potaBand},{potaMode}";
+            string parkKey = (park ?? "").Trim().ToUpperInvariant();
+            string potaInfo = $"{PotaDay(potaDtUtc)},{potaBand},{potaMode}" + (parkKey.Length > 0 ? $",{parkKey}" : "");
             _wc.DebugOutput($"{WsjtxClient.spacer}AddPotaLogDict, potaInfo:{potaInfo}");
             _wc.DebugOutput($"{DictString()}");
             List<string> curList;

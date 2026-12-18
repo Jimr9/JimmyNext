@@ -195,6 +195,7 @@ namespace WSJTX_Controller
             _providers.Add(HamQth);
             _providers.Add(FccUls);
             _providers.Add(LoTW);
+            FccUls.FallbackAnswered = () => { if (!_disposed) OnLookupCompleted?.Invoke(); };
         }
 
         public void Initialize(

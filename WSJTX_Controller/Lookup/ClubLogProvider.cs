@@ -26,35 +26,11 @@ namespace WSJTX_Controller
         // AllEntities/EntityCount (RuleUniverse.cs's award-rule DXCC universe lists,
         // Controller.cs's own entity enumeration) stay backed by this flat list --
         // one row per entity, each carrying only its single default prefix. This is
-        // NOT sufficient for per-callsign classification (see _prefixToAdif below).
+        // NOT used for per-callsign classification (see FindByCallsign: Nexus decides).
         private List<ClubLogEntity> _entities = new List<ClubLogEntity>();
-        // Found via live A6 field testing 2026-07-16: <entities><entity><prefix> is
-        // only ONE default prefix per entity -- e.g. UNITED STATES OF AMERICA's own
-        // entity record lists just "K", missing N/W/AA-AL and every US territory's
-        // own prefixes (Puerto Rico's NP4/KP4, etc.), so real callsigns like "NP4TX"
-        // never matched anything via the old entities-only FindByCallsign. Club Log's
-        // actual published cty.xml also has <prefixes> (the comprehensive prefix-to-
-        // entity table, confirmed via a real cached download: 4122+ records, e.g.
-        // NP4 -> PUERTO RICO) and <exceptions> (exact full-callsign overrides) --
-        // FindByCallsign now consults these first, keyed by Adif into
-        // _entitiesByAdif so Deleted/Name/Continent/CqZone still come from the
-        // canonical entity record.
+        // Since 2026-12-17 a call's country is Nexus's (FindByCallsign); this file
+        // supplies the entity names and the entity list, keyed by Adif.
         private Dictionary<int, ClubLogEntity> _entitiesByAdif = new Dictionary<int, ClubLogEntity>();
-        // isCurrent alongside each Adif: some <call> values have only ONE historical
-        // <prefixes>/<exceptions> record, already expired, with no separate current-
-        // day record at all (e.g. "K4" -> PUERTO RICO, <end>1946-12-31 -- a pre-war
-        // assignment, long superseded by the modern US call-area system, with no
-        // newer "K4" record to prefer it over). Found via live A6 field testing
-        // 2026-07-16: K4YT and other real K4-prefixed US stations were being
-        // misclassified as Puerto Rico because FindByCallsign's longest-prefix search
-        // matched this expired record and returned immediately, never falling
-        // through to the correct shorter/current "K" -> USA match. isCurrent lets
-        // FindByCallsign skip an expired record and keep searching shorter prefixes,
-        // rather than only comparing currency among same-key duplicates as before.
-        private Dictionary<string, (int Adif, bool IsCurrent)> _prefixToAdif =
-            new Dictionary<string, (int, bool)>(StringComparer.OrdinalIgnoreCase);
-        private Dictionary<string, (int Adif, bool IsCurrent)> _exceptionToAdif =
-            new Dictionary<string, (int, bool)>(StringComparer.OrdinalIgnoreCase);
         private static readonly HttpClient _http =
             new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
 
@@ -80,19 +56,15 @@ namespace WSJTX_Controller
         // FCC-sequential USA calls) matched the wrong entity outright. This second,
         // independent file is AD1C's real "Big CTY" country file -- the same one
         // WSJT-X's own User Guide directs users to for updating its bundled cty.dat
-        // -- which carries the full alias/exception list per entity. It supplies
-        // ONLY the callsign->main-prefix resolution; Name/Adif/Continent/Deleted
-        // still come from clublog_cty.xml via FindByPrefix, unchanged.
+        // -- which carries the full alias/exception list per entity. Since 2026-12-17
+        // Jimmy only downloads it: the engine loads it as Nexus's country list
+        // (--cty-file), and FindByCallsign asks Nexus.
         private readonly string _bigCtyFile;
         private readonly string _bigCtyMetaFile;
         private const string BigCtyUrl = "https://www.country-files.com/bigcty/cty.dat";
-        private Dictionary<string, (string MainPrefix, int? Zone)> _bigCtyPrefixes   =
-            new Dictionary<string, (string MainPrefix, int? Zone)>(StringComparer.OrdinalIgnoreCase);
-        private Dictionary<string, (string MainPrefix, int? Zone)> _bigCtyExceptions =
-            new Dictionary<string, (string MainPrefix, int? Zone)>(StringComparer.OrdinalIgnoreCase);
-
         public DateTime BigCtyLastUpdate  { get; private set; }
-        public int      BigCtyAliasCount  => _bigCtyPrefixes.Count + _bigCtyExceptions.Count;
+        // The prefixes and exact calls the file lists (its comma-separated entries), for status.
+        public int      BigCtyAliasCount  { get; private set; }
 
         public ClubLogProvider(string dataRoot)
         {
@@ -162,8 +134,8 @@ namespace WSJTX_Controller
         }
 
         // Downloads AD1C's real Big CTY country file (plain text, no auth, no API
-        // key/rate-limit concerns unlike Club Log's own API above) and parses it
-        // into the alias/exception dictionaries FindByCallsign uses. Independent
+        // key/rate-limit concerns unlike Club Log's own API above), which the engine
+        // loads as Nexus's country list at its next start. Independent
         // of RefreshAsync()/clublog_cty.xml -- a failure here never touches the
         // existing entity list, and vice versa.
         public async Task<bool> RefreshBigCtyAsync()
@@ -203,7 +175,7 @@ namespace WSJTX_Controller
         {
             try
             {
-                ParseBigCtyText(File.ReadAllText(_bigCtyFile, System.Text.Encoding.UTF8));
+                BigCtyAliasCount = CountBigCtyAliases(File.ReadAllText(_bigCtyFile, System.Text.Encoding.UTF8));
             }
             catch (Exception ex)
             {
@@ -235,176 +207,51 @@ namespace WSJTX_Controller
             return System.Text.Encoding.UTF8.GetString(bytes);
         }
 
-        public ClubLogEntity FindByPrefix(string prefix)
+        // A call's country by Nexus's list (2026-12-17, EngineHost DXCC_RESOLVE), which the engine
+        // builds from the same weekly Big CTY file: its DXCC number, continent and the call's own CQ
+        // zone. The entity's name, prefix and deleted flag stay Club Log's, by that number. Answers
+        // are kept for the run; while the engine does not answer, nothing is said for 10 seconds,
+        // so a stopped engine never slows the decode path. Tests set Resolve.
+        internal Func<string, (int Dxcc, string Cont, int CqZone)?> Resolve;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (int Dxcc, string Cont, int CqZone)?> _resolved =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, (int, string, int)?>(StringComparer.Ordinal);
+        private DateTime _engineQuietUntil = DateTime.MinValue;
+
+        private bool TryResolve(string call, out (int Dxcc, string Cont, int CqZone)? answer)
         {
-            if (!IsEnabled || string.IsNullOrEmpty(prefix)) return null;
-            foreach (var e in _entities)
+            answer = null;
+            if (Resolve != null) { answer = Resolve(call); return true; }
+            if (DateTime.UtcNow < _engineQuietUntil) return false;
+            if (!new ExternalDataClient().ResolveDxcc(call, out int dxcc, out string cont, out int cq))
             {
-                if (!e.Deleted &&
-                    string.Equals(e.Prefix, prefix, StringComparison.OrdinalIgnoreCase))
-                    return e;
+                _engineQuietUntil = DateTime.UtcNow.AddSeconds(10);
+                return false;
             }
-            return null;
+            if (dxcc > 0) answer = (dxcc, cont, cq);
+            return true;
         }
 
-        // Resolves a callsign to its entity. Preferred source is AD1C's Big CTY
-        // alias/exception data (real per-callarea prefixes + individually-catalogued
-        // exceptions, see ResolveMainPrefix); when that hasn't been downloaded yet
-        // (fresh install, still refreshing in the background) or doesn't resolve
-        // anything for this call, falls back to Club Log's own exceptions/prefixes
-        // tables:
-        // 1) Exact full-callsign override (Club Log's <exceptions> table -- e.g. a
-        //    special-event or portable operation whose true DXCC entity doesn't match
-        //    what its prefix would normally imply). Only a CURRENT exception counts
-        //    here -- an expired one falls through to prefix matching like any other
-        //    stale record (see the isCurrent comment on _prefixToAdif above).
-        // 2) A single combined longest-to-shortest pass over both Club Log's full
-        //    <prefixes> table (comprehensive: every valid prefix for every entity,
-        //    not just each entity's single <entities><entity><prefix> default) and
-        //    the entities-only default-prefix list, at each length -- so a CURRENT
-        //    match at a shorter length (e.g. "K" -> USA) is found and returned before
-        //    an EXPIRED match at a longer length (e.g. "K4" -> PUERTO RICO, expired
-        //    1946) ever gets a chance to win by virtue of being checked first.
-        // 3) Only if no current match was found at any length: fall back to the
-        //    longest expired <prefixes> match, then the exact expired <exceptions>
-        //    match -- a stale historical guess is still better than no classification
-        //    at all when nothing current applies.
         public ClubLogEntity FindByCallsign(string call)
         {
             if (!IsEnabled || string.IsNullOrEmpty(call)) return null;
-            call = call.ToUpperInvariant();
-
-            if (BigCtyAliasCount > 0)
+            call = call.Trim().ToUpperInvariant();
+            if (!_resolved.TryGetValue(call, out var r))
             {
-                var resolved = ResolveMainPrefix(call);
-                if (resolved.MainPrefix != null)
-                {
-                    var byPrefix = FindByPrefix(resolved.MainPrefix);
-                    if (byPrefix != null)
-                    {
-                        if (!resolved.Zone.HasValue || resolved.Zone.Value == byPrefix.CqZone)
-                            return byPrefix;
-
-                        // Per-callarea zone override (e.g. USA's K0-K9 call areas span
-                        // CQ zones 3/4/5) -- return a shallow copy so the shared cached
-                        // entity instance is never mutated for other callers/lookups.
-                        return new ClubLogEntity
-                        {
-                            Name      = byPrefix.Name,
-                            Prefix    = byPrefix.Prefix,
-                            Continent = byPrefix.Continent,
-                            CqZone    = resolved.Zone.Value,
-                            Adif      = byPrefix.Adif,
-                            Deleted   = byPrefix.Deleted,
-                        };
-                    }
-                }
+                if (!TryResolve(call, out r)) return null;   // not kept: asked again once the engine answers
+                if (_resolved.Count > 50_000) _resolved.Clear();
+                _resolved[call] = r;
             }
-
-            if (_exceptionToAdif.TryGetValue(call, out var exceptionEntry) &&
-                exceptionEntry.IsCurrent &&
-                _entitiesByAdif.TryGetValue(exceptionEntry.Adif, out ClubLogEntity exceptionEntity) &&
-                !exceptionEntity.Deleted)
-                return exceptionEntity;
-
-            ClubLogEntity expiredPrefixFallback = null;
-            string loc = LocationCall(call);
-            for (int len = loc.Length; len >= 1; len--)
+            if (r == null || !_entitiesByAdif.TryGetValue(r.Value.Dxcc, out ClubLogEntity e) || e.Deleted) return null;
+            return new ClubLogEntity
             {
-                string candidate = loc.Substring(0, len);
-
-                if (_prefixToAdif.TryGetValue(candidate, out var prefixEntry) &&
-                    _entitiesByAdif.TryGetValue(prefixEntry.Adif, out ClubLogEntity prefixEntity) &&
-                    !prefixEntity.Deleted)
-                {
-                    if (prefixEntry.IsCurrent) return prefixEntity;
-                    if (expiredPrefixFallback == null) expiredPrefixFallback = prefixEntity;
-                }
-
-                foreach (var e in _entities)
-                {
-                    if (!e.Deleted &&
-                        string.Equals(e.Prefix, candidate, StringComparison.OrdinalIgnoreCase))
-                        return e;
-                }
-            }
-
-            if (expiredPrefixFallback != null) return expiredPrefixFallback;
-
-            if (_exceptionToAdif.TryGetValue(call, out var expiredException) &&
-                _entitiesByAdif.TryGetValue(expiredException.Adif, out ClubLogEntity expiredExceptionEntity) &&
-                !expiredExceptionEntity.Deleted)
-                return expiredExceptionEntity;
-
-            return null;
+                Name      = e.Name,
+                Prefix    = e.Prefix,
+                Continent = string.IsNullOrEmpty(r.Value.Cont) ? e.Continent : r.Value.Cont,
+                CqZone    = r.Value.CqZone > 0 ? r.Value.CqZone : e.CqZone,
+                Adif      = e.Adif,
+                Deleted   = false,
+            };
         }
-
-        // Resolves a callsign to the "main prefix" string clublog_cty.xml's own
-        // per-entity Prefix field uses (e.g. "K" for USA, "KG4" for Guantanamo Bay),
-        // using the Big CTY alias/exception data. Order matters:
-        //   1. An exact-callsign exception always wins (real, maintained data --
-        //      e.g. a specific historic Guantanamo Bay operator's callsign).
-        //   2. The KG4 format rule (see ResolveKg4Prefix) -- only reached once step 1
-        //      has already ruled out a specific catalogued exception for this call.
-        //   3. Longest-prefix match against the general per-callarea alias table.
-        private (string MainPrefix, int? Zone) ResolveMainPrefix(string call)
-        {
-            (string MainPrefix, int? Zone) exc;
-            if (_bigCtyExceptions.TryGetValue(call, out exc)) return exc;
-
-            string loc = LocationCall(call);
-            string kg4 = ResolveKg4Prefix(loc);
-            if (kg4 != null) return (kg4, null);
-
-            for (int len = loc.Length; len >= 1; len--)
-            {
-                (string MainPrefix, int? Zone) pfx;
-                if (_bigCtyPrefixes.TryGetValue(loc.Substring(0, len), out pfx)) return pfx;
-            }
-            return (null, null);
-        }
-
-        // 2026-09-29 (live: N7NU/VP9 read as USA; G4ABC/W2 would read as England): the side of a
-        // portable call that says where the station IS, by Nexus's own rule (propagation/src/
-        // dxcc.rs base_call) -- applied here to Jimmy's Club Log DXCC data, which stays the
-        // source because Nexus's cty.dat list also holds non-DXCC entities (it reads IT9 as
-        // Sicily). A plain operating suffix (/P /M /MM /AM /A /QRP /QRPP, or a single digit)
-        // keeps the home call; otherwise the shorter side is the location: G4ABC/W2 -> W2,
-        // N7NU/VP9 -> VP9, KH8/N0CALL -> KH8. Exact-call exceptions are matched on the FULL call
-        // before this (Club Log lists some specific portable calls). Input already upper-case.
-        internal static string LocationCall(string call)
-        {
-            int slash = call.IndexOf('/');
-            if (slash < 0) return call;
-            string a = call.Substring(0, slash), b = call.Substring(slash + 1);
-            bool operatingSuffix = b == "P" || b == "M" || b == "MM" || b == "AM" || b == "A" || b == "QRP" || b == "QRPP"
-                || (b.Length == 1 && b[0] >= '0' && b[0] <= '9');
-            return operatingSuffix || a.Length <= b.Length ? a : b;
-        }
-
-        // KG4 is the one DXCC prefix genuinely split by callsign *format* rather
-        // than by which specific calls it's been issued to: Guantanamo Bay (ADIF
-        // 105) only ever uses KG4 + exactly two letters (e.g. KG4AB); every other
-        // KG4 format (KG4W, KG4JOK, KG4ABCD, ...) is an ordinary FCC-sequential-
-        // block USA call. Real cty.dat only models this via a hand-maintained list
-        // of individual =callsign exceptions (see ResolveMainPrefix step 1), which
-        // can never be complete for a callsign not yet catalogued -- this is the
-        // real-world case that motivated this fix (KG4JOK, a live USA station, had
-        // no such exception entry yet and was misrouted to Guantanamo Bay). This is
-        // a callsign-format boundary permanently fixed by ADIF/DXCC, the same rule
-        // every mature DXCC/contest logger (N1MM, DXLab, etc.) hardcodes for this
-        // one well-known edge case -- not a special case for any specific station.
-        // callNoSuffix must already have any "/..." portable suffix stripped.
-        private static string ResolveKg4Prefix(string callNoSuffix)
-        {
-            if (!callNoSuffix.StartsWith("KG4", StringComparison.OrdinalIgnoreCase)) return null;
-            string suffix = callNoSuffix.Substring(3);
-            bool isTwoLetterSuffix = suffix.Length == 2 &&
-                                      IsAsciiLetter(suffix[0]) && IsAsciiLetter(suffix[1]);
-            return isTwoLetterSuffix ? "KG4" : "K";
-        }
-
-        private static bool IsAsciiLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 
         // Synchronous, offline (FindByCallsign only reads already-downloaded
         // cty.xml data) -- safe for the per-decode hot path.
@@ -487,47 +334,9 @@ namespace WSJTX_Controller
                     if (e.Adif > 0 && !byAdif.ContainsKey(e.Adif))
                         byAdif[e.Adif] = e;
                 _entitiesByAdif = byAdif;
-
-                _prefixToAdif = ParseCallToAdifTable(doc, "prefixes", "prefix");
-                _exceptionToAdif = ParseCallToAdifTable(doc, "exceptions", "exception");
             }
             else
                 LastError = "Club Log XML parsed but no entities found; format may have changed.";
-        }
-
-        // Parses Club Log's <prefixes>/<exceptions> tables into a call/prefix -> (Adif,
-        // IsCurrent) lookup. Both sections can carry more than one historical record
-        // for the same <call> (e.g. "DL" belonged to a pre-1973 "GERMANY" entity
-        // before today's "FEDERAL REPUBLIC OF GERMANY" assignment) -- among duplicates,
-        // a record with no <end> date, or an <end> date that hasn't passed yet, is
-        // preferred. IsCurrent is also returned for the winning record (even when
-        // there's only a single, expired record for a <call>, e.g. "K4" -> PUERTO
-        // RICO, expired 1946) so FindByCallsign can tell a genuinely-current match
-        // apart from a stale one that only wins by default -- see its own comment.
-        private static Dictionary<string, (int Adif, bool IsCurrent)> ParseCallToAdifTable(XmlDocument doc, string containerTag, string recordTag)
-        {
-            var result = new Dictionary<string, (int Adif, bool IsCurrent)>(StringComparer.OrdinalIgnoreCase);
-
-            var container = doc.SelectSingleNode($"//*[local-name()='{containerTag}']");
-            var records = container?.SelectNodes($"*[local-name()='{recordTag}']");
-            if (records == null) return result;
-
-            DateTime now = DateTime.UtcNow;
-            foreach (XmlNode rec in records)
-            {
-                string call = Child(rec, "call");
-                if (string.IsNullOrEmpty(call)) continue;
-                if (!int.TryParse(Child(rec, "adif"), out int adif) || adif <= 0) continue;
-
-                string endText = Child(rec, "end");
-                bool isCurrent = string.IsNullOrEmpty(endText)
-                    || !DateTime.TryParse(endText, out DateTime end)
-                    || end >= now;
-
-                if (!result.TryGetValue(call, out var existing) || (isCurrent && !existing.IsCurrent))
-                    result[call] = (adif, isCurrent);
-            }
-            return result;
         }
 
         private void ParseCtyText(string text)
@@ -558,98 +367,18 @@ namespace WSJTX_Controller
                 LastError = "Club Log CTY text parsed but no entities found.";
         }
 
-        // Parses AD1C's real Big CTY country file (https://www.country-files.com/bigcty/cty.dat,
-        // the same file WSJT-X's own User Guide directs users to download). Real format,
-        // confirmed by direct inspection of a live download -- e.g.:
-        //   United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
-        //       AA,AB,AC,...,K,N,W,=NH7RO/M,...,
-        //       AA0(4)[7],AB0(4)[7],...,K0(4)[7],...,=AH2BY(4)[7],...;
-        // Header line (not indented): Name, then 7 colon-delimited fields (cqz, ituz,
-        // cont, lat, long, tz, main prefix) -- only the main prefix is needed here;
-        // Adif/Continent/CqZone/Deleted still come from clublog_cty.xml via
-        // FindByPrefix(mainPrefix), so this only needs to resolve a callsign to that
-        // string. Continuation lines (indented, comma-separated, terminated by ';' on
-        // the last line of the block): each token is either a bare alias/prefix
-        // ("KG4", "AA0") or an exact-callsign exception ("=KG4NEX", "=W1AW/KG4"),
-        // optionally suffixed with "(n)" = CQ zone override and/or "[n]" = ITU zone
-        // override. No dash-range compression appears in the current file (verified),
-        // so every alias is fully enumerated -- no range-expansion logic is needed.
-        private void ParseBigCtyText(string text)
+        // The entries of AD1C's Big CTY file: its indented, comma-separated prefix and exact-call
+        // lists (each block ends with ';').
+        internal static int CountBigCtyAliases(string text)
         {
-            var prefixMap = new Dictionary<string, (string MainPrefix, int? Zone)>(StringComparer.OrdinalIgnoreCase);
-            var exceptionMap = new Dictionary<string, (string MainPrefix, int? Zone)>(StringComparer.OrdinalIgnoreCase);
-            string currentMainPrefix = null;
-
+            int n = 0;
             foreach (var raw in text.Split('\n'))
             {
-                string line = raw.TrimEnd('\r');
-                if (string.IsNullOrWhiteSpace(line)) continue;
-
-                if (!char.IsWhiteSpace(line[0]))
-                {
-                    // Header line -- extract just the main prefix (last colon-delimited
-                    // field before the trailing colon).
-                    currentMainPrefix = null;
-                    int colon = line.IndexOf(':');
-                    if (colon < 1) continue;
-                    var headerFields = line.Substring(colon + 1).Split(':');
-                    if (headerFields.Length < 7) continue;
-                    string mainPrefix = headerFields[6].Trim().TrimStart('*');
-                    if (mainPrefix.Length > 0) currentMainPrefix = mainPrefix;
-                    continue;
-                }
-
-                if (currentMainPrefix == null) continue;  // continuation line for a header we couldn't parse
-
-                string content = line.Trim().TrimEnd(';', ',');
-                if (content.Length == 0) continue;
-
-                foreach (var rawToken in content.Split(','))
-                {
-                    string token = rawToken.Trim();
-                    if (token.Length == 0) continue;
-
-                    bool isException = token[0] == '=';
-                    if (isException) token = token.Substring(1);
-
-                    int? zone = null;
-                    int parenIdx = token.IndexOf('(');
-                    if (parenIdx >= 0)
-                    {
-                        int closeIdx = token.IndexOf(')', parenIdx);
-                        if (closeIdx > parenIdx)
-                        {
-                            int z;
-                            if (int.TryParse(token.Substring(parenIdx + 1, closeIdx - parenIdx - 1), out z))
-                                zone = z;
-                        }
-                        token = token.Substring(0, parenIdx);
-                    }
-                    else
-                    {
-                        int bracketIdx = token.IndexOf('[');
-                        if (bracketIdx >= 0) token = token.Substring(0, bracketIdx);
-                    }
-
-                    token = token.Trim();
-                    if (token.Length == 0) continue;
-
-                    if (isException)
-                        exceptionMap[token] = (currentMainPrefix, zone);
-                    else
-                        prefixMap[token] = (currentMainPrefix, zone);
-                }
+                if (raw.Length == 0 || !char.IsWhiteSpace(raw[0])) continue;
+                foreach (var token in raw.Trim().TrimEnd(';').Split(','))
+                    if (token.Trim().Length > 0) n++;
             }
-
-            if (prefixMap.Count > 0)
-            {
-                _bigCtyPrefixes = prefixMap;
-                _bigCtyExceptions = exceptionMap;
-            }
-            else
-            {
-                LastError = "Big CTY file parsed but no prefixes found; format may have changed.";
-            }
+            return n;
         }
 
         private static string Child(XmlNode parent, string tag)

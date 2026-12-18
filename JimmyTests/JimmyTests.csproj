@@ -36,6 +36,11 @@
       <HintPath>..\WSJTX_Controller\bin\Debug\net10.0-windows\Jimmy Next.dll</HintPath>
       <Private>true</Private>
     </Reference>
+    <!-- The shipped grid -> US state file UsGridStateMap reads from Resources beside the dll. -->
+    <None Include="..\WSJTX_Controller\Resources\grid.dat">
+      <Link>Resources\grid.dat</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <!-- SQLite managed DLL, needed for LogbookDb tests. -->
     <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
   </ItemGroup>

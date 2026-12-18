@@ -139,73 +139,11 @@ namespace WsjtxUdpLib.Messages.Out
         /// </summary>
         public bool OffAir { get; set; }            //not used, possible spare variable
 
-        public bool IsCallTo(string myCall)
-        {
-            // Callsigns are case-insensitive (there's no such thing as a case-sensitive
-            // callsign) -- a plain == here always failed to match whenever myCall's stored
-            // case differed from the decoded message's (always uppercase on the wire).
-            // Confirmed live, 2026-08-07: under Jimmy Native, myCall keeps whatever case the
-            // operator typed in Options (e.g. "kb0uzt"), so every single incoming reply was
-            // silently misclassified as NOT directed at us -- it fell through to the
-            // AddSelectedCall "not toMyCall" branch, which never reaches AddAllCallDict, so
-            // NOTHING the QSO partner sent ever got recorded for logging, even though the
-            // native engine's own auto-sequencer used it correctly to drive the exchange.
-            // External WSJT-X masked this for years: WSJT-X always echoes its OWN callsign
-            // back in its Status messages as uppercase regardless of how it was typed, so
-            // myCall ended up uppercase there by coincidence, matching the wire text.
-            return myCall != null
-                && myCall.Equals(WsjtxMessage.ToCall(Message), StringComparison.OrdinalIgnoreCase);
-        }
-
-        public bool Is73()
-        {
-            return WsjtxMessage.Is73(Message);
-        }
-
-        public bool IsRR73()
-        {
-            return WsjtxMessage.IsRR73(Message);
-        }
-
-        public bool Is73orRR73()
-        {
-            return WsjtxMessage.Is73orRR73(Message);
-        }
-
-        public bool IsCQ()
-        {
-            return WsjtxMessage.IsCQ(Message);
-        }
-
-        public bool IsReply()
-        {
-            return WsjtxMessage.IsReply(Message);
-        }
-
-        public bool IsRogers()
-        {
-            return WsjtxMessage.IsRogers(Message);
-        }
-
-        public bool IsContest()
-        {
-            return WsjtxMessage.IsContest(Message);
-        }
-
-        public bool IsInvalidType()
-        {
-            return WsjtxMessage.IsInvalidType(Message);
-        }
-
-        // 2026-09-26 (parser migration): a directed CQ's target comes from EffectiveSemantic
-        // (Nexus's own parse -- CqDirection) instead of WsjtxMessage.DirectedTo re-parsing the
-        // text; every caller (queue admission, award tagging, POTA logging) is covered here.
-        // myCall is irrelevant to IsCq/CqTarget, so none is passed. A bare DecodeMessage (never
-        // ingested, so never classified) keeps the WsjtxMessage parse.
+        // POTA / SOTA CQs, by Nexus's reading of the decode (its CQ direction).
         private WSJTX_Controller.SemanticDecode CqSemantic() =>
             this is EnqueueDecodeMessage e
                 ? WSJTX_Controller.SemanticExtensions.EffectiveSemantic(e, null)
-                : WSJTX_Controller.SemanticDecode.FromWsjtxMessage(Message, null);
+                : WSJTX_Controller.SemanticDecode.ForText(Message, null);
 
         public bool IsPota()
         {
@@ -219,19 +157,10 @@ namespace WsjtxUdpLib.Messages.Out
             return s.IsCq && s.CqTarget == "SOTA";
         }
 
+        // A "/H" word (Fox/Hound Hound designation): a text heuristic, not a reading of the message.
         public bool IsFoxHound()
         {
             return WsjtxMessage.IsFoxHound(Message);
-        }
-
-        public string DeCall()
-        {
-            return WsjtxMessage.DeCall(Message);
-        }
-
-        public string ToCall()
-        {
-            return WsjtxMessage.ToCall(Message);
         }
 
         public override string ToString()
@@ -304,7 +233,19 @@ namespace WsjtxUdpLib.Messages.Out
         public int Azimuth { get; set; }
         public int Rank { get; set; }
         public int SequenceNumber { get; set; }
-        public int Quality { get; set; }
+        // How likely the station is to answer at this stage of its QSO, by Nexus's reading of
+        // the message: a CQ HIGH, RR73 / 73 MEDIUM, RRR MARGINAL, anything else LOW.
+        public int Quality
+        {
+            get
+            {
+                var s = WSJTX_Controller.SemanticExtensions.EffectiveSemantic(this, null);
+                if (s.IsCq) return (int)Qualities.HIGH;
+                if (s.IsRr73 || s.Is73) return (int)Qualities.MEDIUM;
+                if (s.IsRrr) return (int)Qualities.MARGINAL;
+                return (int)Qualities.LOW;
+            }
+        }
 
         // Authoritative "last heard" instant for a queued station (2026-09-09). Stamped by
         // CallQueueStore.AddCall when the call enters the queue and REFRESHED by
@@ -341,8 +282,8 @@ namespace WsjtxUdpLib.Messages.Out
         internal WSJTX_Controller.SemanticDecode Semantic { get; set; }
 
         // Nexus's own worked-before facts for this decode (DecodeRow worked / worked_band /
-        // new_dxcc / new_band / country), carried only for WorkedShadowComparer. Nothing decides
-        // on them. Null when the engine did not send them.
+        // new_dxcc / new_band / country), which decide worked before and new country (NexusWorked).
+        // Null when the engine did not send them.
         internal WSJTX_Controller.NexusWorkedFlags NexusWorked { get; set; }
 
         // Minor words a title-caser should leave lowercase (mid-string) rather than
@@ -489,7 +430,6 @@ namespace WsjtxUdpLib.Messages.Out
                 OffAir = src.OffAir,
                 AutoGen = true,
             };
-            enqueueDecodeMessage.SetMsgQuality();
             return enqueueDecodeMessage;
         }
 
@@ -520,7 +460,6 @@ namespace WsjtxUdpLib.Messages.Out
             enqueueDecodeMessage.Azimuth = Azimuth;
             enqueueDecodeMessage.Distance = Distance;
             enqueueDecodeMessage.SequenceNumber = SequenceNumber;
-            enqueueDecodeMessage.Quality = Quality;
             enqueueDecodeMessage.Rank = Rank;
             enqueueDecodeMessage.LastHeardUtc = LastHeardUtc;
 
@@ -533,15 +472,6 @@ namespace WsjtxUdpLib.Messages.Out
         // must stay null here, not throw -- DeepCopy runs on the UI thread inside a Direct
         // completion callback, where an ArgumentNullException would be an unhandled app crash.
         private static string CopyString(string str) => str;
-
-        //quality is how likely a station is to answer while in the current stage of a QSO
-        private void SetMsgQuality()
-        {
-            if (IsCQ()) Quality = (int)Qualities.HIGH;
-            else if (Is73orRR73()) Quality = (int)Qualities.MEDIUM;
-            else if (IsRogers()) Quality = (int)Qualities.MARGINAL;
-            else Quality = (int)Qualities.LOW;
-        }
 
     }
 }

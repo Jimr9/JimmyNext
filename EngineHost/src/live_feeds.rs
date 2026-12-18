@@ -90,6 +90,12 @@ pub struct LiveFeedsCache {
     /// GETTING_OUT's last read of the store: (when, window minutes, spots), reused for a minute
     /// so the Who Hears Me refresh does not read the whole file every time.
     heard_read: Mutex<Option<(Instant, i64, Vec<propagation::PathSpot>)>>,
+
+    /// Station Watch (2026-12-17): the calls Jimmy watches, and each one's newest report, on the
+    /// same PSK Reporter connection as our own reports (one connection, not Jimmy's second one).
+    /// A changed list makes the connection subscribe again with it (`pskr_resubscribe`).
+    watch: Mutex<(Vec<String>, std::collections::HashMap<String, propagation::PathSpot>)>,
+    pskr_resubscribe: AtomicBool,
 }
 
 impl LiveFeedsCache {
@@ -108,6 +114,8 @@ impl LiveFeedsCache {
             human_cluster_configured: dx_cluster_addr.map(|a| !a.trim().is_empty()).unwrap_or(false),
             heard: Mutex::new(None),
             heard_read: Mutex::new(None),
+            watch: Mutex::new((Vec::new(), std::collections::HashMap::new())),
+            pskr_resubscribe: AtomicBool::new(false),
         })
     }
 
@@ -120,13 +128,16 @@ impl LiveFeedsCache {
         if !self.mycall.is_empty() && self.mycall != "NOCALL" {
             let cache = self.clone();
             std::thread::spawn(move || {
-                let topics = propagation::pskr_mqtt_topics(&cache.mycall);
-                let topic_refs: Vec<&str> = topics.iter().map(|s| s.as_str()).collect();
-                static PSKR_STOP: AtomicBool = AtomicBool::new(false);
                 // Nexus 1.26 beta 8: a station that hears itself matches both filters and the
                 // broker sends that report twice -- counted once, as Nexus does.
                 let mut seen = propagation::PskrSeenReports::new();
                 let mut refusal_logged = false;
+                // Our own topics plus one per watched call; subscribed again when the list changes.
+                loop {
+                let mut topics = propagation::pskr_mqtt_topics(&cache.mycall);
+                topics.extend(cache.watched_calls().iter().map(|c| format!("pskr/filter/v2/+/+/{c}/#")));
+                let topic_refs: Vec<&str> = topics.iter().map(|s| s.as_str()).collect();
+                cache.pskr_resubscribe.store(false, Ordering::SeqCst);
                 tempo_net::mqtt::subscribe(
                     PSKR_MQTT_ADDR,
                     &format!("jimmy-{}", cache.mycall),
@@ -138,12 +149,18 @@ impl LiveFeedsCache {
                         if let Some(spot) =
                             propagation::parse_pskr_mqtt_payload(topic, payload, now_unix())
                         {
-                            cache.keep_heard(&spot);
-                            if let Ok(mut b) = cache.live_spots.write() {
-                                b.push(spot);
-                            }
                             if let Ok(mut t) = cache.pskr_last_event.write() {
                                 *t = Some(Instant::now());
+                            }
+                            cache.keep_watched(&spot);
+                            // Only a report of OUR signal, or one we heard, is ours to keep.
+                            let ours = spot.tx_call.eq_ignore_ascii_case(&cache.mycall)
+                                || spot.rx_call.eq_ignore_ascii_case(&cache.mycall);
+                            if ours {
+                                cache.keep_heard(&spot);
+                                if let Ok(mut b) = cache.live_spots.write() {
+                                    b.push(spot);
+                                }
                             }
                         }
                     },
@@ -154,9 +171,10 @@ impl LiveFeedsCache {
                             eprintln!("[pskr] the PSK Reporter broker refused {refused} of {asked} topics");
                         }
                     },
-                    &PSKR_STOP,
+                    &cache.pskr_resubscribe,
                     &cache.pskr_connected,
                 );
+                }
             });
         }
 
@@ -446,6 +464,57 @@ impl LiveFeedsCache {
     }
 
     /// Keep one live report when it is of OUR signal (Nexus's heard_report_rows rule).
+    fn watched_calls(&self) -> Vec<String> {
+        self.watch.lock().map(|w| w.0.clone()).unwrap_or_default()
+    }
+
+    /// WATCH_CALLS: the calls Station Watch follows. A different list subscribes again.
+    pub fn set_watch(&self, calls: Vec<String>) {
+        let mut calls: Vec<String> = calls
+            .into_iter()
+            .map(|c| c.trim().to_ascii_uppercase())
+            .filter(|c| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '/'))
+            .collect();
+        calls.sort();
+        calls.dedup();
+        let Ok(mut w) = self.watch.lock() else { return };
+        if w.0 == calls {
+            return;
+        }
+        w.1.retain(|k, _| calls.contains(k));
+        w.0 = calls;
+        self.pskr_resubscribe.store(true, Ordering::SeqCst);
+    }
+
+    fn keep_watched(&self, spot: &propagation::PathSpot) {
+        let Ok(mut w) = self.watch.lock() else { return };
+        let call = spot.tx_call.to_ascii_uppercase();
+        if !w.0.contains(&call) {
+            return;
+        }
+        let newer = w.1.get(&call).is_none_or(|old| spot.time >= old.time);
+        if newer {
+            w.1.insert(call, spot.clone());
+        }
+    }
+
+    /// WATCH_SPOTS: the watched calls and each one's newest report.
+    pub fn watch_json(&self) -> serde_json::Value {
+        let Ok(w) = self.watch.lock() else { return serde_json::json!({}) };
+        let spots: Vec<serde_json::Value> = w
+            .1
+            .values()
+            .map(|s| {
+                serde_json::json!({
+                    "call": s.tx_call, "senderGrid": s.tx_grid, "spotter": s.rx_call, "spotterGrid": s.rx_grid,
+                    "band": s.band.label(), "mode": s.mode, "snr": s.snr, "freqMhz": s.freq_mhz, "time": s.time,
+                    "spotterDxcc": propagation::dxcc::resolve(&s.rx_call).and_then(|i| i.dxcc),
+                })
+            })
+            .collect();
+        serde_json::json!({ "calls": w.0, "spots": spots })
+    }
+
     fn keep_heard(&self, spot: &propagation::PathSpot) {
         let rows = heard_report_rows(&self.mycall, std::slice::from_ref(spot));
         if rows.is_empty() {

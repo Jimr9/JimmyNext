@@ -175,9 +175,12 @@ namespace WSJTX_Controller
                 }
 
                 // Feature 1: wanted-anywhere alert — fires for any decode of a wanted callsign,
-                // regardless of whether the call will be admitted to the transmit queue.
+                // regardless of whether the call will be admitted to the transmit queue. Not below
+                // the weak-signal floor (AD9CA, 2026-12-18: "the noise plays but ... the station is
+                // not shown in the list"), the same rule as every other station sound.
+                bool belowFloor = ctrl.ignoreWeakSnrCheckBox.Checked && emsg.Snr <= (int)ctrl.minSnrNumUpDown.Value && deCall != callInProg;
                 if (ctrl.wantedCallAnywhereEnabled && wantedCalls.Count > 0
-                    && wantedCalls.Contains(deCall)
+                    && wantedCalls.Contains(deCall) && !belowFloor
                     && IsAlertCooledDown(_wantedAnywhereAlertTimes, deCall, WantedAnywhereAlertCooldownSecs)
                     && !(ctrl.soundEnabled_WantedAnywhere && !string.IsNullOrEmpty(ctrl.soundFile_WantedAnywhere)
                          && SoundedThisPeriod("WANTED_ANYWHERE", emsg)))
@@ -363,15 +366,15 @@ namespace WSJTX_Controller
                     }
 
                     if (isPota) DebugOutput($"{_potaLog.DictString()}");
-                    List<string> list;
-                    if (isPota && _potaLog.TryGetValue(deCall, out list))
+                    if (isPota)
                     {
                         string band = FreqToBandStr(dialFrequency / 1e6);
                         if (band == null) band = "???";
-                        string date = PotaLogTracker.Today;     // UTC: the POTA day
-                        string potaInfo = $"{date},{band},{mode}";
-                        DebugOutput($"{spacer}potaInfo:{potaInfo}");
-                        if (list.Contains(potaInfo))
+                        // The park the station is spotted at now: an activator who moved to a
+                        // second park the same UTC day is a new contact (POTA's rule).
+                        string parkNow = StationLocation.NewestSpotPark(deCall, band, DateTime.UtcNow)?.Reference;
+                        DebugOutput($"{spacer}potaInfo:{PotaLogTracker.Today},{band},{mode},{parkNow ?? "(park unknown)"}");
+                        if (_potaLog.AlreadyLogged(deCall, band, mode, parkNow))
                         {
                             DebugOutput($"{spacer}rejected, already logged POTA");
                             return;
