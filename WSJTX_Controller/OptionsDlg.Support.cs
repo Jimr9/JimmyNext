@@ -175,7 +175,20 @@ namespace WSJTX_Controller
             _supportRequestsList = HelperList("Support requests", new[] { ("Callsign", 75), ("Type", 100), ("Name", 100), ("Email", 130), ("Sent", 150), ("Size", 60), ("Computer", 110) }, y, ref tab);
             // Control+C copies the selected report's computer ID, for allowlist.txt or blocklist.txt
             // on the support server (2026-12-18).
-            _supportRequestsList.AccessibleDescription = "Control+C copies the computer ID";
+            _supportRequestsList.AccessibleDescription = "Control+C copies the computer ID. Control+1 to 7 sorts by a column";
+            // Sorting (2026-12-18): a heading click, or Control+1..7 for the keyboard (a screen
+            // reader can't reach a heading by Tab); the same column again reverses. The new order
+            // is spoken once, and the selected report stays selected.
+            _supportRequestsList.ColumnClick += (s, e) => SortRequestsBy(e.Column);
+            _supportRequestsList.KeyDown += (s, e) =>
+            {
+                if (!e.Control || e.Alt || e.Shift) return;
+                int col = e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D7 ? e.KeyCode - Keys.D1
+                        : e.KeyCode >= Keys.NumPad1 && e.KeyCode <= Keys.NumPad7 ? e.KeyCode - Keys.NumPad1 : -1;
+                if (col < 0) return;
+                e.Handled = e.SuppressKeyPress = true;
+                SortRequestsBy(col);
+            };
             _supportRequestsList.KeyDown += (s, e) =>
             {
                 if (!(e.Control && e.KeyCode == Keys.C)) return;
@@ -509,13 +522,73 @@ namespace WSJTX_Controller
             var problem = HelperListProblem(quiet);
             if (problem != null) { _supportRequests.Clear(); ListNote(_supportRequestsList, problem); return; }
             var r = await Controller.RunSupportBusy(busy, ct => HelperService().ListSupport(ct));
-            _supportRequests = SupportService.Requests(r);
-            _supportRequestsList.Items.Clear();
-            foreach (var q in _supportRequests)
-                _supportRequestsList.Items.Add(new ListViewItem(new[] { q.Callsign, SupportNames.TypeLabel(q.Category), q.Name, q.Email, When(q.SubmittedUtc), SizeText(q.Bytes), q.ComputerId ?? "" }));
+            _supportRequests = SortedRequests(SupportService.Requests(r), _requestSortColumn, _requestSortDescending);
+            FillRequests(null);
             if (!r.Ok) ListNote(_supportRequestsList, "Could not read the list: " + r.Error);
             else if (_supportRequests.Count == 0) ListNote(_supportRequestsList, "No support requests.");
             if (!r.Ok && !quiet) HelperFailed("read the support requests", r);
+        }
+
+        // The list's order: newest first until a column is chosen.
+        private int _requestSortColumn = 4;
+        private bool _requestSortDescending = true;
+        internal static readonly string[] RequestColumnNames = { "Callsign", "Type", "Name", "Email", "Sent", "Size", "Computer" };
+
+        // Sent and Size start newest / largest first; the text columns start A to Z.
+        internal static List<SupportService.SupportRequest> SortedRequests(List<SupportService.SupportRequest> list, int column, bool descending)
+        {
+            Func<SupportService.SupportRequest, string> text = column switch
+            {
+                0 => q => q.Callsign ?? "", 1 => q => SupportNames.TypeLabel(q.Category) ?? "", 2 => q => q.Name ?? "",
+                3 => q => q.Email ?? "", 6 => q => q.ComputerId ?? "", _ => null,
+            };
+            Func<SupportService.SupportRequest, DateTime> sent = q => SupportNames.ParseUtc(q.SubmittedUtc) ?? DateTime.MinValue;
+            IOrderedEnumerable<SupportService.SupportRequest> o =
+                text != null ? (descending ? list.OrderByDescending(text, StringComparer.OrdinalIgnoreCase) : list.OrderBy(text, StringComparer.OrdinalIgnoreCase))
+                : column == 5 ? (descending ? list.OrderByDescending(q => q.Bytes) : list.OrderBy(q => q.Bytes))
+                : (descending ? list.OrderByDescending(sent) : list.OrderBy(sent));
+            return o.ThenByDescending(sent).ThenBy(q => q.Ticket ?? "", StringComparer.Ordinal).ToList();
+        }
+
+        // What is spoken after a sort, e.g. "Sorted by Sent, newest first".
+        internal static string RequestSortText(int column, bool descending) =>
+            "Sorted by " + RequestColumnNames[column] + ", " + (column == 4 ? (descending ? "newest first" : "oldest first")
+                : column == 5 ? (descending ? "largest first" : "smallest first") : (descending ? "Z to A" : "A to Z"));
+
+        private void SortRequestsBy(int column)
+        {
+            if (column < 0 || column >= RequestColumnNames.Length) return;
+            _requestSortDescending = column == _requestSortColumn ? !_requestSortDescending : (column == 4 || column == 5);
+            _requestSortColumn = column;
+            if (_supportRequests.Count == 0) return;
+            string keep = _supportRequestsList.SelectedIndices.Count == 1 && _supportRequestsList.SelectedIndices[0] < _supportRequests.Count
+                ? _supportRequests[_supportRequestsList.SelectedIndices[0]].Ticket : null;
+            _supportRequests = SortedRequests(_supportRequests, column, _requestSortDescending);
+            FillRequests(keep);
+            try
+            {
+                _supportRequestsList.AccessibilityObject.RaiseAutomationNotification(
+                    System.Windows.Forms.Automation.AutomationNotificationKind.Other,
+                    System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
+                    RequestSortText(column, _requestSortDescending));
+            }
+            catch { }
+        }
+
+        private void FillRequests(string selectTicket)
+        {
+            _supportRequestsList.BeginUpdate();
+            _supportRequestsList.Items.Clear();
+            foreach (var q in _supportRequests)
+                _supportRequestsList.Items.Add(new ListViewItem(new[] { q.Callsign, SupportNames.TypeLabel(q.Category), q.Name, q.Email, When(q.SubmittedUtc), SizeText(q.Bytes), q.ComputerId ?? "" }));
+            int i = selectTicket == null ? -1 : _supportRequests.FindIndex(q => q.Ticket == selectTicket);
+            if (i >= 0)
+            {
+                _supportRequestsList.Items[i].Selected = true;
+                _supportRequestsList.Items[i].Focused = true;
+                _supportRequestsList.EnsureVisible(i);
+            }
+            _supportRequestsList.EndUpdate();
         }
 
         private SupportService.SupportRequest SelectedRequest()

@@ -2282,6 +2282,7 @@ static class JimmyTests
         SupportLinkTests();
         SupportServiceTests();
         SupportSpamProtectionTests();
+        SupportRequestSortTests();
         PasswordRevealTests();
         AwardNamesTests();
         BulkEditApplyTests();
@@ -22022,6 +22023,25 @@ static class JimmyTests
     // again" time in the sender's own display time; a refusal that sending again cannot pass
     // offers no Retry; the helper list carries the computer ID; a too-big report drops its
     // oldest log first.
+    static void SupportRequestSortTests()
+    {
+        Console.WriteLine("\n── Support Helper: report list sorting ──");
+        SupportService.SupportRequest R(string call, string utc, long bytes) =>
+            new SupportService.SupportRequest { Callsign = call, SubmittedUtc = utc, Bytes = bytes, Ticket = call + utc, Category = "bug" };
+        var list = new List<SupportService.SupportRequest>
+        {
+            R("W9VT", "2026-12-17T10:00:00+00:00", 300), R("AD9CA", "2026-12-18T19:12:03+00:00", 100), R("KF4CCG", "2026-12-16T08:00:00+00:00", 200),
+        };
+        string Calls(List<SupportService.SupportRequest> l) => string.Join(",", l.Select(q => q.Callsign));
+        CheckStr("Sent, newest first", Calls(OptionsDlg.SortedRequests(list, 4, true)), "AD9CA,W9VT,KF4CCG");
+        CheckStr("Sent, oldest first", Calls(OptionsDlg.SortedRequests(list, 4, false)), "KF4CCG,W9VT,AD9CA");
+        CheckStr("Callsign, A to Z", Calls(OptionsDlg.SortedRequests(list, 0, false)), "AD9CA,KF4CCG,W9VT");
+        CheckStr("Size, largest first", Calls(OptionsDlg.SortedRequests(list, 5, true)), "W9VT,KF4CCG,AD9CA");
+        CheckStr("spoken: Sent", OptionsDlg.RequestSortText(4, true), "Sorted by Sent, newest first");
+        CheckStr("spoken: Callsign", OptionsDlg.RequestSortText(0, false), "Sorted by Callsign, A to Z");
+        CheckStr("spoken: Size", OptionsDlg.RequestSortText(5, false), "Sorted by Size, smallest first");
+    }
+
     static void SupportSpamProtectionTests()
     {
         Console.WriteLine("\n── Support service spam protection (Jimmy Next side) ──");
