@@ -427,10 +427,22 @@ namespace WSJTX_Controller
                 { "freq", freq }, { "country", country }, { "distAz", distAz }, { "age", age }, { "oe", oe },
                 { "descr", descr }, { "rankStr", rankStr }, { "cqType", cqType },
                 // Open Spotting Network chance, ", 34%" (nothing without a score or Show scores off).
-                { "score", OpenSpotting.RowText(call) }
+                { "score", OpenSpotting.RowText(call) },
+                { "park", ParkRowText(call) }
             };
             return RowFormatter.BuildOrderedRow(fieldMap, callWaitingRowOrderFields, fallback);
         }
+
+        // "park" row field (2026-12-19): the POTA park the station is spotted at on the band we're
+        // on (the same spot the logging and POTA repeat check use), or nothing when not spotted.
+        private string ParkRowText(string call)
+        {
+            if (string.IsNullOrEmpty(call)) return "";
+            return ParkRowTextOf(StationLocation.NewestSpotPark(call, FreqToBandStr(dialFrequency / 1e6), DateTime.UtcNow)?.Reference);
+        }
+
+        internal static string ParkRowTextOf(string reference) =>
+            string.IsNullOrWhiteSpace(reference) ? "" : $", park {reference.Trim().ToUpperInvariant()}";
 
         private void UpdateListIfChanged(ListBox lb, List<string> newItems)
         {
@@ -585,6 +597,7 @@ namespace WSJTX_Controller
                     { "tag", tag }, { "side", $", {side}" }, { "callsign", callsign }, { "message", message },
                     { "snr", snr }, { "freq", freq }, { "grid", grid }, { "country", country }, { "distAz", distAz },
                     { "score", OpenSpotting.RowText(rawDeCall) },
+                    { "park", ParkRowText(rawDeCall) },
                 };
                 items.Add(RowFormatter.BuildOrderedRow(fieldMap, rawDecodeRowOrderFields, fallback));
                 keys.Add($"{rawDeCall}|{d.Message}|{d.SinceMidnight.Ticks}");
@@ -2211,8 +2224,15 @@ namespace WSJTX_Controller
         {
             var lines = new List<string>();
             for (int i = _sessionLogged.Count - 1; i >= 0; i--)
+                lines.Add(LoggedLine(_sessionLogged[i]));
+            return lines;
+        }
+
+        // One Auto-logged row. The POTA park (2026-12-19, testers) follows the band, ", park US-1234",
+        // only when the contact was logged with one.
+        internal string LoggedLine((string Call, string Band, string Mode, string Sent, string Received, string Country, string Park) e)
+        {
             {
-                var e = _sessionLogged[i];
                 string line = string.IsNullOrEmpty(e.Country) ? Spacify(e.Call) : $"{Spacify(e.Call)}, {e.Country}";
                 if (!string.IsNullOrEmpty(e.Band))
                 {
@@ -2220,15 +2240,15 @@ namespace WSJTX_Controller
                         ? e.Band.Substring(0, e.Band.Length - 1) + " meters" : e.Band;
                     line += $", {band}{(string.IsNullOrEmpty(e.Mode) || e.Mode == "FT8" ? "" : " " + e.Mode)}";
                 }
+                line += ParkRowTextOf(e.Park);
                 string sentPart = string.IsNullOrEmpty(e.Sent) ? "" : $"S {e.Sent}";
                 string rcvdPart = string.IsNullOrEmpty(e.Received) ? "" : $"R {e.Received}";
                 string reportsPart = rcvdPart.Length > 0 && sentPart.Length > 0 ? $"{rcvdPart}, {sentPart}"
                     : rcvdPart.Length > 0 ? rcvdPart
                     : sentPart;
                 if (reportsPart.Length > 0) line += $", {reportsPart}";
-                lines.Add(line);
+                return line;
             }
-            return lines;
         }
 
         private void ShowLogged()

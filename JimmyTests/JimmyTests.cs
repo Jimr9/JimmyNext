@@ -4127,6 +4127,13 @@ static class JimmyTests
             // change (looked up from per-band history at display time). Rows must be unchanged.
             Check("Session list: ...every row unchanged by the band change (country/state kept)",
                   sessionLines.SequenceEqual(linesBefore) && sessionLines[0].Contains(", USA, 20 meters"), true);
+            // 2026-12-19 (testers): the logged park follows the band; no park, no change.
+            CheckStr("Auto-logged row: a POTA park follows the band",
+                wc.LoggedLine(("W9VT", "20m", "FT8", "-08", "-12", "Indiana", "US-1234")),
+                wc.Spacify("W9VT") + ", Indiana, 20 meters, park US-1234, R -12, S -08");
+            CheckStr("Auto-logged row: no park reads as before",
+                wc.LoggedLine(("W9VT", "20m", "FT4", "-08", "-12", "Indiana", "")),
+                wc.Spacify("W9VT") + ", Indiana, 20 meters FT4, R -12, S -08");
         }
         catch (Exception ex)
         {
@@ -26725,6 +26732,11 @@ static class JimmyTests
                 RowDisplayOrderDlg.CallWaitingDefaultFields.Contains("score") && !RowDisplayOrderDlg.CallWaitingDefaultOrder.Contains("score"), true);
             Check("'score' is a Raw Decodes field, unchecked by default",
                 RowDisplayOrderDlg.RawDecodeDefaultFields.Contains("score") && !RowDisplayOrderDlg.RawDecodeDefaultOrder.Contains("score"), true);
+            Check("'park' is a Stations Available and Raw Decodes field, unchecked by default",
+                RowDisplayOrderDlg.CallWaitingDefaultFields.Contains("park") && !RowDisplayOrderDlg.CallWaitingDefaultOrder.Contains("park")
+                && RowDisplayOrderDlg.RawDecodeDefaultFields.Contains("park") && !RowDisplayOrderDlg.RawDecodeDefaultOrder.Contains("park"), true);
+            CheckStr("park row text", WsjtxClient.ParkRowTextOf(" us-1234 "), ", park US-1234");
+            CheckStr("no park -> nothing in the row", WsjtxClient.ParkRowTextOf(null), "");
 
             // 2026-12-10, Nexus's consent: asked once; an older file with a switch on is an earlier yes.
             System.Func<string, string> ini(string take, string show, string consented) =>

@@ -16,7 +16,7 @@ namespace WSJTX_Controller
         // list in this dialog. Never trimmed -- shrinking it would silently strip fields an
         // existing operator has already chosen.
         public static readonly string[] CallWaitingDefaultFields =
-            { "callp", "pri", "tag", "cqType", "grid", "snr", "freq", "country", "distAz", "age", "oe", "descr", "rankStr", "score" };
+            { "callp", "pri", "tag", "cqType", "grid", "snr", "freq", "country", "distAz", "age", "oe", "descr", "rankStr", "score", "park" };
 
         // The DEFAULT ORDER (which fields are checked, and in what order) for a fresh install,
         // a missing INI key, and the "Restore Default" button. Must stay identical to
@@ -39,7 +39,10 @@ namespace WSJTX_Controller
             { "cqType", "CQ type" },
             // "score" (2026-12-06): the Open Spotting Network's chance that a call to the station
             // ends in a contact, ", 34%". Listed only while Show scores is on; unchecked by default.
-            { "score", "Contact chance" }
+            { "score", "Contact chance" },
+            // "park" (2026-12-19): the POTA park the station is spotted at on this band, ", park US-1234",
+            // or nothing when not spotted. Unchecked by default.
+            { "park", "Park" }
         };
 
         // ── Raw Decodes row fields ────────────────────────────────────────────────
@@ -47,7 +50,7 @@ namespace WSJTX_Controller
         // Decodes list land on a callsign instead of always hitting the TX1:/TX2: side
         // label every row otherwise starts with.
         public static readonly string[] RawDecodeDefaultFields =
-            { "callsign", "side", "tag", "message", "snr", "freq", "grid", "country", "distAz", "score" };
+            { "callsign", "side", "tag", "message", "snr", "freq", "grid", "country", "distAz", "score", "park" };
 
         // Default order for fresh install / missing key / Restore Default -- see
         // CallWaitingDefaultOrder's comment. Matches WsjtxClient.rawDecodeRowOrderFields and
@@ -59,7 +62,8 @@ namespace WSJTX_Controller
         {
             { "callsign", "Call Sign" }, { "side", "TX1/TX2" }, { "tag", "Alert" },
             { "message", "Raw Message" }, { "snr", "SNR" }, { "freq", "Audio Frequency" }, { "grid", "Grid" },
-            { "country", "Country/State" }, { "distAz", "Distance and Direction" }, { "score", "Contact chance" }
+            { "country", "Country/State" }, { "distAz", "Distance and Direction" }, { "score", "Contact chance" },
+            { "park", "Park" }
         };
 
         // ── Spot Watch row fields ─────────────────────────────────────────────────

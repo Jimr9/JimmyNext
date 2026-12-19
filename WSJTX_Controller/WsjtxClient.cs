@@ -497,8 +497,9 @@ namespace WSJTX_Controller
         // Country/state is captured AT LOG TIME too: Country(call) reads the per-band decode
         // history (allCallDict), which a band change clears, so looking it up at display time lost
         // it for every earlier band's contacts (operator report 2026-09-27).
-        private readonly List<(string Call, string Band, string Mode, string Sent, string Received, string Country)> _sessionLogged
-            = new List<(string Call, string Band, string Mode, string Sent, string Received, string Country)>();
+        // Park (2026-12-19, testers): the POTA park logged with the contact, "" when none.
+        private readonly List<(string Call, string Band, string Mode, string Sent, string Received, string Country, string Park)> _sessionLogged
+            = new List<(string Call, string Band, string Mode, string Sent, string Received, string Country, string Park)>();
 
         // Dedup guard for a QSO logged via Direct mode's own real completion detection
         // (DirectApplyStatus's curTxMsg/callInProg/Is73orRR73 -> LogQso -> RequestLog,
@@ -3320,7 +3321,7 @@ namespace WSJTX_Controller
                 // invented, stored/offered as "" per the field's own contract.
                 _loggedReports[call] = (rstSent ?? "", rstRecd ?? "");   // presentation only -- see field comment
                 PreparedSpotLogged(call);   // a station prepared from a spot is done with once it is logged
-                _sessionLogged.Add((call, CurrentBandStr, mode, rstSent ?? "", rstRecd ?? "", Country(call)));
+                _sessionLogged.Add((call, CurrentBandStr, mode, rstSent ?? "", rstRecd ?? "", Country(call), parkRef ?? ""));
                 ShowLogged();
                 loggedCall = call;
                 loggedSentReport = rstSent ?? "";
