@@ -2512,7 +2512,7 @@ namespace WSJTX_Controller
             // press while transmitting (AudioLevel sets _meterFeedbackUntil).
             string meterSpeech = MeterFeedback.Update(ctrl.Radio.TxMeterFeedback,
                 tuning || (transmitting && DateTime.UtcNow < _meterFeedbackUntil),
-                radio.TxPoW, radio.TxAlc, ctrl.NativeEngine.AudioOutputDevice, DateTime.UtcNow,
+                radio.TxPoW, radio.AlcInZone, ctrl.NativeEngine.AudioOutputDevice, DateTime.UtcNow,
                 m => DebugOutput($"{Time()} [METER-FEEDBACK] {m}"),
                 startOfTune: tuning);
             if (meterSpeech != null)
@@ -5178,6 +5178,14 @@ namespace WSJTX_Controller
         // polled this (Hamlib's ALC level has no WSJT-X-parity feature depending on it today);
         // carried here only because the engine already reports it in the same SNAPSHOT.
         public double? TxAlc { get; set; }
+        // Where the radio's own ALC zone ends on TxAlc's bar (RadioStatus.tx_alc_zone): 0.5 on the
+        // FT-991A, FT-710 and FTDX10, which Nexus reads on the full meter; null = the whole bar.
+        public double? TxAlcZone { get; set; }
+        // ALC as a share of the radio's own zone (2026-12-18), so the tone and the spoken hint mean
+        // the same on every radio; TxAlc itself unchanged where there is no zone.
+        internal double? AlcInZone => AlcInZoneOf(TxAlc, TxAlcZone);
+        internal static double? AlcInZoneOf(double? alc, double? zone) =>
+            alc.HasValue && zone.HasValue && zone.Value > 0 && zone.Value < 1 ? alc.Value / zone.Value : alc;
         // Calibrated output watts, where the rig/backend can report them (tempo-app/src/dto.rs:
         // RadioStatus.tx_po_w) -- distinct from RfPower's raw 0.0-1.0 Hamlib fraction. Not polled
         // by RigctldClient at all before this (Hamlib's plain rigctld protocol has no calibrated-

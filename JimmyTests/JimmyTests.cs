@@ -2093,6 +2093,7 @@ static class JimmyTests
         DirectModePlumbingParityTests();
         StillUnconfirmedReachesQueueTests();
         WeakNewDxccNoSoundTests();
+        AlcZoneTests();
         LogbookExportKindsTests();
         UnconfirmedAreaAdmissionTests();
         NarrationTextStructuredPayloadTests();
@@ -4361,6 +4362,18 @@ static class JimmyTests
     // Weak signal floor and the New DXCC sound (2026-12-18, a tester through Jim: "the alert
     // plays for a station below my floor"). Floor on at -15: a New DXCC at -16 is not listed and
     // plays no sound; one at -10 is listed and sounds, proving the sound is really wired here.
+    static void AlcZoneTests()
+    {
+        Console.WriteLine("\n── ALC measured against the radio's own zone ──");
+        var r = System.Text.Json.JsonSerializer.Deserialize<DirectRadioStatus>("{\"txAlc\":0.25,\"txAlcZone\":0.5}", WsjtxClient.DirectJsonOptions);
+        Check("zone read from the engine's txAlcZone", r.TxAlcZone == 0.5, true);
+        Check("Yaesu half-scale zone: 0.25 of the bar is 0.50 of the zone", Math.Abs(r.AlcInZone.Value - 0.5) < 1e-9, true);
+        var k = System.Text.Json.JsonSerializer.Deserialize<DirectRadioStatus>("{\"txAlc\":0.25}", WsjtxClient.DirectJsonOptions);
+        Check("no zone (Kenwood and most radios): unchanged", k.AlcInZone == 0.25, true);
+        Check("no ALC reading: none", DirectRadioStatus.AlcInZoneOf(null, 0.5) == null, true);
+        CheckStr("Yaesu 0.15 on the bar is now \"high\"", WsjtxClient.AlcHint(DirectRadioStatus.AlcInZoneOf(0.15, 0.5).Value), WsjtxClient.AlcHint(0.30));
+    }
+
     static void WeakNewDxccNoSoundTests()
     {
         Console.WriteLine("\n── Weak signal floor: no New DXCC sound below the floor ──");

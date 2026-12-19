@@ -408,10 +408,10 @@ namespace WSJTX_Controller
                         string swr = Wording.Fill("Msg.MeterSwr", ("Swr", $"{radio.TxSwr.Value:0.0}"));
                         parts.Add(explain ? $"{swr}, {SwrHint(radio.TxSwr.Value)}" : swr);
                     }
-                    if (radio.TxAlc.HasValue)
+                    if (radio.AlcInZone.HasValue)
                     {
-                        string alc = Wording.Fill("Msg.MeterAlc", ("Alc", $"{radio.TxAlc.Value:0.00}"));
-                        parts.Add(explain ? $"{alc}, {AlcHint(radio.TxAlc.Value)}" : alc);
+                        string alc = Wording.Fill("Msg.MeterAlc", ("Alc", $"{radio.AlcInZone.Value:0.00}"));
+                        parts.Add(explain ? $"{alc}, {AlcHint(radio.AlcInZone.Value)}" : alc);
                     }
 
                     // 2.0.58 (item 13) / Item 4 (2026-09-02) -- diagnostic only, no behavioral
