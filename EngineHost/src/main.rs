@@ -1360,8 +1360,8 @@ fn read_one_control_line(
 /// `AC111;` (third digit: 1 start / 0 stop; `AC;` reads it back), sent as raw CAT through the SAME
 /// rigctld Nexus already runs, with Nexus's own client (Rig::rigctld, send_raw_set / send_raw) --
 /// never a second connection to the radio. That client never keys, so dropping it never unkeys.
-/// Kenwood backend only for now (operator decision 2026-09-29: the whole Kenwood family, not one
-/// model). Every step is confirmed by reading the radio back, so a model that answers differently
+/// The whole Kenwood family (operator decision 2026-09-29), and since 2026-12-19 Yaesu and Icom
+/// through Hamlib's TUNE operation ([`AtuRoute`], [`hamlib_atu`]). Every step is confirmed by reading the radio back, so a model that answers differently
 /// is reported, never assumed. Nothing here ever sends a menu (EX) or power (PC) command: the
 /// radio's own settings, e.g. the TS-590SG's Menu 57, stay as the operator set them.
 /// A tune-up is the radio's (or its external tuner's) own job: Jimmy never stops one by itself
@@ -1403,12 +1403,57 @@ fn grid_states_json() -> &'static str {
 
 // The "ERR ..." texts below are matched word for word by Jimmy (WsjtxClient.AtuEngineMessage,
 // 2026-10-05) so each can be reworded in Wording.txt -- change one here, change it there too.
+/// Which way a radio's tuner is started (2026-12-19). Kenwood: the AC command below, as since
+/// 2026-09-29. Yaesu and Icom (Hamlib's Icom backend also drives the Xiegu G90, X6100, X6200,
+/// X5105 and X108G): Hamlib's own TUNE operation (`G TUNE`), which writes each model's own
+/// start -- Yaesu `AC002`, the FT-710's `AC003` (newcat.c), Icom `1C 01 02` (icom.c). Not
+/// Nexus's `U TUNER 2`, which these two backends clamp to "tuner in" and never start
+/// (rigmodels::hamlib_atu_start_tune_reaches). A model Hamlib gives no TUNE operation answers
+/// it with a refusal, and Jimmy then says to press TUNE on the radio. Every other backend: no.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AtuRoute {
+    Kenwood,
+    HamlibTune,
+    None,
+}
+
+fn atu_route(rig_model: u32) -> AtuRoute {
+    match rig_model / 1000 {
+        2 => AtuRoute::Kenwood,
+        1 | 3 => AtuRoute::HamlibTune,
+        _ => AtuRoute::None,
+    }
+}
+
+/// One line to the rigctld Nexus already runs, as a new client of it (never a second
+/// connection to the radio), and its answer: for a set, Hamlib's "RPRT <n>".
+fn rigctld_line(port: u16, line: &str) -> Option<String> {
+    use std::io::{BufRead, Write};
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).ok()?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok()?;
+    s.write_all(format!("{line}\n").as_bytes()).ok()?;
+    let mut reply = String::new();
+    std::io::BufReader::new(s).read_line(&mut reply).ok()?;
+    Some(reply.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string())
+}
+
+/// What a `G TUNE` answer means: Ok when the radio took it, else the reason Jimmy says.
+fn hamlib_tune_answer(reply: Option<&str>) -> Result<(), String> {
+    match reply {
+        None => Err("No answer from the radio".to_string()),
+        Some(r) if r == "RPRT 0" => Ok(()),
+        // -11 not available, -1 invalid, -4 not implemented: this model has no TUNE operation
+        // in Hamlib, or the radio refused it.
+        Some(_) => Err("This radio's tuner can't be started from the keyboard, press TUNE on the radio".to_string()),
+    }
+}
+
 fn kenwood_atu(engine: &Arc<Mutex<Engine>>, cmd: &str) -> String {
-    const KENWOOD_BACKEND: u32 = 2;
     let (port, model) = {
         let e = engine.lock().unwrap_or_else(|e| e.into_inner());
-        if e.settings().rig_model / 1000 != KENWOOD_BACKEND {
-            return "ERR Starting this radio's tuner from Jimmy works only with Kenwood radios so far".to_string();
+        if atu_route(e.settings().rig_model) == AtuRoute::None {
+            return "ERR This radio's tuner can't be started from the keyboard, press TUNE on the radio".to_string();
         }
         if cmd == "ATU_START" {
             if e.tuning() || e.on_air() {
@@ -1424,6 +1469,9 @@ fn kenwood_atu(engine: &Arc<Mutex<Engine>>, cmd: &str) -> String {
         (e.settings().rigctld_port, e.settings().rig_model)
     }; // engine lock released before any network I/O
     let mut rig = tempo_audio::rig::Rig::rigctld(&format!("127.0.0.1:{port}"));
+    if atu_route(model) == AtuRoute::HamlibTune {
+        return hamlib_atu(engine, &mut rig, port, cmd);
+    }
     let Some(reply) = rig.send_raw("AC;") else {
         return "ERR No answer from the radio".to_string();
     };
@@ -1440,22 +1488,7 @@ fn kenwood_atu(engine: &Arc<Mutex<Engine>>, cmd: &str) -> String {
         return format!("OK {} {} {tx} {swr} {reply}", digits[2], digits[1]);
     }
     if cmd == "ATU_RECEIVE" {
-        // The operator's second press (or Escape, or Jimmy's backstop) ends a tune-up's transmit:
-        // the SWR first, while the carrier is still on, then PTT off -- the same as the radio's
-        // own button, and even while the radio still says "tuning" (it does for the whole of a
-        // TX hold). Confirmed only by reading the radio back; a few reads, as it may take a moment.
-        // Replies "OK receive <swr|->".
-        let swr = if rig.read_ptt() == Some(true) { kenwood_swr(&mut rig) } else { "-".to_string() };
-        let _ = rig.ptt(false);
-        for _ in 0..6 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            match rig.read_ptt() {
-                Some(false) => return format!("OK receive {swr}"),
-                Some(true) => { let _ = rig.ptt(false); }
-                None => {}
-            }
-        }
-        return "ERR Could not return the radio to receive, check the radio".to_string();
+        return atu_receive(&mut rig);
     }
     // Start: the commands for this model (kenwood_atu_start_commands), a moment apart.
     for (i, c) in kenwood_atu_start_commands(model, digits).iter().enumerate() {
@@ -1469,6 +1502,49 @@ fn kenwood_atu(engine: &Arc<Mutex<Engine>>, cmd: &str) -> String {
     // Same stand-down Nexus does when a tune-up reaches the radio (#322).
     engine.lock().unwrap_or_else(|e| e.into_inner()).note_atu_tune_started();
     "OK".to_string()
+}
+
+/// The Yaesu/Icom half of [`kenwood_atu`] (2026-12-19), the same three commands and answers.
+/// Start: `G TUNE`, confirmed only by Hamlib's answer -- whether the radio then tunes is its own
+/// business, as on Kenwood. Status: "OK ? <tuner in 1|0|?> <transmitting 1|0|?> <swr|-> -" --
+/// these radios have no "tuning" read, and Jimmy uses only the transmit answer. Receive: the
+/// same SWR read and PTT off as Kenwood's.
+fn hamlib_atu(engine: &Arc<Mutex<Engine>>, rig: &mut tempo_audio::rig::Rig, port: u16, cmd: &str) -> String {
+    if cmd == "ATU_STATUS" {
+        let tx = match rig.read_ptt() { Some(true) => '1', Some(false) => '0', None => '?' };
+        let tuner_in = match rig.read_func("TUNER") { Some(true) => '1', Some(false) => '0', None => '?' };
+        let swr = if tx == '1' { kenwood_swr(rig) } else { "-".to_string() };
+        return format!("OK ? {tuner_in} {tx} {swr} -");
+    }
+    if cmd == "ATU_RECEIVE" {
+        return atu_receive(rig);
+    }
+    match hamlib_tune_answer(rigctld_line(port, "G TUNE").as_deref()) {
+        Ok(()) => {
+            engine.lock().unwrap_or_else(|e| e.into_inner()).note_atu_tune_started();
+            "OK".to_string()
+        }
+        Err(why) => format!("ERR {why}"),
+    }
+}
+
+/// The operator's second press (or Escape, or Jimmy's backstop) ends a tune-up's transmit: the
+/// SWR first, while the carrier is still on, then PTT off -- the same as the radio's own button,
+/// and even while the radio still says "tuning" (a Kenwood does for the whole of a TX hold).
+/// Confirmed only by reading the radio back; a few reads, as it may take a moment.
+/// Replies "OK receive <swr|->".
+fn atu_receive(rig: &mut tempo_audio::rig::Rig) -> String {
+    let swr = if rig.read_ptt() == Some(true) { kenwood_swr(rig) } else { "-".to_string() };
+    let _ = rig.ptt(false);
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        match rig.read_ptt() {
+            Some(false) => return format!("OK receive {swr}"),
+            Some(true) => { let _ = rig.ptt(false); }
+            None => {}
+        }
+    }
+    "ERR Could not return the radio to receive, check the radio".to_string()
 }
 
 /// The radio's SWR while it transmits (Hamlib's meter read of Kenwood's RM meter), one decimal,
@@ -3770,6 +3846,20 @@ mod tests {
         let mut split = Vec::new();
         drop_uncounted_rows(&mut rows, &mut split, &[], |r| r.1);
         assert_eq!(rows, [("B", false)]);
+    }
+
+    #[test]
+    fn tuner_route_by_backend_and_hamlib_answers() {
+        assert_eq!(atu_route(2037), AtuRoute::Kenwood); // TS-590SG
+        assert_eq!(atu_route(1035), AtuRoute::HamlibTune); // a Yaesu
+        assert_eq!(atu_route(3078), AtuRoute::HamlibTune); // IC-7610
+        assert_eq!(atu_route(3087), AtuRoute::HamlibTune); // an Icom-backend Xiegu
+        assert_eq!(atu_route(1), AtuRoute::None); // Hamlib's dummy rig, backend 0
+        assert_eq!(atu_route(25016), AtuRoute::None);
+        assert_eq!(hamlib_tune_answer(Some("RPRT 0")), Ok(()));
+        assert!(hamlib_tune_answer(Some("RPRT -11")).unwrap_err().contains("press TUNE on the radio"));
+        assert!(hamlib_tune_answer(Some("RPRT -1")).is_err());
+        assert_eq!(hamlib_tune_answer(None), Err("No answer from the radio".to_string()));
     }
 
     #[test]

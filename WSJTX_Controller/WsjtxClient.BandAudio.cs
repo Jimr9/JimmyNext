@@ -602,7 +602,8 @@ namespace WSJTX_Controller
         // Alt+Shift+T (operator request, 2026-09-29): run the radio's OWN automatic antenna tuner,
         // like pressing its TUNE button -- not Alt+T's audio test tone. The radio keys itself for
         // the tune-up; Jimmy never touches its power setting or menus. EngineHost's kenwood_atu
-        // (main.rs) sends the command through Nexus's rigctld and says why it is Kenwood-only.
+        // (main.rs) sends the command through Nexus's rigctld: Kenwood's AC command, or Hamlib's TUNE
+        // operation for Yaesu and Icom radios (Xiegu included), 2026-12-19.
         //
         // What CAT can know (operator's TS-590SG, 2026-10-05): not a tune-up's progress or result.
         // A quick one shows nothing at all, and a radio set to hold transmit after tuning (the
@@ -749,7 +750,7 @@ namespace WSJTX_Controller
         // own. A reason not listed here -- e.g. Nexus's own transmit-busy reasons -- is said as sent.
         private static readonly (string Reason, string Key, bool HasAnswer)[] AtuEngineReasons =
         {
-            ("Starting this radio's tuner from Jimmy works only with Kenwood radios so far", "Msg.TunerKenwoodOnly", false),
+            ("This radio's tuner can't be started from the keyboard, press TUNE on the radio", "Msg.TunerCannotStart", false),
             ("Still transmitting, stop first", "Msg.TunerStillTransmitting", false),
             ("TX locked, this frequency is outside your license privileges", "Msg.TunerTxLocked", false),
             ("No answer from the radio", "Msg.TunerNoAnswer", false),

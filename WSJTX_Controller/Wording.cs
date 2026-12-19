@@ -123,7 +123,7 @@ namespace WSJTX_Controller
             ("Msg.TunerNeedsEngine", "Antenna tuner needs the native engine, which isn't currently reachable.", "Alt+Shift+T without the engine"),
             ("Msg.TunerStillWorking", "Tuner still working", "the tuner key pressed while the last press is still reaching the radio"),
             ("Msg.TunerStopTuneFirst", "Stop Tune before starting the antenna tuner", "Alt+Shift+T while Alt+T tune is on"),
-            ("Msg.TunerKenwoodOnly", "Starting this radio's tuner from Jimmy works only with Kenwood radios so far", "the tuner key on a radio that is not a Kenwood"),
+            ("Msg.TunerCannotStart", "This radio's tuner can't be started from the keyboard, press TUNE on the radio", "the tuner key on a radio whose tuner cannot be started over CAT"),
             ("Msg.TunerStillTransmitting", "Still transmitting, stop first", "the tuner key while Jimmy is transmitting"),
             ("Msg.TunerTxLocked", "TX locked, this frequency is outside your license privileges", "the tuner key on a frequency you may not transmit on"),
             ("Msg.TunerNoAnswer", "No answer from the radio", "the tuner key, but the radio did not answer"),

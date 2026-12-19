@@ -22402,6 +22402,7 @@ static class JimmyTests
         CheckStr("tuner refusal reworded", WsjtxClient.AtuEngineMessage("Still transmitting, stop first"), "Stop sending first");
         CheckStr("tuner refusal with the radio's answer", WsjtxClient.AtuEngineMessage("Unexpected tuner answer from the radio: ?;"), "Odd answer ?;");
         CheckStr("tuner refusal not reworded: built-in words", WsjtxClient.AtuEngineMessage("No answer from the radio"), "No answer from the radio");
+        CheckStr("tuner: a radio whose tuner cannot be started", WsjtxClient.AtuEngineMessage("This radio's tuner can't be started from the keyboard, press TUNE on the radio"), "This radio's tuner can't be started from the keyboard, press TUNE on the radio");
         CheckStr("tuner refusal not listed: said as sent", WsjtxClient.AtuEngineMessage("Tuning is busy elsewhere"), "Tuning is busy elsewhere");
         Wording.SetForTest(null);
         try
