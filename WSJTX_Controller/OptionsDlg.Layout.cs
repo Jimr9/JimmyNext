@@ -146,6 +146,18 @@ namespace WSJTX_Controller
             // ── Audio: the Decode Engine page, by what is on it ──
             decodeEnginePanel.AccessibleName = "Audio";
 
+            // ── Audio: the FT8/FT4 transmit tone level, from Radio (Jim, 2026-12-22) ──
+            // It is the audio drive level, so it goes below the audio levels. The two meter
+            // settings under it stay on Radio, closing the gap: they are about the radio's meter.
+            // Both pages are built in Load, so these are 100% coordinates.
+            int toneTop = _radioTxLevelGroupBox.Top, toneShift = _radioTxLevelGroupBox.Height + 8;
+            radioPanel.Controls.Remove(_radioTxLevelGroupBox);
+            foreach (Control c in radioPanel.Controls) if (c.Top > toneTop) c.Top -= toneShift;
+            var audioControls = decodeEnginePanel.Controls.Cast<Control>().ToList();
+            _radioTxLevelGroupBox.TabIndex = audioControls.Count == 0 ? 0 : audioControls.Max(c => c.TabIndex) + 1;
+            _radioTxLevelGroupBox.Location = new Point(5, (audioControls.Count == 0 ? 0 : audioControls.Max(c => c.Bottom)) + 12);
+            decodeEnginePanel.Controls.Add(_radioTxLevelGroupBox);
+
             // ── Logbooks and Lookups, General entry: two settings about saved and predicted data ──
             int gBottom = _svcGeneral.Controls.Cast<Control>().Max(c => c.Bottom);
             int gTab = _svcGeneral.Controls.Cast<Control>().Max(c => c.TabIndex) + 1;

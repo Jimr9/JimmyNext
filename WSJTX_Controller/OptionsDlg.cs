@@ -36,7 +36,8 @@ namespace WSJTX_Controller
         // SoundsTabIndex) were already dead code before this change -- nothing ever read them --
         // so they're not being carried forward.
         private const int HotkeysCategoryIndex = 4;   // 2026-12-21: Smart Mode page added after Transmit
-        private System.Windows.Forms.Panel smartModePanel;   // 2026-10-01: Basic (was 0) is now setup's last step
+        private System.Windows.Forms.Panel smartModePanel;
+        private System.Windows.Forms.Panel rawDecodesPanel, speechPanel;   // 2026-12-22: pages split off Advanced UI and Notifications   // 2026-10-01: Basic (was 0) is now setup's last step
 
         // Advanced UI tab — controls created dynamically in BuildAdvancedUiTab()
         private System.Windows.Forms.CheckBox advCallLayoutCheckBox;
@@ -343,8 +344,8 @@ namespace WSJTX_Controller
             // (EnterSetupMode), every choice on it also set elsewhere.
             var categoryPanels = _categoryPanels = new List<Control> {
                 generalPanel, receiveReplyPanel, transmitPanel, smartModePanel, hotkeysPanel,
-                advUiPanel, wantedCallsPanel, spotWatchPanel, spottingNetworksPanel, soundsPanel, radioPanel,
-                decodeEnginePanel, decodePanel, frequenciesPanel, notificationsPanel, logbookSyncPanel,
+                advUiPanel, rawDecodesPanel, wantedCallsPanel, spotWatchPanel, spottingNetworksPanel, soundsPanel, radioPanel,
+                decodeEnginePanel, decodePanel, frequenciesPanel, notificationsPanel, speechPanel, logbookSyncPanel,
                 appearancePanel, stationOperatorPanel, profilesPanel
             };
             AddOtherProgramsCategory(categoryPanels);   // output to other programs (OptionsDlg.OtherPrograms.cs)
@@ -1737,7 +1738,21 @@ namespace WSJTX_Controller
             // BuildGeneralTab/ApplyGeneralSettings) where it's available in both modes.
 
             advUiPanel.Controls.Add(layoutGroup);
-            y += 165;
+
+            // Raw Decodes is its own Options page, right after Advanced UI (Jim, 2026-12-22):
+            // the three groups below are all about that list. The page says first that they work
+            // with the advanced layout, since they are dimmed (and skipped by Tab) while it is off.
+            if (rawDecodesPanel == null)
+                rawDecodesPanel = new System.Windows.Forms.Panel { AccessibleName = "Raw Decodes", AutoScroll = true, Dock = System.Windows.Forms.DockStyle.Fill, Name = "rawDecodesPanel" };
+            else rawDecodesPanel.Controls.Clear();
+            rawDecodesPanel.Controls.Add(new System.Windows.Forms.TextBox
+            {
+                ReadOnly = true, Multiline = true, BorderStyle = System.Windows.Forms.BorderStyle.None, BackColor = System.Drawing.SystemColors.Control,
+                TabStop = true, TabIndex = 0, Font = font, AccessibleName = "About raw decodes",
+                Location = new System.Drawing.Point(8, 8), Size = new System.Drawing.Size(640, 34),
+                Text = "What the Raw Decodes list shows. These settings work when the advanced stations available layout is on, on the Advanced UI page.",
+            });
+            y = 48;
 
             // ── Group: Message types ──────────────────────────────────────────────
             var msgGroup = new System.Windows.Forms.GroupBox
@@ -1757,7 +1772,7 @@ namespace WSJTX_Controller
             rawShowPotaCheckBox     = MakeCheck(msgGroup, "POTA messages",    "POTA messages",     165, 44, 10, ctrl.rawShowPota,      font);
             rawShowSotaCheckBox     = MakeCheck(msgGroup, "SOTA messages",    "SOTA messages",     165, 66, 11, ctrl.rawShowSota,      font);
             rawShowDxCheckBox       = MakeCheck(msgGroup, "DX messages",      "DX messages",       165, 88, 12, ctrl.rawShowDx,        font);
-            advUiPanel.Controls.Add(msgGroup);
+            rawDecodesPanel.Controls.Add(msgGroup);
 
             // ── Group: Display fields ─────────────────────────────────────────────
             var displayGroup = new System.Windows.Forms.GroupBox
@@ -1773,7 +1788,7 @@ namespace WSJTX_Controller
             rawShowGridCheckBox    = MakeCheck(displayGroup, "Grid",              "Show Grid",               8,   44, 14, ctrl.rawShowGrid,     font);
             rawShowCountryCheckBox = MakeCheck(displayGroup, "Country",           "Show Country",            8,   66, 15, ctrl.rawShowCountry,  font);
             rawShowDistAzCheckBox  = MakeCheck(displayGroup, "Distance/Azimuth",  "Show Distance Azimuth",  165, 22, 16, ctrl.rawShowDistAz,   font);
-            advUiPanel.Controls.Add(displayGroup);
+            rawDecodesPanel.Controls.Add(displayGroup);
             y += 132;
 
             // ── Group: Advanced filters ───────────────────────────────────────────
@@ -1791,7 +1806,7 @@ namespace WSJTX_Controller
             rawOnlyRankedCheckBox    = MakeCheck(filtersGroup, "Show only stations matching current ranking filters","Only ranked",             8,  68, 20, ctrl.rawOnlyRanked,    font);
             rawPriorityTagsCheckBox  = MakeCheck(filtersGroup, "Show priority tags in Raw Decodes",                 "Show priority tags",      8,  92, 21, ctrl.rawPriorityTags,  font);
             rawNewestFirstCheckBox   = MakeCheck(filtersGroup, "Show newest decodes at top",                        "Newest at top",           8, 116, 22, ctrl.rawNewestFirst,   font);
-            advUiPanel.Controls.Add(filtersGroup);
+            rawDecodesPanel.Controls.Add(filtersGroup);
 
             // All groups (except the enable checkbox itself) are dependent controls
             _advUiDependentControls.Add(advShowTx1CheckBox);
@@ -2819,7 +2834,7 @@ namespace WSJTX_Controller
             var txLevelHelp = new System.Windows.Forms.Label
             {
                 Text = "The engine's FT8/FT4 transmit tone (drive) level -- the software \"Pwr\" control. " +
-                       "Separate from the Radio input/output master level on the Audio page.",
+                       "Separate from the radio input and output levels above.",
                 Location = new System.Drawing.Point(10, 18),
                 Size = new System.Drawing.Size(372, 40),
                 Font = font,
@@ -4913,12 +4928,20 @@ namespace WSJTX_Controller
             y += repeatsGroup.Height + 8;
 
             // ── F. Global speech behaviour ─────────────────────────────────────────────────
+            // Its own Options page, Speech, right after Notifications (Jim, 2026-12-22): this
+            // page sets up one event at a time; Speech holds what applies to all of them, with
+            // its reset button and Notification order.
+            if (speechPanel == null)
+                speechPanel = new System.Windows.Forms.Panel { AccessibleName = "Speech", AutoScroll = true, Dock = System.Windows.Forms.DockStyle.Fill, Name = "speechPanel" };
+            else speechPanel.Controls.Clear();
+            int eventsBottom = y;
+            y = 8;
             var globalGroup = new System.Windows.Forms.GroupBox
             {
                 Text = "Global speech behaviour", Location = new System.Drawing.Point(L, y),
                 Size = new System.Drawing.Size(W, 244), Font = font,
             };
-            notificationsPanel.Controls.Add(globalGroup);
+            speechPanel.Controls.Add(globalGroup);
             globalGroup.Controls.Add(new System.Windows.Forms.Label
             {
                 Text = "Routine RX / TX / QSO status line -- when to speak:",
@@ -5093,7 +5116,7 @@ namespace WSJTX_Controller
             // ── G. Reset ────────────────────────────────────────────────────────────────────
             var resetAllButton = new System.Windows.Forms.Button
             {
-                Text = "Reset all events to defaults", Location = new System.Drawing.Point(L, y),
+                Text = "Reset all events to defaults", Location = new System.Drawing.Point(L, eventsBottom),
                 Size = new System.Drawing.Size(210, 27), TabIndex = tabIdx++, Font = font,
                 AccessibleName = "Reset all events to defaults",
             };
@@ -5101,12 +5124,12 @@ namespace WSJTX_Controller
             notificationsPanel.Controls.Add(resetAllButton);
             var resetGlobalButton = new System.Windows.Forms.Button
             {
-                Text = "Reset global speech settings", Location = new System.Drawing.Point(L + 222, y),
+                Text = "Reset global speech settings", Location = new System.Drawing.Point(L, y),
                 Size = new System.Drawing.Size(210, 27), TabIndex = tabIdx++, Font = font,
                 AccessibleName = "Reset global speech settings to defaults",
             };
             resetGlobalButton.Click += ResetGlobalSpeech_Click;
-            notificationsPanel.Controls.Add(resetGlobalButton);
+            speechPanel.Controls.Add(resetGlobalButton);
 
             // Notification-joining support (2026-09-11): opens NotificationJoinOrderDlg, applying
             // immediately (like Controller.OpenRowDisplayOrderEditor's row-order dialogs) rather
@@ -5114,19 +5137,19 @@ namespace WSJTX_Controller
             // its own.
             var notificationOrderButton = new System.Windows.Forms.Button
             {
-                Text = "Notification order...", Location = new System.Drawing.Point(L + 444, y),
+                Text = "Notification order...", Location = new System.Drawing.Point(L + 222, y),
                 Size = new System.Drawing.Size(180, 27), TabIndex = tabIdx++, Font = font,
                 AccessibleName = "Notification order",
             };
             notificationOrderButton.Click += NotificationOrder_Click;
-            notificationsPanel.Controls.Add(notificationOrderButton);
+            speechPanel.Controls.Add(notificationOrderButton);
 
             // Only for a Jimmy Next started with --wording (Controller.wordingEditorUnlocked).
             if (ctrl.wordingEditorUnlocked)
             {
                 var wordingButton = new System.Windows.Forms.Button
                 {
-                    Text = "Wording...", Location = new System.Drawing.Point(L, y + 34),
+                    Text = "Wording...", Location = new System.Drawing.Point(L + 222, eventsBottom),
                     Size = new System.Drawing.Size(120, 27), TabIndex = tabIdx++, Font = font,
                     AccessibleName = "Wording",
                 };
