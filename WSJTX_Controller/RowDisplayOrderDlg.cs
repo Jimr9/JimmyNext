@@ -135,6 +135,8 @@ namespace WSJTX_Controller
             _debug = debug;
             InitializeComponent();
             BuildLoggedTab();
+            // 2026-12-21: a page list like Options instead of tabs.
+            CategoryListNav.ReplaceTabs(tabControl);
             PopulateList(callWaitingListBox, CallWaitingDefaultFields, CallWaitingFieldLabels, currentCallWaitingOrder,
                 callWaitingMoveUpButton, callWaitingMoveDownButton, allCallWaitingOrder);
             PopulateList(rawDecodeListBox, RawDecodeDefaultFields, RawDecodeFieldLabels, currentRawDecodeOrder,

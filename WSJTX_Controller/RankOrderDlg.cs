@@ -106,6 +106,9 @@ namespace WSJTX_Controller
         };
 
         // ── Constructor ────────────────────────────────────────────────────────
+        private ListBox _pageList;
+        private const int PAGE_SORT = 1;   // Normal Sort Order, the second page
+
         public RankOrderDlg(
             List<WsjtxClient.RankMethods> currentOrder,
             WsjtxClient.RankMethods? currentBeam,
@@ -114,6 +117,8 @@ namespace WSJTX_Controller
             List<WsjtxClient.CallCategory> allCallingOrder = null)
         {
             InitializeComponent();
+            // 2026-12-21: a page list like Options instead of tabs.
+            _pageList = CategoryListNav.ReplaceTabs(tabControl);
             PopulateCallingList(currentCallingPriorities, allCallingOrder);
             PopulateSortList(currentOrder, allSortOrder);
             PopulateBeamCombo(currentBeam);
@@ -343,7 +348,7 @@ namespace WSJTX_Controller
 
             if (selected.Count == 0)
             {
-                tabControl.SelectedTab = sortTabPage;
+                _pageList.SelectedIndex = PAGE_SORT;
                 MessageBox.Show(this,
                     "At least one sort option must be checked.",
                     "Stations Available Sort Order",

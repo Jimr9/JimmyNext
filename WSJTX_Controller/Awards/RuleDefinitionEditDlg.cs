@@ -54,7 +54,7 @@ namespace WSJTX_Controller
                 ? (existing != null ? $"New Rule Definition (from {existing.Name})" : "New Rule Definition")
                 : $"Edit Rule Definition — {existing.Name}";
             StartPosition   = FormStartPosition.CenterParent;
-            MinimumSize     = new Size(600, 480);
+            MinimumSize     = new Size(780, 480);   // 2026-12-21: room for the page list
             Size            = new Size(640, 540);
             FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox     = true;
@@ -106,6 +106,9 @@ namespace WSJTX_Controller
             };
             Controls.Add(cancelBtn);
             CancelButton = cancelBtn;
+
+            // 2026-12-21: a page list like Options instead of tabs.
+            CategoryListNav.ReplaceTabs(tabs);
         }
 
         private TabPage BuildGeneralTab()

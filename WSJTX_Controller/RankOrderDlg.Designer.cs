@@ -252,7 +252,7 @@ namespace WSJTX_Controller
                 "\"Queue directed CQ calls for:\" text field (e.g. POTA SOTA).\r\n" +
                 "\r\n" +
                 "Ordinary CQ: also subject to the DX / Local origin filter\r\n" +
-                "and band-scope setting on the Receive tab.\r\n" +
+                "and band-scope setting on the Receive / Auto Reply page of Options.\r\n" +
                 "\r\n" +
                 "Calling Me: always enters the waiting queue regardless of\r\n" +
                 "this checkbox — Jimmy never hides a station calling you.\r\n" +

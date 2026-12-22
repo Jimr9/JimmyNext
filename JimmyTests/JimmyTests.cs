@@ -2152,6 +2152,7 @@ static class JimmyTests
         ManualCallAttemptTests();
         PotaUtcDayTests();
         PotaMarkOrderTests();
+        PagesNotTabsTests();
         NotificationHistoryServiceTests();
         NotificationDefaultsAllTemplatesValidTests();
         NotificationPolicyExtendedFieldsTests();
@@ -13844,6 +13845,38 @@ static class JimmyTests
     // KC1QXL, 2026-12-21 (KF8DES): a POTA activator also needed for an award shows both labels, in
     // the operator's Priorities order (POTA ranks with Directed CQ); the order wins, new countries
     // included; with POTA calls turned off it never outranks.
+    // 2026-12-21 (Jim): Row Display Order, Rank Order and the award rule editor use the same
+    // page list as Options instead of tabs. Building each window runs the move of every tab's
+    // controls into a page (a TabPage cannot be parented anywhere else, so a slip throws here).
+    static void PagesNotTabsTests()
+    {
+        Console.WriteLine("\n── Tabs replaced by a page list (Row Display Order, Rank Order, rule editor) ──");
+        IEnumerable<System.Windows.Forms.Control> All(System.Windows.Forms.Control c)
+        { foreach (System.Windows.Forms.Control k in c.Controls) { yield return k; foreach (var d in All(k)) yield return d; } }
+        string Pages(System.Windows.Forms.Form f)
+        {
+            var lb = All(f).OfType<System.Windows.Forms.ListBox>().FirstOrDefault(x => x.AccessibleName == "Pages");
+            return lb == null ? "(none)" : string.Join("|", lb.Items.Cast<object>());
+        }
+        using (var row = new RowDisplayOrderDlg(new List<string>(), new List<string>(), new List<string>(), false))
+        {
+            Check("Row Display Order: no tabs left", All(row).OfType<System.Windows.Forms.TabControl>().Any(), false);
+            CheckStr("Row Display Order: the four pages, in order", Pages(row), "Stations Available Row|Raw Decodes Row|Spot Watch Row|Auto-logged Row");
+            Check("Row Display Order: the first page is shown", All(row).OfType<System.Windows.Forms.CheckedListBox>().Count(x => x.AccessibleName != null && x.AccessibleName.StartsWith("Stations Available")) == 1, true);
+        }
+        var sort = Enum.GetValues(typeof(WsjtxClient.RankMethods)).Cast<WsjtxClient.RankMethods>().Take(1).ToList();
+        using (var rank = new RankOrderDlg(sort, null, new List<WsjtxClient.CallCategory>()))
+        {
+            Check("Rank Order: no tabs left", All(rank).OfType<System.Windows.Forms.TabControl>().Any(), false);
+            CheckStr("Rank Order: the three pages, in order", Pages(rank), "Priorities and Filters|Normal Sort Order|Help");
+        }
+        using (var rule = new RuleDefinitionEditDlg(null))
+        {
+            Check("Rule editor: no tabs left", All(rule).OfType<System.Windows.Forms.TabControl>().Any(), false);
+            CheckStr("Rule editor: the four pages, in order", Pages(rule), "General|Match|Confirmation & Target|Endorsements");
+        }
+    }
+
     static void PotaMarkOrderTests()
     {
         Console.WriteLine("\n── POTA mark follows the Priorities order ──");

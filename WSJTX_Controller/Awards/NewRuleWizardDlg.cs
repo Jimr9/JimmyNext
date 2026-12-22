@@ -71,7 +71,7 @@ namespace WSJTX_Controller
                 new Preset { Label = "DXCC Award (Simple Count)", Description = "Count distinct DXCC entities worked, no fixed checklist (e.g. \"Work 100 countries\").",
                     Build = () => new RuleDefinition { GroupBy = RuleGroupBy.Dxcc, Target = RuleTargetType.Count, Threshold = 100,
                         Description = "Work and confirm a number of distinct DXCC entities." } },
-                new Preset { Label = "Continental DXCC Award", Description = "DXCC entities limited to one continent (e.g. Worked All North America). Universe defaults to DXCC_NORTH_AMERICA -- change it on the Match tab to any DXCC_SOUTH_AMERICA/EUROPE/AFRICA/ASIA/OCEANIA.",
+                new Preset { Label = "Continental DXCC Award", Description = "DXCC entities limited to one continent (e.g. Worked All North America). Universe defaults to DXCC_NORTH_AMERICA -- change it on the Match page to any DXCC_SOUTH_AMERICA/EUROPE/AFRICA/ASIA/OCEANIA.",
                     Build = () => new RuleDefinition { GroupBy = RuleGroupBy.Dxcc, Universe = "DXCC_NORTH_AMERICA", Target = RuleTargetType.All,
                         Description = "Work and confirm all DXCC entities in one continent." } },
                 new Preset { Label = "CQ Zone Award (WAZ-style)", Description = "Work/confirm all 40 CQ zones.",
