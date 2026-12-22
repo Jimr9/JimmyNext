@@ -2295,14 +2295,20 @@ fn handle_control_connection(
             }
             match serde_json::from_str::<OwnLocation>(json) {
                 Ok(a) => {
-                    let entity = propagation::dxcc::resolve(a.call.trim()).map(|i| i.entity);
+                    let info = propagation::dxcc::resolve(a.call.trim());
+                    let entity = info.as_ref().map(|i| i.entity);
                     let my_state = tempo_core::contest::adif::own_state(entity, &a.state);
                     let profile = tempo_app::settings::StationProfile {
                         state: a.state,
                         county: a.county,
                         ..Default::default()
                     };
-                    let my_cnty = profile.my_cnty(entity);
+                    // MY_CNTY only for an entity ADIF gives a county list (operator, 2026-12-21,
+                    // G3VSH; Nexus #730): elsewhere TQSL reads it as a US county and refuses the
+                    // contact ("'US County State' set to value 'ENGLAND'"). The profile keeps it.
+                    let my_cnty = profile
+                        .my_cnty(entity)
+                        .filter(|_| info.as_ref().and_then(|i| i.dxcc).is_some_and(entity_has_county_list));
                     let _ = writeln!(stream, "OK {}", serde_json::json!({ "myState": my_state, "myCnty": my_cnty }));
                 }
                 Err(e) => {
@@ -4322,4 +4328,11 @@ mod tests {
         // (see run_control_server: an unrecognized/absent line just drops that connection).
         assert!(result.is_none(), "an oversized line with no newline must give up, not buffer without limit");
     }
+}
+
+/// ADIF 3.1.5 III.B.21 Secondary Administrative Subdivision: the only entities with a list, so
+/// the only ones a MY_CNTY may be written for -- United States, Alaska and Hawaii (US counties),
+/// the Russian districts, Ukraine, Japan, New Zealand and the Spanish DMEs.
+fn entity_has_county_list(dxcc: u32) -> bool {
+    matches!(dxcc, 291 | 6 | 110 | 15 | 54 | 61 | 126 | 151 | 288 | 339 | 170 | 21 | 29 | 32 | 281)
 }

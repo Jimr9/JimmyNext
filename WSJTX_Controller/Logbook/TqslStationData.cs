@@ -62,7 +62,9 @@ namespace WSJTX_Controller
             return string.Equals(loc.Fingerprint, fp, StringComparison.Ordinal) ? Recorded.Ok : Recorded.Changed;
         }
 
-        internal const string RepairHint = "open the contact in Logbook, check Allow editing and Allow editing protected fields, and use Choose TQSL Location";
+        // 2026-12-21 (G3VSH): where to do it for many at once -- the contact window alone meant one
+        // contact at a time, which with a screen reader he could not find.
+        internal const string RepairHint = "in Logbook, Edit tab, select the contacts and use Edit Selected: check Allow editing protected fields and Change TQSL location";
 
         // Why a contact is held from LoTW signing, or null when it can be signed.
         internal static string HeldWhy(Recorded r, string location, string stationCall, Dictionary<string, Location> locations, string loadError)

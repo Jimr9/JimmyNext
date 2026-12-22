@@ -1117,9 +1117,9 @@ def group17_still_needed_tag_clears_on_log(engine, v):
 
 
 def group18_weak_snr_removal(engine, v):
-    print("  ─ Group 18: Weak-signal floor, opt-in immediate removal ─")
-    print("    Requires 'Ignore SNR at or below' AND 'Remove from list immediately...'")
-    print("    checked in Options, floor above -28 (WARN otherwise).")
+    print("  ─ Group 18: Weak-signal floor removes a listed station at once ─")
+    print("    The floor is always on (2026-12-21, KF4CCG); a fresh test .ini starts at -30,")
+    print("    the lowest, and 'at or below' means a -30 decode is below it.")
     call = "W5WEA2"
     global _test_num
 
@@ -1129,33 +1129,146 @@ def group18_weak_snr_removal(engine, v):
     items = v.queue_items()
     was_queued = any(call.lower() in i.lower().replace(" ", "") for i in items)
     v._report(was_queued, f"D{_test_num:02d}: {call} queued at strong SNR", f"queue={items}")
+    if not was_queued:
+        return
 
-    engine.send_decode(f"CQ {call} EM63", from_call=call, snr=-28)
+    engine.send_decode(f"CQ {call} EM63", from_call=call, snr=-30)
     time.sleep(2.0)
     _test_num += 1
-    if not was_queued:
-        print(f"    ⚠ WARN  D{_test_num:02d}: skipped ({call} never confirmed queued)")
-        return
-    items = v.queue_items()
-    still_present = any(call.lower() in i.lower().replace(" ", "") for i in items)
-    if not still_present:
-        v._report(True, f"D{_test_num:02d}: {call} removed after weak decode", f"queue={items}")
-    else:
-        print(f"    ⚠ WARN  D{_test_num:02d}: {call} still queued after weak decode")
-        print( "           (not failed — requires: check 'Ignore SNR at or below' AND "
-               "'Remove from list immediately...' in Options, floor above -28)")
-        print(f"           queue={items}")
+    v.check_queue_not_contains(call, f"D{_test_num:02d}: {call} removed at once after a decode at the floor")
 
 
 def group19_weak_snr_first_decode(engine, v):
     print("  ─ Group 19: Weak-signal floor, first-decode admission ─")
     call = "W6FIR2"
     global _test_num
+    engine.send_decode(f"CQ {call} EM63", from_call=call, snr=-30)
+    time.sleep(2.0)
     _test_num += 1
-    step2_label = f"D{_test_num:02d}"
-    engine.send_decode(f"CQ {call} EM63", from_call=call, snr=-23)
-    v.check_queue_not_contains_warn(call, f"{step2_label}: {call} never queued (weak on first decode)",
-        "'Ignore SNR at or below' checked in Options, floor at or above -23")
+    v.check_queue_not_contains(call, f"D{_test_num:02d}: {call} never queued (at the floor on first decode)")
+
+
+def group20_closing_repeat_after_logged(engine, v):
+    print("  ─ Group 20: repeated report after a logged QSO stays the closing exchange ─")
+    print("    From KF4CCG's 12-18 log: HK3W logged, then repeated R-14 (missed our RR73)")
+    print("    with no new call of ours in between -- not a new contact, not listed.")
+    global _test_num
+    call = "HK3RPT"
+    ok = _real_logged_qso(engine, v, call, _test_num + 1)
+    _test_num += 1
+    ok = _report_real_logged_qso(v, ok, _test_num, call, "really logged (setup for repeated-report check)")
+    if not ok:
+        return
+    engine.set_transmitting(False)
+    engine.send_decode(f"{MY_CALL} {call} R-14", from_call=call)
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_queue_not_contains(call, f"D{_test_num:02d}: {call} repeating R-14 after being logged is NOT listed")
+
+
+def group21_report_after_new_call(engine, v):
+    print("  ─ Group 21: report answering our NEW call to a logged station is a new contact ─")
+    print("    From KF4CCG's 12-20 log: AA6PW logged at 23:58 UTC, called again with a grid")
+    print("    after 00:00 UTC. AA6PW never answered on the air; its report here is made up.")
+    global _test_num
+    call = "AA6NEW"
+    ok = _real_logged_qso(engine, v, call, _test_num + 1)
+    _test_num += 1
+    ok = _report_real_logged_qso(v, ok, _test_num, call, "really logged (setup for new-call check)")
+    if not ok:
+        return
+    engine.set_transmitting(False)
+    engine.clear_qso()
+    time.sleep(1.5)
+    engine.set_qso_txnow(f"{call} {MY_CALL} {MY_GRID}")   # our fresh call, the new UTC day
+    time.sleep(1.5)
+    engine.send_decode(f"{MY_CALL} {call} -12", from_call=call)
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_queue_contains(call, f"D{_test_num:02d}: {call}'s report after our new call is listed as a new contact")
+    engine.clear_qso()
+
+
+def group22_multi_signal_station(engine, v):
+    print("  ─ Group 22: a station calling CQ and answering others on other signals stays listed ─")
+    print("    From KC1QXL's 12-20 decodes: KZ2N sent CQ POTA and reports to others in the")
+    print("    same period; with 'Reply to CQ only' (default) it left the list each time.")
+    global _test_num
+    call = "W1MSIG"
+    engine.send_decode(f"CQ {call} FN30", from_call=call, snr=-5, freq_hz=813.0)
+    _test_num += 1
+    v.wait_for_queue(call, timeout=3.0)
+    items = v.queue_items()
+    was_queued = any(call.lower() in i.lower().replace(" ", "") for i in items)
+    v._report(was_queued, f"D{_test_num:02d}: {call} queued on its CQ", f"queue={items}")
+    if not was_queued:
+        return
+    engine.send_decodes([
+        {"from": call, "message": f"CQ {call} FN30", "snr": -5, "freqHz": 813.0},
+        {"from": call, "message": f"VK1AAA {call} -16", "snr": -9, "freqHz": 714.0},
+    ])
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_queue_contains(call, f"D{_test_num:02d}: {call} still listed after a CQ and a report in the same period")
+    engine.send_decode(f"VK1AAA {call} RR73", from_call=call, snr=-8, freq_hz=714.0)
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_queue_contains(call, f"D{_test_num:02d}: {call} still listed in a period with only its other signal")
+
+
+def group23_second_contact_logged(engine, v):
+    print("  ─ Group 23: a second contact with a logged station is logged, with its own report ─")
+    print("    From KC1QXL's 12-21 report: WT8J worked at 18:24, worked again at 19:30 from a")
+    print("    new park (picked, grid call, his +09, our R+05, his RR73, our 73) -- never logged.")
+    global _test_num
+    call = "WT8TST"
+    ok = _real_logged_qso(engine, v, call, _test_num + 1)
+    _test_num += 1
+    ok = _report_real_logged_qso(v, ok, _test_num, call, "really logged (first contact)")
+    if not ok:
+        return
+    engine.set_transmitting(False)
+    engine.clear_qso()
+    time.sleep(2.0)
+    engine.send_decode(f"CQ POTA {call} EM93", from_call=call, snr=12)
+    time.sleep(2.0)
+    reply = None
+    for attempt in range(6):
+        if not v.double_click_queue_row(call):
+            engine.send_decode(f"CQ POTA {call} EM93", from_call=call, snr=12)
+            time.sleep(1.5)
+            continue
+        reply = engine.wait_for_reply(timeout=5.0)
+        if reply and (reply.get("dxcall") or "").upper() == call:
+            break
+        reply = None
+    if reply is None:
+        print(f"    ⚠ WARN  D{_test_num + 1:02d}: could not pick {call} again (click automation) -- skipped")
+        return
+    engine.set_transmitting(True)
+    engine.set_qso_txnow(f"{call} {MY_CALL} {MY_GRID}")          # our new call, with our grid
+    time.sleep(1.5)
+    engine.set_transmitting(False)
+    time.sleep(0.5)
+    engine.send_decode(f"{MY_CALL} {call} +09", from_call=call, snr=5)
+    time.sleep(1.5)
+    engine.set_transmitting(True)
+    engine.set_qso_txnow(f"{call} {MY_CALL} R+05")
+    time.sleep(1.5)
+    engine.set_transmitting(False)
+    time.sleep(0.5)
+    engine.send_decode(f"{MY_CALL} {call} RR73", from_call=call, snr=9)
+    time.sleep(1.5)
+    engine.complete_qso_now(call, final="73")
+    time.sleep(2.5)
+    engine.set_transmitting(False)
+    time.sleep(2.0)
+    rows = [r for r in v.log_items() if call.lower() in r.lower().replace(" ", "")]
+    _test_num += 1
+    v._report(len(rows) >= 2, f"D{_test_num:02d}: {call}'s second contact is logged", f"rows={rows}")
+    _test_num += 1
+    v._report(any("+09" in r for r in rows), f"D{_test_num:02d}: the second contact carries its own report (+09)", f"rows={rows}")
+    engine.clear_qso()
 
 
 def run_tests(engine, v):
@@ -1184,6 +1297,10 @@ def run_tests(engine, v):
     group17_still_needed_tag_clears_on_log(engine, v)
     group18_weak_snr_removal(engine, v)
     group19_weak_snr_first_decode(engine, v)
+    group20_closing_repeat_after_logged(engine, v)
+    group21_report_after_new_call(engine, v)
+    group22_multi_signal_station(engine, v)
+    group23_second_contact_logged(engine, v)
 
     print("──── Test sequence complete ────")
     if v.available:

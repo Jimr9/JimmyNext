@@ -701,6 +701,18 @@ namespace WSJTX_Controller
         // (ProcessDecodeMsg's closingRepeat). One RR73 answering it is the closing exchange the
         // way Nexus and WSJT-X run it -- one answer per repeat heard -- never a runaway; the
         // answer uses the repeat up. Unanswered within MaxClosingRepeatSlots, it lapses.
+        // Our new over opens a contact (grid or bare calls, no report, roger or sign-off) with a
+        // station already logged this band and mode: noted, so its report back is the new
+        // contact, not a repeat from the old one (WsjtxClient.cs, _calledAgainSinceLogged).
+        private void NoteCallAgainAfterLogged(SemanticDecode tx, string engineDxcall)
+        {
+            if (tx == null || tx.IsCq || tx.IsReport || tx.IsRReport || tx.IsRrr || tx.IsRr73 || tx.Is73) return;
+            string to = !string.IsNullOrEmpty(engineDxcall) ? engineDxcall : tx.To;
+            if (string.IsNullOrEmpty(to) || !logList.Contains(to)) return;
+            if (_calledAgainSinceLogged.Add(to))
+                DebugOutput($"{Time()} '{to}' already logged; calling it again opens a new contact");
+        }
+
         private string _closingRepeatCall;
         private ulong? _closingRepeatSlot;
         private const ulong MaxClosingRepeatSlots = 3;
@@ -2674,6 +2686,7 @@ namespace WSJTX_Controller
                 // re-deriving it from the text on every read, even on a poll whose OWN envelope
                 // happens to be transiently absent.
                 _curTxMsgSemantic = SemanticExtensions.EffectiveTxSemantic(newTxMsg, snap.QsoTxSemantics, myCall);
+                NoteCallAgainAfterLogged(_curTxMsgSemantic, snap.Qso?.Dxcall);
             }
 
             // ── Post-Stage-12 cleanup S3 (2026-09-08): the transmitted-message PROTOCOL FACTS
@@ -2744,7 +2757,7 @@ namespace WSJTX_Controller
                     // ("previous RR73") for 19+ minutes afterward instead of returning to normal
                     // "N available stations" status, because callsWaiting is only computed when
                     // callInProg == null (WsjtxClient.Display.cs).
-                    if (!logList.Contains(callInProg))
+                    if (!ContactOnRecord(callInProg))
                         LogQso(callInProg);
 
                     // Finding 2, 2026-08-28 (read-only audit): only tear the QSO down if the
@@ -2757,7 +2770,7 @@ namespace WSJTX_Controller
                     // path back. "Nothing to log at all" (no report on record -- a partial
                     // exchange) is NOT a failed write: fall through and tear down as before so a
                     // broken exchange can't wedge callInProg forever.
-                    bool onRecord = logList.Contains(callInProg);
+                    bool onRecord = ContactOnRecord(callInProg);
                     // Write-fail retry, now BOUNDED (audit finding 2026-08-30 -- see
                     // _directWriteFailRetries' own comment). ++ only reached once the earlier
                     // !onRecord / same-failed-call guards pass, so it doesn't tick on a healthy
@@ -2927,7 +2940,7 @@ namespace WSJTX_Controller
                     // the Is73orRR73 branch above tears it down when the 73 is sent. logList /
                     // _liveLoggedQsoKeys dedupe so that later 73 cannot double-log. Also retries
                     // a failed early-RRR write on the next poll, same as Finding 2 above.
-                    if (!logList.Contains(callInProg))
+                    if (!ContactOnRecord(callInProg))
                         LogQso(callInProg);
                 }
             }
@@ -3546,6 +3559,14 @@ namespace WSJTX_Controller
             if (seq == _ft8StepDownSeq) return;
             _ft8StepDownSeq = seq;
             if (stepDown == null || seq == 0) return;
+            // Nexus 1.27 (#583, patched in early): a late decode that changes nothing -- no lighter
+            // preset (To empty) while not on Easy -- is only a warning. Silent (operator,
+            // 2026-12-21): the Decoding status line and the support report carry the times.
+            if (string.IsNullOrEmpty(stepDown.To) && !string.Equals(stepDown.From, "easy", StringComparison.OrdinalIgnoreCase))
+            {
+                DebugOutput($"{Time()} [DECODE] Nexus: decode ran late on {stepDown.From}, {stepDown.DecodeMs} ms > {stepDown.BudgetMs} ms; preset kept (not spoken)");
+                return;
+            }
             string change = Ft8StepDownChange(stepDown);
             DebugOutput($"{Time()} [DECODE] Nexus stepped JTDX down: from {stepDown.From} to {stepDown.To ?? "(floor)"}, {stepDown.DecodeMs} ms > {stepDown.BudgetMs} ms");
             Notify?.Publish(new DecoderSteppedDownEvent(change));

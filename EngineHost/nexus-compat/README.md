@@ -624,6 +624,38 @@ Since 2026-11-18 there is a tenth, `tempo-app-cq-none.patch` (below). It touches
 as `tempo-app-engine.patch` but is made against clean Nexus and applies first (patches apply in
 name order), so it can be deleted on its own.
 
+### Nexus 1.27 fixes copied early -- six `*-v127-*` patches (added 2026-12-21, operator's request)
+
+Seven upstream commits from the unreleased 1.27 train, applied in order on top of the patched
+v1.26.2 (each applies cleanly there) and saved as one patch per folder. Names sort after each
+crate's other patches because their context includes those patches' changes. **Retire all six
+at the 1.27 pin**: each commit is in 1.27, so delete the patches and their `$PatchTargets` lines.
+Upstream commits: `d25519226` + `f85f41685` (#583: the JTDX-style decoder keeps the preset the
+operator chose; a late pass is only said, far-too-long passes step down until the chosen preset is
+tried again; Custom keeps its settings), `f5d1cc29a` (automatic decoder threads leave a core on 4
+threads or fewer, Easy drops a thread while passes run late), `ba7dc4ea0` (ft8var subtracts
+decodes from the shared audio under a lock: weak decodes no longer lost at random on several
+threads), `a969a5187` (the receive read-back waits while a slot over may key: overs no longer
+start late), `8ac118ec8` + `20736642c` (log why a spawned rigctld exited, one line a minute per
+port), with upstream's own tests for the decoder fixes (`33702ad41`, `0994911ca`, crate tests only). Not taken: the split-off fixes (`004189317`, `7c186a80a`, `0a1cfdeac`), which need #698's
+receiver_follow.rs.
+
+- `libtempo-v127-ft8var.patch` (`libtempo`): `ft8var_cabi.f90`, `vendor/wsjtx/lib/ft8var/subtractft8var.f90`.
+  **How to check:** `grep -n "critical" libtempo/vendor/wsjtx/lib/ft8var/subtractft8var.f90`.
+- `ft8-v127-decoder.patch` (`crates/ft8`): `src/var.rs`, `tests/ft8var.rs`.
+- `modes-v127-jtdx.patch` (`crates/modes`): `src/jtdx.rs`.
+- `tempo-app-v127-decoder.patch` (`crates/tempo-app`): `adaptive.rs` (+ tests), `decode_load.rs`,
+  `dto.rs`, `engine.rs` (+ `engine/ft4_jtdx_tests.rs`), `settings.rs`, `tests/decode_load.rs`,
+  `tests/ft8_cpu_guard.rs`, `tests/issue_583.rs`. Jimmy Next keeps a late pass that steps nothing
+  silent (`Ft8StepDown.to` empty while `from` is not Easy; WsjtxClient.Direct.cs ApplyFt8StepDown).
+  **How to check:** `grep -n "One longer than a reply can wait is only said" crates/tempo-app/src/dto.rs`.
+- `tempo-base-v127-applog.patch` (`crates/tempo-base`): `applog::throttled` takes any key and says whether it wrote,
+  from upstream `041ea3ee4` (applog part only); the rigctld exit line needs it.
+  **How to check:** `grep -n "pub fn throttled" crates/tempo-base/src/applog.rs` shows `-> bool`.
+- `tempo-audio-v127-cat.patch` (`crates/tempo-audio`): `service.rs`, new
+  `service/tests/ft_key_readback.rs`, `rigctld_proc.rs`.
+  **How to check:** `grep -n "exited on its own" crates/tempo-audio/src/rigctld_proc.rs`.
+
 ### `patches/tempo-app-cq-none.patch` -- CQ run that answers nobody by itself, `crates/tempo-app/src/engine.rs` (added 2026-11-18)
 
 Jimmy Next's Call CQ is Nexus's CQ run (`Engine::start_cq`, EngineHost `call_cq_outside_contest`)

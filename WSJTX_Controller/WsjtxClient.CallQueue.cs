@@ -62,7 +62,9 @@ namespace WSJTX_Controller
             string toCall = sem.IsCq ? "CQ" : sem.To;
             string directedTo = sem.CqTarget;
             bool isCq = sem.IsCq;                   //CQ format check   (Stage 11, was emsg.IsCQ())
-            bool isPota = emsg.IsPota();
+            // A spotted activator is POTA for the POTA rules too (once per park per band per mode
+            // per UTC day; can be worked again) -- KC1QXL, 2026-12-21.
+            bool isPota = emsg.IsPota() || IsSpottedActivator(deCall);
             bool isSota = emsg.IsSota();
             bool isDirectedAlert = isCq && IsDirectedAlert(directedTo, classification.IsDx);
             bool isGridReply = string.Equals(sem.Kind, "reply", System.StringComparison.Ordinal);
@@ -178,7 +180,7 @@ namespace WSJTX_Controller
                 // regardless of whether the call will be admitted to the transmit queue. Not below
                 // the weak-signal floor (AD9CA, 2026-12-18: "the noise plays but ... the station is
                 // not shown in the list"), the same rule as every other station sound.
-                bool belowFloor = ctrl.ignoreWeakSnrCheckBox.Checked && emsg.Snr <= (int)ctrl.minSnrNumUpDown.Value && deCall != callInProg;
+                bool belowFloor = AtOrBelowSnrFloor(emsg.Snr, deCall);
                 if (ctrl.wantedCallAnywhereEnabled && wantedCalls.Count > 0
                     && wantedCalls.Contains(deCall) && !belowFloor
                     && IsAlertCooledDown(_wantedAnywhereAlertTimes, deCall, WantedAnywhereAlertCooldownSecs)
@@ -204,15 +206,9 @@ namespace WSJTX_Controller
                 // a blocked call, the wrong time period and a call just logged still apply.
                 bool preparedSpot = IsPreparedSpot(deCall);
                 if (preparedSpot) DebugOutput($"{spacer}AddSelectedCall: '{deCall}' is the prepared station; list filters passed over (transmit is off)");
-                if (!preparedSpot && emsg.AutoGen && ctrl.ignoreWeakSnrCheckBox.Checked
-                    && emsg.Snr <= (int)ctrl.minSnrNumUpDown.Value && deCall != callInProg)
+                if (!preparedSpot && emsg.AutoGen && AtOrBelowSnrFloor(emsg.Snr, deCall))
                 {
-                    if (debugDetail) DebugOutput($"{spacer}AddSelectedCall rejected, weak signal snr:{emsg.Snr} floor:{(int)ctrl.minSnrNumUpDown.Value}");
-                    // Default: just stop refreshing this station's queue entry (same "lingers with
-                    // last good SNR until the queue-age timeout prunes it" behavior as
-                    // ProcessDecodeMsg's identical check). Opt-in: pull it immediately instead.
-                    if (ctrl.removeOnWeakSnrCheckBox.Checked && callQueue.Contains(deCall))
-                        _callQueueStore.RemoveCall(deCall);
+                    KeepOutForSnrFloor(deCall, emsg.Snr);
                     return;
                 }
 
@@ -644,6 +640,52 @@ namespace WSJTX_Controller
             ctrl.Activate();
 
             return true;
+        }
+
+        // ── Weak-signal floor (operator, 2026-12-21, KF4CCG) ─────────────────────────────────────
+        // One number, always in force (Options > Receive / Auto Reply > Block List); -30, the
+        // lowest, keeps out almost nothing. Never the station being worked: SNR can dip on a final
+        // RR73/73 and a QSO in progress must not be dropped.
+        internal bool AtOrBelowSnrFloor(int snr, string call)
+            => snr <= (int)ctrl.minSnrNumUpDown.Value && call != callInProg;
+
+        // When each call was last written to the log as kept out, so a weak station heard every
+        // period writes one line every few minutes, not one a decode.
+        private readonly Dictionary<string, DateTime> _snrFloorLogged = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        // A decode at or below the floor: a listed station leaves the list at once (no lingering
+        // with its last good SNR), one not listed stays out. Both are written to the log
+        // ("Log diagnostic info"), so a report shows what the floor did.
+        private void KeepOutForSnrFloor(string call, int snr)
+        {
+            int floor = (int)ctrl.minSnrNumUpDown.Value;
+            if (callQueue.Contains(call))
+            {
+                _callQueueStore.RemoveCall(call);
+                DebugOutput($"{spacer}SNR floor: '{call}' removed from the list, snr:{snr} floor:{floor}");
+                return;
+            }
+            DateTime now = DateTime.UtcNow;
+            if (_snrFloorLogged.TryGetValue(call, out DateTime last) && (now - last).TotalMinutes < 5) return;
+            _snrFloorLogged[call] = now;
+            DebugOutput($"{spacer}SNR floor: '{call}' kept off the list, snr:{snr} floor:{floor}");
+        }
+
+        // The floor number was changed: listed stations whose last decode is at or below it leave
+        // at once. A station the operator picked by hand (a clicked raw decode) or a station
+        // prepared from a spot stays, as on arrival.
+        internal void ApplySnrFloorNow()
+        {
+            if (ctrl?.minSnrNumUpDown == null) return;
+            var weak = callDict
+                .Where(kv => kv.Value != null && kv.Value.AutoGen && AtOrBelowSnrFloor(kv.Value.Snr, kv.Key) && !IsPreparedSpot(kv.Key))
+                .Select(kv => (kv.Key, kv.Value.Snr))
+                .ToList();
+            foreach (var (call, snr) in weak)
+            {
+                _callQueueStore.RemoveCall(call);
+                DebugOutput($"{Time()} SNR floor changed to {(int)ctrl.minSnrNumUpDown.Value}: '{call}' removed from the list, snr:{snr}");
+            }
         }
 
         public void BlockedTextChanged(string text)

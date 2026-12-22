@@ -261,6 +261,12 @@ namespace WsjtxUdpLib.Messages.Out
         // set by DeriveCategory/CheckAwardAlert, read back for display (CategoryTag/raw
         // decode tags) and for smart sound file lookup. Null when no award matched.
         public string MatchedAwardRuleId { get; set; }
+        // A POTA activator (heard calling CQ POTA, or spotted on this band in the last 30 minutes)
+        // whose Category is something else -- an award, a new country, always wanted, or an
+        // ordinary station (KC1QXL, 2026-12-21, KF8DES; Nexus's way: both shown). Adds "POTA" to
+        // the label and, when the operator's Priorities order puts POTA higher, its place in the
+        // list. Set by DeriveCategory; never set when Category is POTA itself.
+        public bool PotaMark { get; set; }
         // Stage A6 (migration roadmap): the ClassifiedCall computed by ClassificationEngine
         // for this decode, attached once by ProcessDecodeMsg before any classification-
         // derived field below is read. The wire-supplied fields above (IsDx/IsNewCallOnBand/

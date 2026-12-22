@@ -42,9 +42,35 @@ namespace WSJTX_Controller
                     string deCall = d.EffectiveSemantic(_wc.myCall).From;
                     if (_wc.wantedCalls.Count > 0 && !string.IsNullOrEmpty(deCall) && _wc.wantedCalls.Contains(deCall))
                         cat = WsjtxClient.CallCategory.ALWAYS_WANTED;
-                    else if (_wc.IsPotaCall(d)) cat = WsjtxClient.CallCategory.POTA;
+                    // A station heard calling CQ POTA that an award also needs keeps the award as its
+                    // kind and is marked POTA (PotaMark, below) -- both shown, Nexus's way (KC1QXL,
+                    // 2026-12-21); with no award it is POTA, as before.
+                    else if (_wc.IsPotaCall(d))
+                        cat = AwardCategory(d) ?? WsjtxClient.CallCategory.POTA;
                     else if (IsSotaCall(d)) cat = WsjtxClient.CallCategory.SOTA;
                     else
+                        cat = AwardCategory(d) ?? WsjtxClient.CallCategory.DEFAULT;
+                    break;
+            }
+            // POTA heard (CQ POTA) or spotted on this band in the last 30 minutes, listed as something
+            // else: marked, so the row says POTA too and the operator's Priorities order places it.
+            // A directed-CQ listing of the CQ POTA itself already shows "POTA" as its target.
+            {
+                string from = d.EffectiveSemantic(_wc.myCall).From;
+                bool heardPota = _wc.IsPotaCall(d);
+                d.PotaMark = cat != WsjtxClient.CallCategory.POTA
+                    && !(cat == WsjtxClient.CallCategory.WANTED_CQ && heardPota)
+                    && (heardPota || _wc.IsSpottedActivator(from));
+            }
+            if (_wc.debug) _wc.DebugOutput($"{WsjtxClient.spacer}DeriveCategory: '{d.EffectiveSemantic(_wc.myCall).From}' pri:{d.Priority} → {cat}{(d.PotaMark ? " +POTA" : "")}");
+            return cat;
+        }
+
+        // The award an actively-checked Rule Definition says this station is needed for (Needed
+        // first, then Unconfirmed when that is tracked), with MatchedAwardRuleId set; null for none.
+        private WsjtxClient.CallCategory? AwardCategory(EnqueueDecodeMessage d)
+        {
+            WsjtxClient.CallCategory cat;
                     {
                         // Any actively-checked award (WAS/DXCC/WAZ included -- they're auto-
                         // checked for every install, see Controller's activeAwardRuleIds
@@ -66,10 +92,7 @@ namespace WSJTX_Controller
                         }
                         else cat = WsjtxClient.CallCategory.DEFAULT;
                     }
-                    break;
-            }
-            if (_wc.debug) _wc.DebugOutput($"{WsjtxClient.spacer}DeriveCategory: '{d.EffectiveSemantic(_wc.myCall).From}' pri:{d.Priority} → {cat}");
-            return cat;
+            return cat == WsjtxClient.CallCategory.DEFAULT ? (WsjtxClient.CallCategory?)null : cat;
         }
 
         // Independent of Category/Call Filters admission by design: a station can be
@@ -97,7 +120,7 @@ namespace WSJTX_Controller
             // not spoken RIGHT NOW while the operator is busy with someone else.
             if (_wc.callInProg != null) return;
 
-            if (_wc.ctrl.ignoreWeakSnrCheckBox.Checked && d.Snr <= (int)_wc.ctrl.minSnrNumUpDown.Value && call != _wc.callInProg)
+            if (_wc.AtOrBelowSnrFloor(d.Snr, call))
                 return;
 
             string matchedRuleId = MatchedAwardRuleId(d);

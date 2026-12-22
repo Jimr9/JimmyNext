@@ -10,11 +10,17 @@ namespace WSJTX_Controller
     // Logbook Center's bulk edit (operator, 2026-10-01): the same value into one field across all
     // the selected contacts. Only fields that are about MY station or my own remarks -- the ones
     // that really are the same for a run of contacts (power, rig, grid, my park, comment, notes).
-    // Never the contact itself (call, time, band, mode, reports), the station worked, protected
-    // fields or confirmations: those differ contact to contact, and a wrong bulk value there
-    // would quietly change awards or uploads. A checked field left blank is cleared.
+    // Never the contact itself (call, time, band, mode, reports), the station worked or
+    // confirmations: those differ contact to contact, and a wrong bulk value there would quietly
+    // change awards or uploads. A checked field left blank is cleared. Two protected fields, behind
+    // "Allow editing protected fields" as in the contact window (operator, 2026-12-21, G3VSH: 13
+    // contacts held for LoTW, one at a time with JAWS): the TQSL location, and clearing my county.
     internal class BulkEditDlg : Form
     {
+        // Change keys for the protected fields (Apply). The location's details and callsign ride
+        // along so each contact gets exactly what TQSL says, and one for another callsign fails.
+        internal const string TqslLocationKey = "tqslLocation", TqslDetailsKey = "tqslLocation.details",
+            TqslCallKey = "tqslLocation.call", ClearMyCountyKey = "clearMyCounty";
         internal static readonly (string Field, string Label)[] Fields =
         {
             ("power",     "Power watts"),
@@ -43,6 +49,10 @@ namespace WSJTX_Controller
 
         private readonly List<(string Field, CheckBox Box, Control Value)> _rows = new List<(string, CheckBox, Control)>();
         private readonly TextBox _status;
+        private readonly CheckBox _allowProtected, _changeTqsl, _clearMyCounty;
+        private readonly ComboBox _tqslList;
+        private readonly TextBox _tqslReview;
+        private Dictionary<string, TqslStationData.Location> _locations;
 
         public BulkEditDlg(int count)
         {
@@ -97,6 +107,27 @@ namespace WSJTX_Controller
                 _rows.Add((field, cb, value));
             }
 
+            var protGroup = new GroupBox { Text = "Protected fields", AccessibleName = "Protected fields", AutoSize = true, TabIndex = tab++ };
+            var protFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Dock = DockStyle.Fill, Padding = new Padding(4, 18, 4, 4) };
+            _allowProtected = new CheckBox { Text = "Allow editing protected fields", AccessibleName = "Allow editing protected fields", AutoSize = true, TabIndex = 0 };
+            _changeTqsl = new CheckBox { Text = "Change TQSL location", AccessibleName = "Change TQSL location", AutoSize = true, TabIndex = 1 };
+            _tqslList = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 440, AccessibleName = "TQSL location", TabIndex = 2 };
+            _tqslReview = new TextBox
+            {
+                ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, Width = 440, Height = 70,
+                AccessibleName = "About this location", TabIndex = 3,
+            };
+            _clearMyCounty = new CheckBox
+            {
+                Text = "Clear my county", AccessibleName = "Clear my county", AutoSize = true, TabIndex = 4,
+                AccessibleDescription = "TQSL takes my county only as a US county, so outside the US it makes LoTW refuse the contact.",
+            };
+            _allowProtected.CheckedChanged += (s, e) => { if (_allowProtected.Checked) LoadLocations(); };
+            _tqslList.SelectedIndexChanged += (s, e) => ShowLocation();
+            protFlow.Controls.AddRange(new Control[] { _allowProtected, _changeTqsl, _tqslList, _tqslReview, _clearMyCounty });
+            protGroup.Controls.Add(protFlow);
+            flow.Controls.Add(protGroup);
+
             var notSentGroup = new GroupBox
             {
                 Text = "Mark not sent to (the next upload sends these contacts again)",
@@ -131,6 +162,31 @@ namespace WSJTX_Controller
             AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
 
+        // TQSL's station locations, read when protected fields are first allowed.
+        private void LoadLocations()
+        {
+            if (_locations != null) return;
+            _locations = (ContactEditDlg.TestLocations != null ? ContactEditDlg.TestLocations() : TqslStationData.Load(out string error))
+                         ?? new Dictionary<string, TqslStationData.Location>();
+            _tqslList.Items.Clear();
+            foreach (string name in _locations.Values.Select(l => l.Name).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                _tqslList.Items.Add(name);
+            if (_tqslList.Items.Count > 0) _tqslList.SelectedIndex = 0;
+            else _tqslReview.Text = "TQSL has no station locations on this computer. Create one in TQSL first.";
+        }
+
+        private TqslStationData.Location SelectedLocation() =>
+            _locations != null && _tqslList.SelectedItem is string name && _locations.TryGetValue(name, out var loc) ? loc
+            : _locations?.Values.FirstOrDefault(l => string.Equals(l.Name, _tqslList.SelectedItem as string, StringComparison.OrdinalIgnoreCase));
+
+        private void ShowLocation()
+        {
+            var loc = SelectedLocation();
+            if (loc == null) return;
+            _tqslReview.Text = $"Location '{loc.Name}': {TqslStationData.Describe(loc)}. " +
+                "Choosing it says these contacts were made from this location; a contact with another station callsign is not changed.";
+        }
+
         private void Apply_Click(object sender, EventArgs e)
         {
             var changes = new Dictionary<string, string>();
@@ -140,6 +196,20 @@ namespace WSJTX_Controller
                 string v = value.Text.Trim();
                 changes[field] = v.Length == 0 ? null : v;
             }
+            if ((_changeTqsl.Checked || _clearMyCounty.Checked) && !_allowProtected.Checked)
+            {
+                _status.Text = "Check Allow editing protected fields first.";
+                return;
+            }
+            if (_changeTqsl.Checked)
+            {
+                var loc = SelectedLocation();
+                if (loc == null) { _status.Text = "Choose a TQSL location first."; return; }
+                changes[TqslLocationKey] = loc.Name;
+                changes[TqslDetailsKey] = loc.Fingerprint;
+                changes[TqslCallKey] = loc.Call ?? "";
+            }
+            if (_clearMyCounty.Checked) changes[ClearMyCountyKey] = null;
             var notSent = _notSent.Where(x => x.Box.Checked).Select(x => x.Service).ToList();
             if (changes.Count == 0 && notSent.Count == 0) { _status.Text = "Check at least one field to change, or a service to mark not sent."; return; }
             string error = Validate(changes);
@@ -161,7 +231,9 @@ namespace WSJTX_Controller
         // "power watts and my rig"
         internal static string Describe(IEnumerable<string> fields)
         {
-            var names = fields.Select(f => Fields.First(x => x.Field == f).Label.ToLowerInvariant()).ToList();
+            var names = fields.Where(f => f != TqslDetailsKey && f != TqslCallKey)
+                .Select(f => f == TqslLocationKey ? "TQSL location" : f == ClearMyCountyKey ? "my county (cleared)"
+                           : Fields.First(x => x.Field == f).Label.ToLowerInvariant()).ToList();
             return names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[names.Count - 1];
         }
 
@@ -234,6 +306,22 @@ namespace WSJTX_Controller
                     case "myRef":     Set(q.Ota.MyRef, v?.ToUpperInvariant(), x => q.Ota.MyRef = x); break;
                     case "comment":   Set(q.Comment, v, x => q.Comment = x); break;
                     case "notes":     Set(q.Notes, v, x => q.Notes = x); break;
+                    case ClearMyCountyKey:
+                        Set(q.ExtraValue("MY_CNTY"), null, x => ContactEditDlg.SetExtra(q, "MY_CNTY", null));
+                        break;
+                    case TqslLocationKey:
+                    {
+                        // As the contact window's Choose TQSL Location: never a location for another
+                        // callsign (the bulk save counts it failed and names it).
+                        string locCall = changes.TryGetValue(TqslCallKey, out string lc) ? lc ?? "" : "";
+                        string station = (q.StationCallsign ?? "").Trim();
+                        if (locCall.Length > 0 && !string.Equals(locCall, station, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException($"{q.Call}: location '{v}' is for {locCall}, the contact's station callsign is {(station.Length == 0 ? "not set" : station)}");
+                        string details = changes.TryGetValue(TqslDetailsKey, out string d) ? d : null;
+                        Set(q.ExtraValue(ContactEditDlg.TqslLocationTag), v, x => ContactEditDlg.SetExtra(q, ContactEditDlg.TqslLocationTag, x));
+                        Set(q.ExtraValue(ContactEditDlg.TqslDetailsTag), details, x => ContactEditDlg.SetExtra(q, ContactEditDlg.TqslDetailsTag, x));
+                        break;
+                    }
                 }
             }
             return changed;

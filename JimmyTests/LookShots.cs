@@ -193,9 +193,7 @@ static class LookShots
     {
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new CheckBox();
-        ctrl.minSnrNumUpDown = new NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new CheckBox();
+        ctrl.minSnrNumUpDown = new NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         ctrl.hotkeyConfig = new HotkeyConfig();
         return ctrl;
     }

@@ -690,7 +690,7 @@ namespace WSJTX_Controller
         private static string Pad6(string t) { t = (t ?? "").Trim(); return t.Length == 4 ? t + "00" : t; }
         private static string Blank(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-        private static void SetExtra(NexusQso q, string tag, string value)
+        internal static void SetExtra(NexusQso q, string tag, string value)
         {
             q.Extra.RemoveAll(kv => kv.Count == 2 && string.Equals(kv[0], tag, StringComparison.OrdinalIgnoreCase));
             if (!string.IsNullOrWhiteSpace(value)) q.Extra.Add(new List<string> { tag, value.Trim() });

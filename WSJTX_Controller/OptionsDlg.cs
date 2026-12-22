@@ -1080,13 +1080,14 @@ namespace WSJTX_Controller
             };
             smartStartGroup.Controls.Add(_smartStartAnnounceEveryNumeric);
 
-            // Calling CQ, a caller picked during a QSO waits on Smart Mode's list instead of
-            // replacing that QSO (operator, 2026-12-12, KF4CCG + KC1QXL). Off: as before.
+            // A station picked during a QSO waits on Smart Mode's list instead of replacing that
+            // QSO (operator, 2026-12-12, KF4CCG + KC1QXL; every QSO, not only calling CQ, since
+            // 2026-12-21). Off: as before.
             _smartModeForCqPicksCheckBox = new System.Windows.Forms.CheckBox
             {
-                Text           = "Calling CQ: stations I pick during a QSO wait in Smart Mode",
-                AccessibleName = "Calling CQ: picks wait in Smart Mode",
-                AccessibleDescription = "While calling CQ, a station you pick during a QSO goes on Smart Mode's list and is worked when the QSO ends, instead of replacing it.",
+                Text           = "Stations I pick during a QSO wait in Smart Mode",
+                AccessibleName = "Picks during a QSO wait in Smart Mode",
+                AccessibleDescription = "A station you pick during a QSO goes on Smart Mode's list and is worked when the QSO ends, instead of replacing it.",
                 AutoSize       = true,
                 Location       = new System.Drawing.Point(10, 243),
                 TabIndex       = 9,
@@ -6311,10 +6312,9 @@ namespace WSJTX_Controller
             ReparentTo(ctrl.blockHelpLabel, rcvBlockListGroupBox, new Point(275, 20));
 
             // Weak-signal floor → same group, to the right of the block list
-            ReparentTo(ctrl.ignoreWeakSnrCheckBox, rcvBlockListGroupBox, new Point(320, 19));
+            ReparentTo(ctrl.minSnrTextLabel,        rcvBlockListGroupBox, new Point(320, 20));
             ReparentTo(ctrl.minSnrNumUpDown,        rcvBlockListGroupBox, new Point(478, 17));
             ReparentTo(ctrl.minSnrLabel,            rcvBlockListGroupBox, new Point(530, 20));
-            ReparentTo(ctrl.removeOnWeakSnrCheckBox, rcvBlockListGroupBox, new Point(10, 42));
 
             // Transmit group → Transmit tab
             // "Transmit frequency" 3-way mode replaces the old single "Use best Tx frequency"

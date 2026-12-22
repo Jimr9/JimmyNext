@@ -384,7 +384,11 @@ namespace WSJTX_Controller
                         {
                             int others = prep.Signed - refused;
                             LastError = $"TQSL refused {NotificationTemplateEngine.Pluralize(refused, "contact")}: {why}." +
-                                (why.IndexOf("State", StringComparison.OrdinalIgnoreCase) >= 0
+                                // 2026-12-21 (G3VSH): "US County State" is my county, which TQSL reads only
+                                // as a US county -- outside the US it has to go, not become a state code.
+                                (why.IndexOf("County", StringComparison.OrdinalIgnoreCase) >= 0
+                                    ? " That is my county on the contacts, which TQSL takes only as a US county; outside the US, clear it: in Logbook, Edit tab, select the contacts and use Edit Selected, Clear my county."
+                                    : why.IndexOf("State", StringComparison.OrdinalIgnoreCase) >= 0
                                     ? " Your own state must be its two-letter code, such as KY; check State/Province in Options, Station & Operator." : "") +
                                 (others <= 0 ? ""
                                     : code == 8 ? $" The other {others} {(others == 1 ? "is" : "are")} already at LoTW or outside your certificate's dates."

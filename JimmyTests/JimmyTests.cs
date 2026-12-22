@@ -2151,6 +2151,7 @@ static class JimmyTests
         SmartModeCallAttemptTests();
         ManualCallAttemptTests();
         PotaUtcDayTests();
+        PotaMarkOrderTests();
         NotificationHistoryServiceTests();
         NotificationDefaultsAllTemplatesValidTests();
         NotificationPolicyExtendedFieldsTests();
@@ -2582,9 +2583,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.replyDxCheckBox.Checked = true;
                 ctrl.replyLocalCheckBox.Checked = true;
@@ -3831,12 +3830,8 @@ static class JimmyTests
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
             // Same story -- weak-signal-floor controls (Controller.cs builds these
             // dynamically too, reparented into Options > Receive/Auto Reply > Block List).
-            // AddSelectedCall reads ignoreWeakSnrCheckBox.Checked first and short-circuits
-            // (default false) before ever touching minSnrNumUpDown.Value, so only existing
-            // (not any particular value) matters here.
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            // -30, the lowest floor, keeps out almost nothing (2026-12-21: one number, no box).
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
 
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
@@ -4130,7 +4125,7 @@ static class JimmyTests
             // 2026-12-19 (testers): the logged park follows the band; no park, no change.
             CheckStr("Auto-logged row: a POTA park follows the band",
                 wc.LoggedLine(("W9VT", "20m", "FT8", "-08", "-12", "Indiana", "US-1234")),
-                wc.Spacify("W9VT") + ", Indiana, 20 meters, park US-1234, R -12, S -08");
+                wc.Spacify("W9VT") + ", Indiana, 20 meters FT8, park US-1234, R -12, S -08");   // 2026-12-21: FT8 shown too
             CheckStr("Auto-logged row: no park reads as before",
                 wc.LoggedLine(("W9VT", "20m", "FT4", "-08", "-12", "Indiana", "")),
                 wc.Spacify("W9VT") + ", Indiana, 20 meters FT4, R -12, S -08");
@@ -4205,9 +4200,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.replyDxCheckBox.Checked = true;
                 ctrl.replyLocalCheckBox.Checked = true;
@@ -4393,9 +4386,7 @@ static class JimmyTests
             File.WriteAllBytes(tmpWav, new byte[44]);
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox { Checked = true };
             ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -15 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -4450,10 +4441,10 @@ static class JimmyTests
                 Check("floor -15: an Always Wanted station at -16 plays no sound", Wanted() == 0, true);
                 wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3003, "VE1JS", "FN64", "Canada", -8));
                 Check("floor -15: an Always Wanted station at -8 plays its sound", Wanted() == 1, true);
-                ctrl.ignoreWeakSnrCheckBox.Checked = false;
+                ctrl.minSnrNumUpDown.Value = -30;   // the lowest floor keeps out almost nothing
                 wc.wantedCalls.Add("G3HRC");   // a second wanted call: VE1JS's own alert is in its cool-down
                 wc.TestApplyDirectSnapshot("KB0UZT", "FN42", Snap(3004, "G3HRC", "IO91", "England", -20));
-                Check("floor box off: an Always Wanted station at -20 still sounds", Wanted() == 2, true);
+                Check("floor -30: an Always Wanted station at -20 still sounds", Wanted() == 2, true);
             }
             finally { try { File.Delete(wantedWav); } catch { } }
         }
@@ -4493,9 +4484,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.replyDxCheckBox.Checked = true;
                 ctrl.replyLocalCheckBox.Checked = true;
@@ -4568,9 +4557,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -4713,9 +4700,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var lm = new LookupManager();
             lm.RegisterProviderFirst(new TestFixtureLookupProvider());
             lm.Initialize(useLookupData: true, qrzEnabled: false, qrzUser: null, qrzPass: null, qrzCacheDays: 1,
@@ -4832,9 +4817,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -5026,9 +5009,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var lm = new LookupManager();
             lm.RegisterProviderFirst(new TestFixtureLookupProvider());
             lm.Initialize(useLookupData: true, qrzEnabled: false, qrzUser: null, qrzPass: null, qrzCacheDays: 1,
@@ -5152,9 +5133,7 @@ static class JimmyTests
             Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", db);
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2238, false, false, WsjtxClient.TxModes.LISTEN);
             var notify = new FakeNotificationDelivery();
             wc.Notify = NewTestNotificationCenter(new NotificationSettings(), notify);
@@ -5221,9 +5200,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle; // Direct command completions marshal via ctrl.BeginInvoke
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -5733,9 +5710,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             var notify = new FakeNotificationDelivery();
@@ -5973,9 +5948,7 @@ static class JimmyTests
             const string myCall = "KB0UZT", myGrid = "FN42";
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -6018,9 +5991,7 @@ static class JimmyTests
             const string myCall = "KB0UZT", myGrid = "FN42";
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -6065,9 +6036,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -6233,9 +6202,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 wc.TestSetDirectConnected(true);
@@ -6651,9 +6618,7 @@ static class JimmyTests
                     WsjtxClient.TestDirectControlPortOverride == host.Port, true);
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 Check("a WsjtxClient built while the fixture is live adopts its port",
                     wc.TestDirectControlPort == host.Port, true);
@@ -6701,9 +6666,7 @@ static class JimmyTests
                 using var host = new StubEngineHost(_ => "OK");
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 wc.ConnectDirectEngine("KB0UZT", "FN42");
@@ -6744,9 +6707,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         ctrl.freqCheckBox = new System.Windows.Forms.CheckBox();
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var view = new FakeStatusView();
@@ -6809,9 +6770,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             // DirectApplyStatus must set the class-level `tuning` field from radio.tuning, the
@@ -6936,9 +6895,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetMode("FT8");
             wc.TestSetDirectConnected(true);
@@ -7003,9 +6960,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             var snap20m = ParseDirectSnapshot(@"{
@@ -7055,9 +7010,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             var snapEnabled = ParseDirectSnapshot(@"{
@@ -7130,9 +7083,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- RetuneBand's ctrl.BeginInvoke below needs it
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
@@ -7265,9 +7216,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             var view = new FakeStatusView();
@@ -7328,9 +7277,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- RetuneBand's ctrl.BeginInvoke below needs it
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             // Prior session: confirmed on 20m/14.074 MHz, FT8 -- persisted, exactly as
             // DirectApplyStatus's own "persist whenever a real band is confirmed" write would
@@ -7418,9 +7365,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             // Prior session: confirmed at 65% -- persisted, exactly as DirectSetEngineTxLevel's
             // own confirmation callback would have left it. RememberTxLevelPerBand stays at its
@@ -7472,9 +7417,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             // General (stale) last-used level, PLUS a per-band memory entry for 15m/index 7 (same
             // 21.074 MHz mapping DirectInitialConnectAlwaysRestoresLastExactDialTests already
@@ -7545,9 +7488,7 @@ static class JimmyTests
             {
                 var c = new Controller();
                 c.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                c.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                c.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                c.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                c.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 return c;
             }
 
@@ -7636,9 +7577,7 @@ static class JimmyTests
                 var c = new Controller();
                 var _ = c.Handle; // force handle creation -- DirectSetTier's completion runs via ctrl.BeginInvoke
                 c.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                c.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                c.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                c.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                c.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 return c;
             }
 
@@ -7772,9 +7711,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             ctrl.Radio.LastDialFrequencyHz = 14074000;
             ctrl.Radio.LastTier = "FT8";
@@ -7870,9 +7807,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- DirectSetTier's completion runs via ctrl.BeginInvoke
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             // Prior session: confirmed on 30m/10.140 MHz, FT4 -- exactly the reported real-launch
             // shape (left on 30m FT4, restarted).
@@ -8030,9 +7965,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- EnqueueDirectCommand's completion runs via ctrl.BeginInvoke
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer(); // the 1s SNAPSHOT poll would otherwise race this test's own connection
@@ -8150,9 +8083,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- RetuneBand's ctrl.BeginInvoke below needs it
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
@@ -8241,9 +8172,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetMode("FT8");
@@ -8355,9 +8284,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.Mode = RadioControlMode.HamlibRigctld;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetMode("FT8");
@@ -8444,9 +8371,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             var settings = new NotificationSettings();
@@ -8664,9 +8589,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.path = tmpLogDir;
             Directory.CreateDirectory(tmpLogDir);
@@ -8706,9 +8629,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             // A StreamWriter over an already-disposed MemoryStream throws ObjectDisposedException
@@ -9041,9 +8962,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         // Live-testing finding, 2026-08-21: Command Prompts is now beginner-mode-only
         // (TogglePrompts refuses while ctrl.advancedCallLayout is true -- see its own comment).
         // JimmySettings.AdvancedCallLayout's own raw field default is true (a pre-existing,
@@ -9089,9 +9008,7 @@ static class JimmyTests
         Console.WriteLine("\n── Beginner-mode-only accessibility fixes (Command Prompts / hotkey names / list labels) ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         ctrl.advancedCallLayout = true;
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         // RefreshHotkeyAccessibleNames reads ctrl.wsjtxClient (Controller's own field) to decide
@@ -9176,9 +9093,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             using (var dlg = new OptionsDlg(wc, ctrl))
@@ -9232,9 +9147,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             ctrl.routineStatusSpeakWhen = SpeakWhen.Now;
@@ -9896,9 +9809,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.NativeEngine.AudioInputDevice = "Radio In";
             ctrl.NativeEngine.AudioOutputDevice = "Radio Out";
             ctrl.NativeEngine.EngineAudioOutputAppLevel = 80;
@@ -12183,9 +12094,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.maxCallQueueAgePeriods = 1;   // a value the old floor of 4 would have rejected
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             using (var dlg = new OptionsDlg(wc, ctrl))
@@ -12529,9 +12438,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.routineStatusSpeakWhen = SpeakWhen.Now;
             ctrl.routineStatusCondition = SpeakCondition.Always;
 
@@ -12637,9 +12544,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -12808,9 +12713,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -12885,9 +12788,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 ctrl.spaceCallsignsAndGrids = spaced;
                 ctrl.smartQsoStartEnabled = true;
@@ -13874,9 +13775,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.manualCallAnnounceAttempts = on;
             ctrl.timeoutNumUpDown.Value = 3;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -13940,6 +13839,32 @@ static class JimmyTests
         Check("POTA: an old entry with no park is taken as the same park", PotaLogTracker.IsRepeat(new[] { $"{d},20m,FT8" }, d, "20m", "FT8", "US-5678"), true);
         Check("POTA: FT4 after FT8 is not a repeat", PotaLogTracker.IsRepeat(logged, d, "20m", "FT4", "US-1234"), false);
         Check("POTA: another band is not a repeat", PotaLogTracker.IsRepeat(logged, d, "40m", "FT8", "US-1234"), false);
+    }
+
+    // KC1QXL, 2026-12-21 (KF8DES): a POTA activator also needed for an award shows both labels, in
+    // the operator's Priorities order (POTA ranks with Directed CQ); the order wins, new countries
+    // included; with POTA calls turned off it never outranks.
+    static void PotaMarkOrderTests()
+    {
+        Console.WriteLine("\n── POTA mark follows the Priorities order ──");
+        var r = new CallQueueRanker();
+        Check("POTA mark: POTA (Directed CQ, tier 2) is above an award need (tier 0) by default", r.PotaOutranks(WsjtxClient.CallCategory.STILL_NEEDED), true);
+        Check("POTA mark: POTA is above an ordinary station", r.PotaOutranks(WsjtxClient.CallCategory.DEFAULT), true);
+        Check("POTA mark: a new country (tier 3) stays above POTA by default", r.PotaOutranks(WsjtxClient.CallCategory.NEW_COUNTRY), false);
+        Check("POTA mark: never outranks POTA itself", r.PotaOutranks(WsjtxClient.CallCategory.POTA), false);
+        var w = new Dictionary<WsjtxClient.CallCategory, int>(r.categoryWeight) { [WsjtxClient.CallCategory.STILL_NEEDED] = 5, [WsjtxClient.CallCategory.WANTED_CQ] = 2 };
+        r.ApplyCategoryWeights(w);
+        Check("POTA mark: an award the operator ranks above POTA stays first", r.PotaOutranks(WsjtxClient.CallCategory.STILL_NEEDED), false);
+        w = new Dictionary<WsjtxClient.CallCategory, int>(r.categoryWeight) { [WsjtxClient.CallCategory.WANTED_CQ] = 9 };
+        r.ApplyCategoryWeights(w);
+        Check("POTA mark: POTA moved above new countries wins", r.PotaOutranks(WsjtxClient.CallCategory.NEW_COUNTRY), true);
+        var d = new EnqueueDecodeMessage { Message = "WZ9B KF8DES +11", Category = WsjtxClient.CallCategory.STILL_NEEDED, PotaMark = true };
+        r.SetRank(d);
+        var p = new EnqueueDecodeMessage { Message = "CQ POTA K4YT EM63", Category = WsjtxClient.CallCategory.POTA };
+        r.SetRank(p);
+        Check("POTA mark: a POTA-first award station takes POTA's place in the list", d.Rank == p.Rank, true);
+        r.ApplyCallingPriorities(new List<WsjtxClient.CallCategory> { WsjtxClient.CallCategory.TO_MYCALL, WsjtxClient.CallCategory.STILL_NEEDED, WsjtxClient.CallCategory.DEFAULT });
+        Check("POTA mark: with POTA calls turned off, POTA never outranks", r.PotaOutranks(WsjtxClient.CallCategory.DEFAULT), false);
     }
 
     static void NotificationVariableRegistryTests()
@@ -14334,9 +14259,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrlOut = ctrl;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -14859,9 +14782,7 @@ static class JimmyTests
                 {
                     var ctrl = new Controller();
                     ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                    ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                    ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                     ctrl.anyMsgRadioButton.Checked = true;
                     ctrl.Notifications.ClearReceiveCycleSummaryWhenEmpty = true;
                     ctrl.Notifications.Policies[NotificationEventType.ReceiveStateSummary].Enabled = false;
@@ -14930,9 +14851,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrlOut = ctrl;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -15157,9 +15076,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.advancedCallLayout = false;
                 ctrl.routineStatusSpeakWhen = SpeakWhen.Now;
@@ -15562,9 +15479,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.replyDxCheckBox.Checked = true;
                 ctrl.replyLocalCheckBox.Checked = true;
@@ -15812,9 +15727,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.routineStatusSpeakWhen = SpeakWhen.Now;
                 ctrlOut = ctrl;
@@ -15922,9 +15835,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.advancedCallLayout = advanced;
                 ctrl.advShowTx1 = true;
@@ -16128,9 +16039,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.advancedCallLayout = true;
                 ctrl.advShowTx1 = true;
@@ -16274,9 +16183,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.replyDxCheckBox.Checked = true;
                 ctrl.replyLocalCheckBox.Checked = true;
@@ -16455,9 +16362,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -17237,9 +17142,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         ctrl.anyMsgRadioButton.Checked = true;
         ctrl.replyDxCheckBox.Checked = true;
@@ -17399,9 +17302,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         ctrl.anyMsgRadioButton.Checked = true;
         ctrl.replyDxCheckBox.Checked = true;
@@ -17487,9 +17388,7 @@ static class JimmyTests
         Console.WriteLine("\n── Clock-sync: partly heard first period after the engine starts ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var delivery = new FakeNotificationDelivery();
         wc.Notify = NewTestNotificationCenter(new NotificationSettings(), delivery);
@@ -17522,9 +17421,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var w = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             delivery = new FakeNotificationDelivery();
             w.Notify = NewTestNotificationCenter(new NotificationSettings(), delivery);
@@ -17628,9 +17525,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         ctrl.anyMsgRadioButton.Checked = true;
         ctrl.replyDxCheckBox.Checked = true;
@@ -17693,9 +17588,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42"); // sets _directConnected = true, required by HaltTx()
             // Test-isolation fix, 2026-08-23: ConnectDirectEngine also starts a real 1s-interval
@@ -17750,9 +17643,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var __ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer();
@@ -17834,9 +17725,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var __ = ctrl.Handle;   // the overlapping poll below marshals its result via BeginInvoke
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
@@ -17920,9 +17809,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer(); // the 1s SNAPSHOT poll would otherwise race this test's own follow-up polls
@@ -17962,9 +17849,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer();
@@ -18008,9 +17893,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer(); // the 1s SNAPSHOT poll would otherwise race this test's own connections
@@ -18070,9 +17953,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer();
@@ -18125,9 +18006,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.advancedCallLayout = true;
                 ctrl.advShowTx1 = true;
                 ctrl.advShowTx2 = true;
@@ -18580,9 +18459,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.hotkeyConfig = new HotkeyConfig();   // BuildHotkeysTab (run by OptionsDlg_Load) needs this
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
@@ -18769,9 +18646,7 @@ static class JimmyTests
                 // -- its constructor (ResetNego/UpdateDebug et al.) reads several main-form
                 // controls directly.
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.hotkeyConfig = new HotkeyConfig();
                 ctrl.freqCheckBox = new System.Windows.Forms.CheckBox();
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -18861,9 +18736,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.txFreqMode = mode;
                 ctrl.freqCheckBox.Checked = mode == WsjtxClient.TxFreqMode.BestFree;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -19040,9 +18913,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 return new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             }
             DirectSnapshot Snap(bool transmitting, bool tuning, bool txEnabled, ulong slot) =>
@@ -19127,9 +18998,7 @@ static class JimmyTests
             const string myCall = "KB0UZT", myGrid = "FN42";
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             var notify = new FakeNotificationDelivery();
             wc.Notify = NewTestNotificationCenter(new NotificationSettings(), notify);
@@ -19225,9 +19094,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.txFreqMode = WsjtxClient.TxFreqMode.BestFree;
             ctrl.freqCheckBox.Checked = true;
             ctrl.freqStepHz = 60;
@@ -19350,9 +19217,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.freqStepHz = 60;
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -19458,9 +19323,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.freqStepHz = 60;
             // Force the Form's native handle to exist NOW -- the DirectSetTxOffset/
             // DirectSetRxOffset completions run via ctrl.BeginInvoke on a background Task; without
@@ -19546,9 +19409,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.freqStepHz = 60;
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -19667,9 +19528,7 @@ static class JimmyTests
             // HaltPurgesQueuedTxArmCommandTests already applies for the same reason.
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42", expectedToken);
             wc.TestStopPollTimer(); // drive exactly one tick ourselves instead of racing the real 1s timer
@@ -19719,9 +19578,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // see Part 1's own comment on why this is required
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42", expectedToken);
             wc.TestStopPollTimer();
@@ -19792,9 +19649,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // see Part 1's own comment on why this is required
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             var settings = new NotificationSettings();
@@ -19876,9 +19731,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // see SessionTokenAuthenticationTests' own comment on why this is required
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer(); // the 1s SNAPSHOT poll would otherwise race this test's own connection
@@ -19939,9 +19792,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             // Constructed in LISTEN mode deliberately -- StartDiscardCall itself no-ops in
             // CALL_CQ mode ("if (txMode == TxModes.CALL_CQ) return;"), so the only real way the
             // tracker is ever armed AND DiscardCall() later sees txMode==CALL_CQ is the operator
@@ -20013,9 +19864,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // force handle creation -- EnqueueDirectCommand's completion runs via ctrl.BeginInvoke
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.timeoutNumUpDown.Value = 3; // Repeat Limit = 3, matching the real KF4TST reproduction
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
@@ -20095,9 +19944,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.advancedCallLayout = true; // exercises the Advanced-UI TX1/TX2 label path too
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
@@ -20142,9 +19989,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.optimizeCheckBox.Checked = true;      // the feature under test is ON
             ctrl.timeoutNumUpDown.Value = 12;          // Repeat limit 12 -> 4+ waiting trims to 12/3 = 4
 
@@ -20331,9 +20176,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -20386,9 +20229,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -20546,9 +20387,7 @@ static class JimmyTests
 
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -20581,10 +20420,12 @@ static class JimmyTests
             ctrl.smartModeForCqPicks = false;
             Check("box off: a pick is handled as before", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), false);
 
-            // Box on, but not calling CQ: as before.
+            // Box on, not calling CQ (2026-12-21: every QSO, not only calling CQ): a pick during
+            // the QSO waits in Smart Mode too, the QSO kept.
             ctrl.smartModeForCqPicks = true;
             wc.txMode = WsjtxClient.TxModes.LISTEN;
-            Check("not calling CQ: a pick is handled as before", wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)), false);
+            Check("not calling CQ: a pick during the QSO waits in Smart Mode too",
+                wc.TestTryQueueCqPick("W1MJC", Dq("KB0UZT W1MJC EN72", 4)) && wc.TestCallInProg == "K4JH", true);
 
             // Box on, calling CQ, no QSO going: answered at once, as before.
             wc.txMode = WsjtxClient.TxModes.CALL_CQ;
@@ -20733,9 +20574,7 @@ static class JimmyTests
         Console.WriteLine("\n── Smart Mode: a waiting station's CQ is kept ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var tm = new TargetMonitor(TargetPurpose.SmartStart);
@@ -20852,7 +20691,7 @@ static class JimmyTests
             Why("N0BUZ", held).Contains("was not available in TQSL when these contacts were logged") && !Why("N0BUZ", held).Contains("changed"), true);
         Check("tqsl: details never recorded say so", Why("K8HH", held).Contains("were not recorded"), true);
         Check("tqsl: a real change still says changed", Why("K4DD", held).Contains("was changed in TQSL after"), true);
-        Check("tqsl: every hold says how to repair it", new[] { "N0BUZ", "K8HH", "K4DD" }.All(c => Why(c, held).Contains("Choose TQSL Location")), true);
+        Check("tqsl: every hold says how to repair it", new[] { "N0BUZ", "K8HH", "K4DD" }.All(c => Why(c, held).Contains("Edit Selected") && Why(c, held).Contains("Change TQSL location")), true);
         Check("the editor's sentence for the same contact agrees",
             TqslStationData.StatusSentence(TqslStationData.Judge("Home", Controller.TqslLocationMissing, "W0JR", locs), "Home").Contains("was not available when this contact was logged"), true);
         Check("...and for a healthy one", TqslStationData.Judge("Home", locs["Home"].Fingerprint, "W0JR", locs) == TqslStationData.Recorded.Ok, true);
@@ -21022,9 +20861,7 @@ static class JimmyTests
         Console.WriteLine("\n--- Call CQ after a contact waits for the closing over ---");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var _ = ctrl.Handle;
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var later = DateTime.UtcNow.AddSeconds(30);
@@ -21262,9 +21099,7 @@ static class JimmyTests
         Console.WriteLine("\n── Station rows: CQ type ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         wc.callWaitingRowOrderFields = new List<string> { "callp", "cqType" };
         var build = typeof(WsjtxClient).GetMethod("BuildCallWaitingRow", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -21310,9 +21145,7 @@ static class JimmyTests
         Console.WriteLine("\n── CQ only: alert stations stay listed while working someone ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         ctrl.cqOnlyRadioButton.Checked = true;
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var update = typeof(WsjtxClient).GetMethod("UpdateCallQueue", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
@@ -21391,9 +21224,7 @@ static class JimmyTests
         Console.WriteLine("\n── Smart Mode: not heard said once per cycle ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var tm = new TargetMonitor(TargetPurpose.SmartStart);
@@ -21615,9 +21446,7 @@ static class JimmyTests
         var ctrl = new Controller();
         var _ = ctrl.Handle;
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var f = wc.TestBuildRoutineFragments("W1AW, received -05, sending R-12.", SpeakWhen.AfterRx,
             (NotificationEventType.ReceivedReply, "received -05"), (NotificationEventType.TxMessageChanged, "sending R-12"));
@@ -21682,9 +21511,7 @@ static class JimmyTests
                 {
                     var ctrl = new Controller();
                     ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                    ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                    ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                     ctrl.advancedCallLayout = true;
                     var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                     Wording.SetForTest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -22260,9 +22087,7 @@ static class JimmyTests
 
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             var tagger = new AwardTagger(wc);
             WsjtxClient.ActiveAwardTag Tag(string id, string name, string shortName = null, string status = null, bool show = true) =>
@@ -22350,9 +22175,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestApplyDirectSnapshot("KB0UZT", "EN34", ParseDirectSnapshot(@"{ ""mycall"": ""KB0UZT"", ""mygrid"": ""EN34"", ""radio"": { ""dialMhz"": 7.074, ""transmitting"": false, ""slot"": 1 }, ""recentDecodes"": [] }"));
             var day = DateTime.UtcNow.Date;
@@ -22409,9 +22232,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.trPeriod = 15000;
             var day = DateTime.UtcNow.Date;
@@ -23025,9 +22846,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.hotkeyConfig = new HotkeyConfig();
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             using (var dlg = new OptionsDlg(wc, ctrl))
@@ -23848,9 +23667,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.advancedCallLayout = true;
             ctrl.advShowRaw = true;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -23927,9 +23744,7 @@ static class JimmyTests
 
             var ctrl2 = new Controller();
             ctrl2.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl2.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl2.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl2.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl2.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl2.advancedCallLayout = true;
             ctrl2.advShowRaw = true;
             var wc2 = new WsjtxClient(ctrl2, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -23970,9 +23785,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.advancedCallLayout = true;
             ctrl.advShowRaw = true;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -24046,9 +23859,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -24151,9 +23962,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -24252,9 +24061,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
@@ -24317,9 +24124,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             ulong slot = 9000;
             string Say(string clock, double dt = 0.0)
@@ -24373,9 +24178,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -24428,9 +24231,7 @@ static class JimmyTests
             // OFF render above affecting this one.
             var ctrl2 = new Controller();
             ctrl2.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl2.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl2.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl2.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl2.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl2.anyMsgRadioButton.Checked = true;
             ctrl2.replyDxCheckBox.Checked = true;
             ctrl2.replyLocalCheckBox.Checked = true;
@@ -24858,9 +24659,7 @@ static class JimmyTests
         // reopened and waiting is not news; a PTT line inside a refused over is not said again.
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         Check("rx audio: a reopened card waiting is not said", wc.ApplyReceiveAudioLine("noReceiveAudio", "Audio device reopened, waiting for samples…") == null, true);
         string silent = "Audio input is open but delivering pure silence — every sample is zero.";
@@ -25087,9 +24886,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             const string call = "K4YT";
@@ -25166,9 +24963,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             const string myCall = "KB0UZT";
@@ -25293,9 +25088,7 @@ static class JimmyTests
 
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 ctrl.wsjtxClient = wc;   // RefreshStillNeedCache() no-ops unless Controller.wsjtxClient is set
                 ctrl.activeAwardRuleIds.Add(def.Id);
@@ -25375,9 +25168,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle; // see SessionTokenAuthenticationTests' own comment on why this is required
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer(); // the 1s SNAPSHOT poll would otherwise race this test's own connections
@@ -25487,9 +25278,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.ConnectDirectEngine("KB0UZT", "FN42");
             wc.TestStopPollTimer();
@@ -25599,9 +25388,7 @@ static class JimmyTests
             Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", workingDbPath);
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
             const string myCall = "KB0UZT";
@@ -25673,9 +25460,7 @@ static class JimmyTests
         Console.WriteLine("\n── Nexus 1.24: transmit off after a CAT loss, and Transmit On ──");
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
         var delivery = new FakeNotificationDelivery();
         wc.Notify = NewTestNotificationCenter(new NotificationSettings(), delivery);
@@ -25756,9 +25541,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.Radio.RigModel = "2043";
             ctrl.Radio.ComPort = "COM4";
             ctrl.Radio.BaudRate = "115200";
@@ -25845,9 +25628,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -25968,9 +25749,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.anyMsgRadioButton.Checked = true;
             ctrl.replyDxCheckBox.Checked = true;
             ctrl.replyLocalCheckBox.Checked = true;
@@ -26062,9 +25841,7 @@ static class JimmyTests
 
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
 
         var settings = new NotificationSettings();
@@ -26414,9 +26191,7 @@ static class JimmyTests
 
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 ctrl.wsjtxClient = wc;
                 ctrl.activeAwardRuleIds.Add(def.Id);
@@ -26860,9 +26635,7 @@ static class JimmyTests
     {
         var ctrl = new Controller();
         ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-        ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-        ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
         return ctrl;
     }
 
@@ -26996,9 +26769,7 @@ static class JimmyTests
 
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2337, false, false, WsjtxClient.TxModes.LISTEN);
 
             // 2-5. The narrow presentation helpers.
@@ -27062,9 +26833,7 @@ static class JimmyTests
             // ---- Included surface: Normal Stations Available + Advanced TX1/TX2 (one builder) ----
             var sctrl = new Controller();
             sctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            sctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            sctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            sctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            sctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var swc = new WsjtxClient(sctrl, 2339, false, false, WsjtxClient.TxModes.LISTEN);
             swc.callWaitingRowOrderFields = new System.Collections.Generic.List<string> { "callp", "grid" };
             swc.TestApplyDirectSnapshot("KB0UZT", "FN42", ParseDirectSnapshot(@"{
@@ -27085,9 +26854,7 @@ static class JimmyTests
             // ---- Included surface: Raw Decodes ----
             var rctrl = new Controller();
             rctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            rctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            rctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            rctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            rctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             rctrl.advancedCallLayout = true; rctrl.advShowRaw = true; rctrl.rawShowGrid = true;
             var rwc = new WsjtxClient(rctrl, 2338, false, false, WsjtxClient.TxModes.LISTEN);
             rwc.rawDecodeRowOrderFields = new System.Collections.Generic.List<string> { "callsign", "grid" };
@@ -27115,9 +26882,7 @@ static class JimmyTests
             // ---- Included surface: Spot Watch ----
             var pctrl = new Controller();
             pctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            pctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            pctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            pctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            pctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var pwc = new WsjtxClient(pctrl, 2340, false, false, WsjtxClient.TxModes.LISTEN);
             pctrl.spotWatchRowOrderFields = new System.Collections.Generic.List<string> { "callsign", "senderGrid", "spottercall", "spottergrid" };
             var spot = new SpotInfo
@@ -27163,9 +26928,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var wc = new WsjtxClient(ctrl, 2341, false, false, WsjtxClient.TxModes.LISTEN);
             wc.StatusView = ctrl;
             // TestApplyDirectSnapshot calls DirectApplyStatus directly (bypassing the real
@@ -28323,9 +28086,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -28450,9 +28211,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -28608,9 +28367,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -28770,9 +28527,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrlOut = ctrl;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 wc.TestSetDirectConnected(true);
@@ -29026,9 +28781,7 @@ static class JimmyTests
             var ctrl = new Controller();
             var _ = ctrl.Handle;
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             ctrl.smartQsoStartEnabled = true;    // the busy guard applies only with Smart Mode on (2026-09-30); off, nothing yields (ActivePartner test 4)
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -29106,9 +28859,7 @@ static class JimmyTests
                 var ctrl = new Controller();
                 var _ = ctrl.Handle;
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.smartQsoStartEnabled = true;
                 ctrl.smartStartSilencePeriods = 2;
                 // This whole test is about hand-off/resume/Repeat-Limit-carryover plumbing, not
@@ -29542,9 +29293,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -29707,9 +29456,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -29800,9 +29547,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             ctrl.advancedCallLayout = true;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
@@ -29885,9 +29630,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             var statusView = new FakeStatusView();
@@ -30023,9 +29766,7 @@ static class JimmyTests
                 Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", tmpDb);
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 var view = new FakeStatusView();
@@ -30241,9 +29982,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 wc.TestSetDirectConnected(true);
@@ -30387,9 +30126,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);
@@ -31191,9 +30928,7 @@ static class JimmyTests
                 {
                     var ctrl = new Controller();
                     ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                    ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                    ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                    ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                     ctrl.anyMsgRadioButton.Checked = true;
                     ctrl.routineStatusSpeakWhen = SpeakWhen.Now;
                     var _ = ctrl.Handle;
@@ -31241,9 +30976,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.routineStatusSpeakWhen = SpeakWhen.AfterRx;
                 ctrl.spaceCallsignsAndGrids = false;   // deterministic plain-text assertions below
@@ -31328,9 +31061,7 @@ static class JimmyTests
             {
                 var ctrl = new Controller();
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 ctrl.anyMsgRadioButton.Checked = true;
                 ctrl.routineStatusSpeakWhen = SpeakWhen.AfterRx;
                 ctrl.spaceCallsignsAndGrids = false;
@@ -31496,9 +31227,7 @@ static class JimmyTests
                 var settings = new NotificationSettings { RepeatUnchangedTargetActivityEachPeriod = true };
                 var ctrl = new Controller { Notifications = settings };
                 ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-                ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-                ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+                ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
                 var _ = ctrl.Handle;
                 var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
                 var tracker = wc.TestGetActivityTracker("N3TBB");
@@ -31633,9 +31362,7 @@ static class JimmyTests
         {
             var ctrl = new Controller();
             ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
-            ctrl.ignoreWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
-            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -24 };
-            ctrl.removeOnWeakSnrCheckBox = new System.Windows.Forms.CheckBox();
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
             var _ = ctrl.Handle;
             var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
             wc.TestSetDirectConnected(true);

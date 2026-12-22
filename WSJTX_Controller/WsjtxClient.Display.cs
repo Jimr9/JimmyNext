@@ -58,6 +58,10 @@ namespace WSJTX_Controller
             bool gridFirst = msg.Category == CallCategory.WANTED_CQ || msg.Category == CallCategory.POTA
                 || msg.Category == CallCategory.SOTA || msg.Category == CallCategory.DEFAULT;
             if (gridFirst && PlayNewGridSound(msg, call)) return true;
+            // POTA first in the operator's order for a POTA-marked station: the POTA sound (its label
+            // reads POTA first too); otherwise its own kind's sound, as before.
+            if (msg.PotaMark && Ranker.PotaOutranks(msg.Category))
+                return PlayKindOnce("POTA", msg, ctrl.soundEnabled_Pota, ctrl.soundFile_Pota, call);
             switch (msg.Category)
             {
                 case CallCategory.TO_MYCALL:
@@ -413,7 +417,7 @@ namespace WSJTX_Controller
 
             string rankStr = debug ? $", {d.Rank}" : "";
             string descr = debug ? $", {Reason(d)}" : "";
-            string tagRaw = _awardTagger.CategoryTag(d);
+            string tagRaw = WithPotaMark(d, _awardTagger.CategoryTag(d));
             string tagStr = tagRaw.Length > 0 ? $", {tagRaw}" : "";
 
             // Station's transmit audio offset (the "hertz they're on") -- opt-in via the Row
@@ -525,7 +529,7 @@ namespace WSJTX_Controller
                 string side = evenCall ? (txFirst ? "TX1" : "RX1") : (txFirst ? "RX2" : "TX2");
 
                 string tag = "";
-                if (rawPriorityTags && d.Category != CallCategory.DEFAULT)
+                if (rawPriorityTags && (d.Category != CallCategory.DEFAULT || d.PotaMark))
                 {
                     string catTag;
                     if (d.Category == CallCategory.WANTED_CQ)
@@ -541,6 +545,7 @@ namespace WSJTX_Controller
                         catTag = _awardTagger.CategoryTag(d);
                     else
                         catTag = RawTagLabels.TryGetValue(d.Category, out string tagKey) ? Wording.Get(tagKey) : null;
+                    catTag = WithPotaMark(d, catTag);
                     if (!string.IsNullOrEmpty(catTag)) tag = catTag;
                 }
                 if (WsjtxMessage.IsFoxHound(d.Message))
@@ -857,7 +862,7 @@ namespace WSJTX_Controller
             string newDxcc = d.Priority == (int)CallPriority.NEW_COUNTRY ? F("Fact.NewDxcc")
                 : d.Priority == (int)CallPriority.NEW_COUNTRY_ON_BAND ? F("Fact.NewDxccOnBand") : "";
             string newGrid = cls.IsNewGrid ? F("Fact.NewGrid") : cls.IsNewGridOnBand ? F("Fact.NewGridOnBand") : "";
-            string pota = (d.Category == CallCategory.POTA || IsPotaCall(d)) ? F("Fact.Pota") : "";
+            string pota = IsPotaStation(d) ? F("Fact.Pota") : "";
             string sota = (d.Category == CallCategory.SOTA || _awardTagger.IsSotaCall(d)) ? F("Fact.Sota") : "";
             string always = d.Category == CallCategory.ALWAYS_WANTED ? F("Fact.AlwaysWanted") : "";
             string tag = (d.Category == CallCategory.STILL_NEEDED || d.Category == CallCategory.STILL_UNCONFIRMED)
@@ -1407,7 +1412,7 @@ namespace WSJTX_Controller
 
                             // POTA / SOTA / new grid / wanted list (2026-10-01): every list tag that
                             // plays a sound has its own summary piece.
-                            bool IsPota(EnqueueDecodeMessage d) => d.Category == CallCategory.POTA || IsPotaCall(d);
+                            bool IsPota(EnqueueDecodeMessage d) => IsPotaStation(d);
                             bool IsSota(EnqueueDecodeMessage d) => d.Category == CallCategory.SOTA || _awardTagger.IsSotaCall(d);
                             int nPota = SnapshotCount(IsPota, visibleCalls);
                             int nSota = SnapshotCount(IsSota, visibleCalls);
@@ -2228,28 +2233,53 @@ namespace WSJTX_Controller
             return lines;
         }
 
-        // One Auto-logged row. The POTA park (2026-12-19, testers) follows the band, ", park US-1234",
-        // only when the contact was logged with one.
-        internal string LoggedLine((string Call, string Band, string Mode, string Sent, string Received, string Country, string Park) e)
+        // One Auto-logged row, in the order chosen in Options > Row Display Order > Auto-logged
+        // Row (2026-12-21; default as before: callsign, country or state, band, mode, park,
+        // reports). The POTA park (2026-12-19, testers) only when the contact was logged with one.
+        // Mode is on every row, FT8 included (operator, 2026-12-21); right after the band it
+        // reads "20 meters FT8", anywhere else as its own part.
+        internal string LoggedLine(LoggedEntry e)
         {
+            var order = ctrl?.loggedRowOrderFields ?? new List<string>(RowDisplayOrderDlg.LoggedDefaultOrder);
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["callsign"] = Spacify(e.Call) };
+            if (!string.IsNullOrEmpty(e.Country)) map["country"] = e.Country;
+            if (!string.IsNullOrEmpty(e.Band))
+                map["band"] = e.Band.EndsWith("m") && !e.Band.EndsWith("cm") ? e.Band.Substring(0, e.Band.Length - 1) + " meters" : e.Band;
+            if (!string.IsNullOrEmpty(e.Mode))
             {
-                string line = string.IsNullOrEmpty(e.Country) ? Spacify(e.Call) : $"{Spacify(e.Call)}, {e.Country}";
-                if (!string.IsNullOrEmpty(e.Band))
-                {
-                    string band = e.Band.EndsWith("m") && !e.Band.EndsWith("cm")
-                        ? e.Band.Substring(0, e.Band.Length - 1) + " meters" : e.Band;
-                    line += $", {band}{(string.IsNullOrEmpty(e.Mode) || e.Mode == "FT8" ? "" : " " + e.Mode)}";
-                }
-                line += ParkRowTextOf(e.Park);
-                string sentPart = string.IsNullOrEmpty(e.Sent) ? "" : $"S {e.Sent}";
-                string rcvdPart = string.IsNullOrEmpty(e.Received) ? "" : $"R {e.Received}";
-                string reportsPart = rcvdPart.Length > 0 && sentPart.Length > 0 ? $"{rcvdPart}, {sentPart}"
-                    : rcvdPart.Length > 0 ? rcvdPart
-                    : sentPart;
-                if (reportsPart.Length > 0) line += $", {reportsPart}";
-                return line;
+                int bandAt = order.FindIndex(f => string.Equals(f, "band", StringComparison.OrdinalIgnoreCase));
+                int modeAt = order.FindIndex(f => string.Equals(f, "mode", StringComparison.OrdinalIgnoreCase));
+                map["mode"] = map.ContainsKey("band") && bandAt >= 0 && modeAt == bandAt + 1 ? " " + e.Mode : e.Mode;
             }
+            string park = ParkRowTextOf(e.Park);
+            if (park.Length > 0) map["park"] = park;
+            string sentPart = string.IsNullOrEmpty(e.Sent) ? "" : $"S {e.Sent}";
+            string rcvdPart = string.IsNullOrEmpty(e.Received) ? "" : $"R {e.Received}";
+            string reportsPart = rcvdPart.Length > 0 && sentPart.Length > 0 ? $"{rcvdPart}, {sentPart}"
+                : rcvdPart.Length > 0 ? rcvdPart
+                : sentPart;
+            if (reportsPart.Length > 0) map["reports"] = reportsPart;
+            if (e.TimeUtc != default) map["time"] = e.TimeUtc.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC";
+            if (!string.IsNullOrEmpty(e.Grid)) map["grid"] = Spacify(e.Grid);
+            if (e.FreqMhz > 0) map["frequency"] = e.FreqMhz.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " MHz";
+            if (e.DistKm >= 0 && e.Azimuth >= 0) map["distAz"] = $"{DistanceUnits.FromKm(e.DistKm)}{DistanceUnits.ShortName}, {e.Azimuth}°";
+            if (!string.IsNullOrEmpty(e.Name)) map["name"] = e.Name;
+            return RowFormatter.BuildOrderedRow(map, order, Spacify(e.Call));
         }
+
+        // The row as before the fields existed (tests, and any caller with only these facts).
+        internal string LoggedLine((string Call, string Band, string Mode, string Sent, string Received, string Country, string Park) e) =>
+            LoggedLine(new LoggedEntry { Call = e.Call, Band = e.Band, Mode = e.Mode, Sent = e.Sent, Received = e.Received, Country = e.Country, Park = e.Park });
+
+        // The name the callbook has for the call, from data already on this computer (never a live
+        // query at log time); "" when none.
+        private string LoggedNameOf(string call)
+        {
+            try { return lookupManager != null && lookupManager.Enabled ? (lookupManager.Build(call)?.Name ?? "").Trim() : ""; }
+            catch { return ""; }
+        }
+
+        internal void RefreshLoggedRows() => ShowLogged();
 
         private void ShowLogged()
         {

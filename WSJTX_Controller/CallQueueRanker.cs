@@ -117,6 +117,22 @@ namespace WSJTX_Controller
             return true;
         }
 
+        // Whether POTA (which ranks with Directed CQ) stands above `cat` in the operator's Priorities
+        // order -- then a POTA-marked station shows POTA first and takes POTA's place in the list
+        // (Jim, 2026-12-21: the operator's order wins, new countries included). A tie keeps the
+        // station's own kind first, as Nexus does.
+        public bool PotaOutranks(WsjtxClient.CallCategory cat)
+        {
+            if (cat == WsjtxClient.CallCategory.POTA) return false;
+            if (!callingEnabled.Contains(WsjtxClient.CallCategory.WANTED_CQ)) return false;   // POTA calls turned off
+            WsjtxClient.CallCategory key = (cat == WsjtxClient.CallCategory.SOTA || cat == WsjtxClient.CallCategory.MANUAL_SEL)
+                ? WsjtxClient.CallCategory.WANTED_CQ : cat;
+            categoryWeight.TryGetValue(WsjtxClient.CallCategory.WANTED_CQ, out int pota);
+            int own = 0;
+            if (key != WsjtxClient.CallCategory.DEFAULT) categoryWeight.TryGetValue(key, out own);
+            return key == WsjtxClient.CallCategory.DEFAULT ? true : pota > own;
+        }
+
         // Apply calling priorities (loaded from INI or set by dialog).
         public void ApplyCallingPriorities(List<WsjtxClient.CallCategory> enabled)
         {
@@ -229,10 +245,12 @@ namespace WSJTX_Controller
         // WsjtxClient's debug/DebugOutput plumbing.
         public void SetRank(EnqueueDecodeMessage d, Action<string> debugLog = null)
         {
-            if (d.Category != WsjtxClient.CallCategory.DEFAULT)
+            // A POTA-marked station takes POTA's place when the operator ranks POTA higher (PotaOutranks).
+            bool potaFirst = d.PotaMark && PotaOutranks(d.Category);
+            if (d.Category != WsjtxClient.CallCategory.DEFAULT || potaFirst)
             {
                 // POTA, SOTA, and MANUAL_SEL are hidden from List Priorities UI; they rank with Directed CQ.
-                WsjtxClient.CallCategory tierKey = (d.Category == WsjtxClient.CallCategory.POTA || d.Category == WsjtxClient.CallCategory.SOTA
+                WsjtxClient.CallCategory tierKey = (potaFirst || d.Category == WsjtxClient.CallCategory.POTA || d.Category == WsjtxClient.CallCategory.SOTA
                                         || d.Category == WsjtxClient.CallCategory.MANUAL_SEL)
                     ? WsjtxClient.CallCategory.WANTED_CQ : d.Category;
                 int tier;

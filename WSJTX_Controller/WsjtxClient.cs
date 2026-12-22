@@ -479,6 +479,20 @@ namespace WSJTX_Controller
         private string txMsg = null;            //msg for the most-recent Tx
         internal List<string> logList = new List<string>();      //calls logged for current mode/band for this session
 
+        // Logged calls we have since sent a fresh opening call to (grid or bare calls -- not a
+        // report, roger or sign-off): a POTA activator on a new UTC day or a new park, or a
+        // station picked by hand to work again. A report from one of them answers that new
+        // call, so it is a new contact, not the closing exchange of the one already logged
+        // (operator, 2026-12-21, KF4CCG/AA6PW across 00:00 UTC). Cleared when logged again.
+        private readonly HashSet<string> _calledAgainSinceLogged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // The contact with this station is the one already on record: logged this band and mode
+        // this session, and not called again since (KC1QXL/WT8J, 2026-12-21: worked again from a
+        // new park, the second contact was never logged and its reports were never kept, because
+        // every "already logged" test asked only whether the CALL had been logged).
+        private bool ContactOnRecord(string call) =>
+            call != null && logList.Contains(call) && !_calledAgainSinceLogged.Contains(call);
+
         // Presentation only: the sent/received report pair captured at log time so the
         // auto-logged list can show what was exchanged on the same row as the callsign. A small
         // structured (Sent, Received) pair -- not a combined string -- so the row builder and the
@@ -498,8 +512,17 @@ namespace WSJTX_Controller
         // history (allCallDict), which a band change clears, so looking it up at display time lost
         // it for every earlier band's contacts (operator report 2026-09-27).
         // Park (2026-12-19, testers): the POTA park logged with the contact, "" when none.
-        private readonly List<(string Call, string Band, string Mode, string Sent, string Received, string Country, string Park)> _sessionLogged
-            = new List<(string Call, string Band, string Mode, string Sent, string Received, string Country, string Park)>();
+        // Time, grid, frequency, distance and direction, and the callbook name (2026-12-21,
+        // Options > Row Display Order > Auto-logged Row): captured at log time the same way.
+        private readonly List<LoggedEntry> _sessionLogged = new List<LoggedEntry>();
+
+        internal sealed class LoggedEntry
+        {
+            public string Call = "", Band = "", Mode = "", Sent = "", Received = "", Country = "", Park = "", Grid = "", Name = "";
+            public DateTime TimeUtc;
+            public double FreqMhz;
+            public int DistKm = -1, Azimuth = -1;
+        }
 
         // Dedup guard for a QSO logged via Direct mode's own real completion detection
         // (DirectApplyStatus's curTxMsg/callInProg/Is73orRR73 -> LogQso -> RequestLog,
@@ -2317,7 +2340,7 @@ namespace WSJTX_Controller
                 //if call not already logged: save Report (...+03) and RogerReport (...R-02) decodes for out-of-order call processing
                 //except save RR73 and 73 for later recdPrevSignoff check, also needed for status display
                 //don't save if a substituted message
-                if ((!logList.Contains(deCall) || idSem.Is73 || idSem.IsRr73) && dmsg.OffAir)
+                if ((!ContactOnRecord(deCall) || idSem.Is73 || idSem.IsRr73) && dmsg.OffAir)
                 {
                     AddAllCallDict(deCall, dmsg);
                 }
@@ -2331,15 +2354,9 @@ namespace WSJTX_Controller
 
                 // Weak-signal floor: never suppress the station we're actively working —
                 // SNR can dip on a final RR73/73 and we must not drop a QSO in progress.
-                if (ctrl.ignoreWeakSnrCheckBox.Checked && dmsg.Snr <= (int)ctrl.minSnrNumUpDown.Value && deCall != callInProg)
+                if (AtOrBelowSnrFloor(dmsg.Snr, deCall))
                 {
-                    if (debugDetail) DebugOutput($"{spacer}{deCall} ignored, weak signal snr:{dmsg.Snr} floor:{(int)ctrl.minSnrNumUpDown.Value}");
-                    // Default: just stop refreshing this station's queue entry -- it lingers
-                    // (with its last good SNR still shown) until the separate call-queue age
-                    // timeout eventually prunes it. Opt-in: pull it immediately instead, since
-                    // its already-queued entry no longer reflects a signal that meets the floor.
-                    if (ctrl.removeOnWeakSnrCheckBox.Checked && callQueue.Contains(deCall))
-                        _callQueueStore.RemoveCall(deCall);
+                    KeepOutForSnrFloor(deCall, dmsg.Snr);
                     return;
                 }
 
@@ -2373,7 +2390,7 @@ namespace WSJTX_Controller
                 // this session/band, a repeat RRR is never a new contact opportunity -- it must
                 // not silently re-add them to the queue as if unworked (see project notes,
                 // 2026-07-07: AC7WY reappearing in the list after being logged).
-                bool ignore = (idSem.Is73 || idSem.IsRrr || (idSem.IsRr73 && !ctrl.replyRR73CheckBox.Checked)) && logList.Contains(deCall);
+                bool ignore = (idSem.Is73 || idSem.IsRrr || (idSem.IsRr73 && !ctrl.replyRR73CheckBox.Checked)) && ContactOnRecord(deCall);
                 if (ignore)
                 {
                     finalSignoffCall = deCall;
@@ -2386,7 +2403,11 @@ namespace WSJTX_Controller
                 // Confirming and answers the repeat with one RR73 (WSJT-X's own behaviour), so it is
                 // not queued; it is noted for the runaway-Tx backstop, which must not count that
                 // answering RR73 as an orphan (WsjtxClient.Direct.cs, _closingRepeatCall).
-                bool closingRepeat = !ignore && (idSem.IsRReport || idSem.IsReport) && logList.Contains(deCall);
+                // Not after a fresh call of ours to it since it was logged: a report then answers
+                // the new call (_calledAgainSinceLogged).
+                bool closingRepeat = !ignore && (idSem.IsRReport || idSem.IsReport) && ContactOnRecord(deCall);
+                if (!ignore && (idSem.IsRReport || idSem.IsReport) && _calledAgainSinceLogged.Contains(deCall))
+                    DebugOutput($"{spacer}'{deCall}' already logged, but its report answers our new call: a new contact");
                 if (closingRepeat)
                 {
                     DebugOutput($"{spacer}'{deCall}' already logged, repeating its report: the closing exchange, not a new call");
@@ -2505,7 +2526,7 @@ namespace WSJTX_Controller
                             if (deCall == callInProg)       ///check for ignore 73 or RR73
                             {
                                 //                 WSJT-X will not reply automatically to RR73 for F/H msg
-                                if (idSem.Is73 || (idSem.IsRr73 && isSpecOp) || !logList.Contains(deCall) || (!ctrl.replyRR73CheckBox.Checked && Priority(deCall) > (int)CallPriority.NEW_COUNTRY_ON_BAND))     //if new country, RR73 gets a 73 reply
+                                if (idSem.Is73 || (idSem.IsRr73 && isSpecOp) || !ContactOnRecord(deCall) || (!ctrl.replyRR73CheckBox.Checked && Priority(deCall) > (int)CallPriority.NEW_COUNTRY_ON_BAND))     //if new country, RR73 gets a 73 reply
                                 {
                                     if (idSem.IsRr73) DebugOutput($"{spacer}WSJT-X not replying to RR73");
                                     restartQueue = true;
@@ -2949,6 +2970,10 @@ namespace WSJTX_Controller
             unwantedCqList.Clear();
             _bandSessionLocationCache.Clear();
             logList.Clear();
+            _calledAgainSinceLogged.Clear();
+            _cqPeriodOf.Clear();
+            _otherPeriodOf.Clear();
+            _multiSignalPeriodOf.Clear();
             _loggedReports.Clear();
             ShowLogged();
         }
@@ -3036,7 +3061,7 @@ namespace WSJTX_Controller
                 return;
             }
 
-            if (logList.Contains(call))         //call already logged for thos mode or band for this session
+            if (ContactOnRecord(call))         //this contact already logged (this mode and band, this session)
             {
                 DebugOutput($"{spacer}no late log: call is already logged");
                 return;
@@ -3207,9 +3232,22 @@ namespace WSJTX_Controller
             {
                 var spotted = StationLocation.SpotParks(call, band, DateTime.UtcNow);
                 string When(OtaSpot s) => DateTimeOffset.FromUnixTimeSeconds(s.SpotTimeUnix.Value).UtcDateTime.ToString("yyyy-MM-dd HH:mm") + "Z";
-                if (spotted.Count == 1)
+                // A second contact the same UTC day on this band and mode counts only at another
+                // park (POTA's rule): a spot still naming the park already logged today is the
+                // activator's old spot, not proof of the new park -- park left blank, noted.
+                string onlySpotted = spotted.Count == 1 ? spotted[0].Reference.Trim().ToUpperInvariant() : null;
+                bool spotIsWorkedPark = onlySpotted != null && logList.Contains(call)
+                    && _potaLog.TryGetValue(call, out var workedToday)
+                    && PotaLogTracker.IsRepeat(workedToday, PotaLogTracker.Today, band, mode, onlySpotted);
+                if (spotIsWorkedPark)
                 {
-                    parkRef = spotted[0].Reference.Trim().ToUpperInvariant();
+                    notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_SUGGESTED",
+                        $"spotted at {onlySpotted} ({When(spotted[0])}), the park already logged today on this band and mode; not logged"));
+                    DebugOutput($"{spacer}[PARK] {call}: only spot is {onlySpotted}, already logged today -- park left blank");
+                }
+                else if (spotted.Count == 1)
+                {
+                    parkRef = onlySpotted;
                     notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_FROM", $"SIG_INFO {parkRef} from a POTA spot at {When(spotted[0])}, not confirmed"));
                 }
                 else if (spotted.Count > 1)
@@ -3316,12 +3354,21 @@ namespace WSJTX_Controller
             UpdateCallInProg();
             if (!localWriteFailed)
             {
-                logList.Add(call);
+                if (!logList.Contains(call)) logList.Add(call);
+                _calledAgainSinceLogged.Remove(call);   // this contact is the one on record now
                 // rstRecd can be null (RstRecd() found no report/roger-report to parse) -- never
                 // invented, stored/offered as "" per the field's own contract.
                 _loggedReports[call] = (rstSent ?? "", rstRecd ?? "");   // presentation only -- see field comment
                 PreparedSpotLogged(call);   // a station prepared from a spot is done with once it is logged
-                _sessionLogged.Add((call, CurrentBandStr, mode, rstSent ?? "", rstRecd ?? "", Country(call), parkRef ?? ""));
+                _bandSessionLocationCache.TryGetValue(call, out ClassifiedCall loggedLoc);
+                _sessionLogged.Add(new LoggedEntry
+                {
+                    Call = call, Band = CurrentBandStr ?? "", Mode = mode ?? "", Sent = rstSent ?? "", Received = rstRecd ?? "",
+                    Country = Country(call) ?? "", Park = parkRef ?? "", TimeUtc = DateTime.UtcNow, Grid = grid ?? "",
+                    FreqMhz = (dialFrequency + txOffset) / 1e6,
+                    DistKm = loggedLoc?.Distance ?? -1, Azimuth = loggedLoc?.Azimuth ?? -1,
+                    Name = LoggedNameOf(call),
+                });
                 ShowLogged();
                 loggedCall = call;
                 loggedSentReport = rstSent ?? "";
@@ -3549,6 +3596,8 @@ namespace WSJTX_Controller
                     if (!callDict.TryGetValue(arr[i], out dmsg)) continue;
                     // Map POTA/SOTA/MANUAL_SEL to WANTED_CQ for filter-category matching.
                     CallCategory effCat = Ranker.FilterCategory(dmsg.Category);
+                    // A POTA-marked station the operator's order puts POTA-first is picked as POTA.
+                    if (dmsg.PotaMark && Ranker.PotaOutranks(dmsg.Category)) effCat = CallCategory.WANTED_CQ;
                     if (effCat == CallCategory.POTA || effCat == CallCategory.SOTA || effCat == CallCategory.MANUAL_SEL)
                         effCat = CallCategory.WANTED_CQ;
                     if (effCat != filterCat) continue;
@@ -4824,6 +4873,32 @@ namespace WSJTX_Controller
             return (isPota || IsPrimarySort(RankMethods.MOST_RECENT)) ? maxPrevPotaTo : maxPrevTo;
         }
 
+        // A POTA activator spotted on the band we are on within the last 30 minutes (the same spot
+        // and window the Park row item and the logged park use). Nexus's way (KC1QXL, 2026-12-21):
+        // the spot, not only a heard "CQ POTA", makes an activator -- one working a pile-up may
+        // never call CQ while you listen.
+        internal bool IsSpottedActivator(string call)
+        {
+            if (string.IsNullOrEmpty(call)) return false;
+            string band = FreqToBandStr(dialFrequency / 1e6);
+            return band != null && StationLocation.NewestSpotPark(call, band, DateTime.UtcNow) != null;
+        }
+
+        // A POTA station for the POTA sound, the spoken POTA fact and the POTA count: listed as POTA,
+        // marked POTA (PotaMark), or heard calling CQ POTA.
+        internal bool IsPotaStation(EnqueueDecodeMessage d) =>
+            d != null && (d.Category == CallCategory.POTA || d.PotaMark || IsPotaCall(d));
+
+        // The row's label with "POTA" added for a POTA-marked station: first when the operator's
+        // Priorities order puts POTA (Directed CQ) above the station's own kind, else after it.
+        internal string WithPotaMark(EnqueueDecodeMessage d, string tag)
+        {
+            if (d == null || !d.PotaMark) return tag ?? "";
+            string pota = Wording.Get("Tag.Pota");
+            if (string.IsNullOrEmpty(tag)) return pota;
+            return Ranker.PotaOutranks(d.Category) ? $"{pota}, {tag}" : $"{tag}, {pota}";
+        }
+
         //return true if call is (or associated with a previous) "CQ POTA"
         internal bool IsPotaCall(EnqueueDecodeMessage emsg)
         {
@@ -5135,6 +5210,49 @@ namespace WSJTX_Controller
             }
         }
 
+        // ── Stations running more than one signal (operator, 2026-12-21, KC1QXL/KZ2N) ───────────
+        // Some activators (MSHV and the like) send a CQ and answers to others in the same period,
+        // each on its own audio frequency. Heard doing both in one period, a station is known to
+        // run several signals until that is older than the list's age limit; its answers to
+        // others then don't mean it stopped calling CQ. One-signal stations: unchanged.
+        private readonly Dictionary<string, long> _cqPeriodOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long> _otherPeriodOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, long> _multiSignalPeriodOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+
+        private long DecodePeriodOf(EnqueueDecodeMessage dmsg)
+        {
+            int periodMs = trPeriod > 0 ? trPeriod.Value : 15000;
+            return (long)Math.Floor((dmsg.RxDate.Date + dmsg.SinceMidnight).Ticks / (double)TimeSpan.TicksPerMillisecond / periodMs);
+        }
+
+        // Records this decode; true when the station is known to run several signals and is
+        // still calling CQ (its last CQ within the list's age limit).
+        private bool NoteMultiSignal(string call, EnqueueDecodeMessage dmsg, bool isCq, bool addressedToMe)
+        {
+            if (string.IsNullOrEmpty(call) || addressedToMe) return false;
+            long period = DecodePeriodOf(dmsg);
+            if (isCq)
+            {
+                _cqPeriodOf[call] = period;
+                if (_otherPeriodOf.TryGetValue(call, out long other) && other == period) MarkMultiSignal(call, period);
+            }
+            else
+            {
+                _otherPeriodOf[call] = period;
+                if (_cqPeriodOf.TryGetValue(call, out long cq) && cq == period) MarkMultiSignal(call, period);
+            }
+            int maxAge = Math.Max(1, ctrl.maxCallQueueAgePeriods);
+            return _multiSignalPeriodOf.TryGetValue(call, out long seen) && period - seen <= maxAge
+                && _cqPeriodOf.TryGetValue(call, out long lastCq) && period - lastCq <= maxAge;
+        }
+
+        private void MarkMultiSignal(string call, long period)
+        {
+            bool known = _multiSignalPeriodOf.ContainsKey(call);
+            _multiSignalPeriodOf[call] = period;
+            if (!known) DebugOutput($"{Time()} '{call}' calls CQ and answers others in the same period: several signals, kept listed while it calls CQ");
+        }
+
         private void UpdateCallQueue(string call, EnqueueDecodeMessage dmsg)
         {
             // Case-insensitive: see DecodeMessage.IsCallTo's own comment -- myCall keeps
@@ -5144,10 +5262,15 @@ namespace WSJTX_Controller
             // Stage 12 audit (2026-09-14): operational -- sourced from EffectiveSemantic (was
             // dmsg.ToCall().Equals(myCall, ...), the exact fact AddressedToMe already carries;
             // also removes a latent NRE if ToCall() ever returned null here).
-            bool addressedToMe = dmsg.EffectiveSemantic(myCall).AddressedToMe;
+            var sem = dmsg.EffectiveSemantic(myCall);
+            bool addressedToMe = sem.AddressedToMe;
+            bool multiSignal = NoteMultiSignal(call, dmsg, sem.IsCq, addressedToMe);
             if (!ctrl.cqOnlyRadioButton.Checked || addressedToMe) return;
             // A station the list takes whatever it sends stays on it (see ListedWhateverItSends).
             if (ListedWhateverItSends(Ranker.FilterCategory(dmsg.Category))) return;
+            // Still calling CQ on another signal (see NoteMultiSignal): kept, and it leaves the
+            // list the normal way once its CQ is older than the list's age limit.
+            if (multiSignal) return;
 
             if (!addressedToMe && dmsg.Quality < (int)EnqueueDecodeMessage.Qualities.MEDIUM)
             {

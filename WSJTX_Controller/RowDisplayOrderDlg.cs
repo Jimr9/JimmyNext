@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -92,6 +93,23 @@ namespace WSJTX_Controller
             { "spottercountry", "Spotter Country/State" }, { "spottergrid", "Spotter Grid" }
         };
 
+        // ── Auto-logged row fields (operator, 2026-12-21) ─────────────────────────
+        // Default: the row as it always was (callsign, country or state, band, mode, park,
+        // reports), Mode now on every row, FT8 included. Time, grid, frequency, distance and
+        // direction, and the callbook name are there to add, unchecked.
+        public static readonly string[] LoggedDefaultFields =
+            { "callsign", "country", "band", "mode", "park", "reports", "time", "grid", "frequency", "distAz", "name" };
+
+        public static readonly string[] LoggedDefaultOrder =
+            { "callsign", "country", "band", "mode", "park", "reports" };
+
+        public static readonly Dictionary<string, string> LoggedFieldLabels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "callsign", "Call Sign" }, { "country", "Country/State" }, { "band", "Band" }, { "mode", "Mode" },
+            { "park", "Park" }, { "reports", "Reports (R received, S sent)" }, { "time", "Time (UTC)" },
+            { "grid", "Grid" }, { "frequency", "Frequency" }, { "distAz", "Distance and Direction" }, { "name", "Name" }
+        };
+
         public List<string> SelectedCallWaitingFields { get; private set; }
         public List<string> SelectedRawDecodeFields { get; private set; }
         public List<string> SelectedSpotWatchFields { get; private set; }
@@ -101,22 +119,65 @@ namespace WSJTX_Controller
         public List<string> AllCallWaitingFields { get; private set; }
         public List<string> AllRawDecodeFields { get; private set; }
         public List<string> AllSpotWatchFields { get; private set; }
+        public List<string> SelectedLoggedFields { get; private set; }
+        public List<string> AllLoggedFields { get; private set; }
+
+        private CheckedListBox loggedListBox;
+        private Button loggedMoveUpButton, loggedMoveDownButton;
 
         private readonly bool _debug;
 
         public RowDisplayOrderDlg(List<string> currentCallWaitingOrder, List<string> currentRawDecodeOrder,
             List<string> currentSpotWatchOrder, bool debug,
-            List<string> allCallWaitingOrder = null, List<string> allRawDecodeOrder = null, List<string> allSpotWatchOrder = null)
+            List<string> allCallWaitingOrder = null, List<string> allRawDecodeOrder = null, List<string> allSpotWatchOrder = null,
+            List<string> currentLoggedOrder = null, List<string> allLoggedOrder = null)
         {
             _debug = debug;
             InitializeComponent();
+            BuildLoggedTab();
             PopulateList(callWaitingListBox, CallWaitingDefaultFields, CallWaitingFieldLabels, currentCallWaitingOrder,
                 callWaitingMoveUpButton, callWaitingMoveDownButton, allCallWaitingOrder);
             PopulateList(rawDecodeListBox, RawDecodeDefaultFields, RawDecodeFieldLabels, currentRawDecodeOrder,
                 rawDecodeMoveUpButton, rawDecodeMoveDownButton, allRawDecodeOrder);
             PopulateList(spotWatchListBox, SpotWatchDefaultFields, SpotWatchFieldLabels, currentSpotWatchOrder,
                 spotWatchMoveUpButton, spotWatchMoveDownButton, allSpotWatchOrder);
+            PopulateList(loggedListBox, LoggedDefaultFields, LoggedFieldLabels, currentLoggedOrder ?? new List<string>(LoggedDefaultOrder),
+                loggedMoveUpButton, loggedMoveDownButton, allLoggedOrder);
             AppLook.Attach(this);   // the shared look: theme, text size, list colours
+        }
+
+        // The fourth tab, laid out exactly as the Spot Watch tab (RowDisplayOrderDlg.Designer.cs).
+        private void BuildLoggedTab()
+        {
+            var page = new TabPage { Text = "Auto-logged Row", AccessibleName = "Auto-logged Row", UseVisualStyleBackColor = true };
+            var label = new Label
+            {
+                AutoSize = false, Location = new Point(8, 8), Size = new Size(336, 40),
+                Text = "Checked fields are shown; use Move Up/Move Down to change display order.",
+            };
+            loggedListBox = new CheckedListBox
+            {
+                FormattingEnabled = true, Location = new Point(8, 60), Size = new Size(336, 190), TabIndex = 0,
+                CheckOnClick = true, AccessibleName = "Auto-logged Row Fields",
+            };
+            loggedMoveUpButton = new Button { Location = new Point(8, 256), Size = new Size(100, 28), TabIndex = 1, Text = "Move Up", UseVisualStyleBackColor = true, AccessibleName = "Move selected field up" };
+            loggedMoveDownButton = new Button { Location = new Point(114, 256), Size = new Size(100, 28), TabIndex = 2, Text = "Move Down", UseVisualStyleBackColor = true, AccessibleName = "Move selected field down" };
+            var restore = new Button { Location = new Point(220, 256), Size = new Size(124, 28), TabIndex = 3, Text = "Restore Default", UseVisualStyleBackColor = true, AccessibleName = "Restore default order for Auto-logged rows" };
+            loggedListBox.SelectedIndexChanged += (s, e) => UpdateMoveButtons(loggedListBox, loggedMoveUpButton, loggedMoveDownButton);
+            loggedMoveUpButton.Click += (s, e) =>
+            {
+                MoveSelectedItem(loggedListBox, -1);
+                BeginInvoke((Action)(() => (loggedMoveUpButton.Enabled ? (Control)loggedMoveUpButton : loggedListBox).Focus()));
+            };
+            loggedMoveDownButton.Click += (s, e) =>
+            {
+                MoveSelectedItem(loggedListBox, 1);
+                BeginInvoke((Action)(() => (loggedMoveDownButton.Enabled ? (Control)loggedMoveDownButton : loggedListBox).Focus()));
+            };
+            restore.Click += (s, e) => PopulateList(loggedListBox, LoggedDefaultFields, LoggedFieldLabels, new List<string>(LoggedDefaultOrder),
+                loggedMoveUpButton, loggedMoveDownButton);
+            page.Controls.AddRange(new Control[] { label, loggedListBox, loggedMoveUpButton, loggedMoveDownButton, restore });
+            tabControl.Controls.Add(page);
         }
 
         private static void UpdateMoveButtons(CheckedListBox listBox, Button moveUpButton, Button moveDownButton)
@@ -295,8 +356,9 @@ namespace WSJTX_Controller
             var callWaitingFields = CheckedFields(callWaitingListBox);
             var rawDecodeFields = CheckedFields(rawDecodeListBox);
             var spotWatchFields = CheckedFields(spotWatchListBox);
+            var loggedFields = CheckedFields(loggedListBox);
 
-            if (callWaitingFields.Count == 0 || rawDecodeFields.Count == 0 || spotWatchFields.Count == 0)
+            if (callWaitingFields.Count == 0 || rawDecodeFields.Count == 0 || spotWatchFields.Count == 0 || loggedFields.Count == 0)
             {
                 MessageBox.Show(this, "Select at least one field on each tab.", "Selection Required", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
@@ -308,6 +370,8 @@ namespace WSJTX_Controller
             AllCallWaitingFields = AllFields(callWaitingListBox);
             AllRawDecodeFields = AllFields(rawDecodeListBox);
             AllSpotWatchFields = AllFields(spotWatchListBox);
+            SelectedLoggedFields = loggedFields;
+            AllLoggedFields = AllFields(loggedListBox);
             this.DialogResult = DialogResult.OK;
             this.Close();
         }

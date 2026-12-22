@@ -465,14 +465,15 @@ namespace WSJTX_Controller
             return null;
         }
 
-        // ── Calling CQ: picks wait in Smart Mode (operator, 2026-12-12, KF4CCG + KC1QXL) ────────
-        // Options > Transmit > Smart Mode "Calling CQ: stations I pick during a QSO wait in Smart
-        // Mode". While calling CQ with it ticked, a station picked during a QSO goes on Smart
-        // Mode's list instead of replacing that QSO (a second pick used to drop the first: KG9UZM
-        // left after one report). A listed station that calls us meanwhile is kept, not dropped,
-        // and its newest call to us is answered when the QSO ends. A pick with no QSO going is
-        // answered at once, as before; unticked, or not calling CQ, nothing changes.
-        private bool HoldPicksForCq => ctrl.smartModeForCqPicks && txMode == TxModes.CALL_CQ;
+        // ── Picks during a QSO wait in Smart Mode (operator, 2026-12-12, KF4CCG + KC1QXL) ───────
+        // Options > Transmit > Smart Mode "Stations I pick during a QSO wait in Smart Mode". With
+        // it ticked, a station picked during a QSO goes on Smart Mode's list instead of replacing
+        // that QSO (a second pick used to drop the first: KG9UZM left after one report). A listed
+        // station that calls us meanwhile is kept, not dropped, and its newest call to us is
+        // answered when the QSO ends. A pick with no QSO going is answered at once, as before;
+        // unticked, nothing changes. Calling CQ or not (operator, 2026-12-21: it was CQ only, and
+        // a second clicked reply still replaced the QSO in progress).
+        private bool HoldPicksForCq => ctrl.smartModeForCqPicks;
 
         // Listed stations that called us during another QSO, with their newest call to us.
         private readonly Dictionary<TargetMonitor, EnqueueDecodeMessage> _cqCallersHeld = new Dictionary<TargetMonitor, EnqueueDecodeMessage>();
@@ -489,7 +490,7 @@ namespace WSJTX_Controller
         {
             if (!HoldPicksForCq || string.IsNullOrEmpty(call) || dmsg == null) return false;
             if (callInProg == null || string.Equals(callInProg, call, StringComparison.OrdinalIgnoreCase)) return false;
-            DebugOutput($"{Time()} [SMART] calling CQ: {call} picked during the QSO with {callInProg} -- waits in Smart Mode");
+            DebugOutput($"{Time()} [SMART] {call} picked during the QSO with {callInProg} -- waits in Smart Mode");
             CaptureIntoSmartMode(call, dmsg);
             var m = SmartMonitorFor(call);
             if (m != null && dmsg.EffectiveSemantic(myCall).AddressedToMe

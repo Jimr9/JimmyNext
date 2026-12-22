@@ -258,11 +258,11 @@ namespace WSJTX_Controller
         public bool   wantedCallAnywhereEnabled   = true;
 
         // Weak-signal floor (Options > Receive / Auto Reply > Block List) — created and
-        // reparented the same way as the other Receive / Auto Reply controls.
-        public CheckBox      ignoreWeakSnrCheckBox;
+        // reparented the same way as the other Receive / Auto Reply controls. One number, always
+        // in force (operator, 2026-12-21, KF4CCG): -30, the lowest, keeps out almost nothing.
         public NumericUpDown minSnrNumUpDown;
         public Label         minSnrLabel;
-        public CheckBox      removeOnWeakSnrCheckBox;
+        public Label         minSnrTextLabel;
 
         // Logbook credentials (loaded from ini; set from Options > Lookup / Data tab)
         public string qrzLogbookApiKey = "";
@@ -377,6 +377,8 @@ namespace WSJTX_Controller
         // StationSettings.cs -- pure Jimmy-side data, no EngineHost launch-arg dependency.
         public StationSettings Station = new StationSettings();
         public List<string> spotWatchRowOrderFields;
+        // Options > Row Display Order > Auto-logged Row (2026-12-21); null = the default order.
+        public List<string> loggedRowOrderFields;
         // "callsign" (alphabetical, default), "evenodd", or "snr".
         public string spotWatchSortKey = "callsign";
 
@@ -719,6 +721,8 @@ namespace WSJTX_Controller
                     // own comment. The whitelist passed to ParseRowOrder stays the full universe.
                     spotWatchRowOrderFields = ParseRowOrder(iniFile.Read("spotWatchRowOrder"),
                         RowDisplayOrderDlg.SpotWatchDefaultFields) ?? new List<string>(RowDisplayOrderDlg.SpotWatchDefaultOrder);
+                    loggedRowOrderFields = ParseRowOrder(iniFile.Read("loggedRowOrder"),
+                        RowDisplayOrderDlg.LoggedDefaultFields) ?? new List<string>(RowDisplayOrderDlg.LoggedDefaultOrder);
                     if (iniFile.KeyExists("spotWatchSortKey"))
                         spotWatchSortKey = iniFile.Read("spotWatchSortKey");
                 }
@@ -1551,21 +1555,24 @@ namespace WSJTX_Controller
 
             // Weak-signal floor controls — hidden here, reparented into
             // Options > Receive / Auto Reply > Block List while that dialog is open.
-            ignoreWeakSnrCheckBox = new CheckBox
+            // One number, always in force (operator, 2026-12-21, KF4CCG: the old "Ignore SNR at
+            // or below" box seemed to do nothing). -30 is the lowest it goes, not "off": hardly
+            // any decode is that weak. A station at or below it is kept off the list, and a
+            // listed one leaves as soon as it is decoded at or below it (the old "Remove from
+            // list immediately" box is gone too). A changed number applies at once.
+            minSnrTextLabel = new Label
             {
-                Text           = "Ignore SNR at or below",
-                AccessibleName = "Ignore stations with SNR at or below the floor",
-                AutoSize       = true,
-                TabIndex       = 68,
-                Visible        = false,
+                Text     = "Ignore stations at or below",
+                AutoSize = true,
+                Visible  = false,
             };
             minSnrNumUpDown = new NumericUpDown
             {
                 Minimum        = -30,
                 Maximum        = 20,
-                Value          = -24,
+                Value          = -30,
                 Width          = 50,
-                AccessibleName = "Weak signal SNR floor",
+                AccessibleName = "Ignore stations at or below, dB",
                 TabIndex       = 69,
                 Visible        = false,
             };
@@ -1575,23 +1582,8 @@ namespace WSJTX_Controller
                 AutoSize = true,
                 Visible  = false,
             };
-            // Off by default: the floor only gates whether a station's queue entry gets
-            // refreshed by a new (weak) decode -- it does not by itself pull an
-            // already-queued station back out once its signal fades. Checking this makes
-            // a weak decode for an already-queued station remove it immediately instead
-            // of leaving it to linger (with its last good SNR still shown) until the
-            // separate call-queue age timeout eventually prunes it.
-            removeOnWeakSnrCheckBox = new CheckBox
-            {
-                Text           = "Remove from list immediately when signal drops below floor",
-                AccessibleName = "Remove already-listed stations immediately once their signal drops below the SNR floor",
-                AutoSize       = true,
-                TabIndex       = 70,
-                Visible        = false,
-            };
             if (iniFile != null)
             {
-                ignoreWeakSnrCheckBox.Checked = iniFile.Read("ignoreWeakSnr") == "True";
                 // Independent audit finding 4, 2026-08-23 (CONFIRMED bug, MEDIUM PRIORITY):
                 // used to assign unconditionally -- NumericUpDown.Value throws
                 // ArgumentOutOfRangeException for anything outside [Minimum, Maximum] (-30..20
@@ -1600,14 +1592,16 @@ namespace WSJTX_Controller
                 // what the operator saved than falling back to the control's unrelated default.
                 if (int.TryParse(iniFile.Read("minSnr"), out int savedMinSnr))
                     minSnrNumUpDown.Value = Math.Max(minSnrNumUpDown.Minimum, Math.Min(minSnrNumUpDown.Maximum, savedMinSnr));
-                removeOnWeakSnrCheckBox.Checked = iniFile.Read("removeOnWeakSnr") == "True";
+                // Settings from before 2026-12-21 (also a profile or customization package): the
+                // floor was in force only with its box ticked, so an unticked box becomes -30,
+                // which changes nothing for that operator. The old keys are deleted on save.
+                if (iniFile.KeyExists("ignoreWeakSnr") && iniFile.Read("ignoreWeakSnr") != "True")
+                    minSnrNumUpDown.Value = minSnrNumUpDown.Minimum;
             }
-            ignoreWeakSnrCheckBox.CheckedChanged += (s2, e2) => minSnrNumUpDown.Enabled = ignoreWeakSnrCheckBox.Checked;
-            minSnrNumUpDown.Enabled = ignoreWeakSnrCheckBox.Checked;
-            this.Controls.Add(ignoreWeakSnrCheckBox);
+            minSnrNumUpDown.ValueChanged += (s2, e2) => wsjtxClient?.ApplySnrFloorNow();
+            this.Controls.Add(minSnrTextLabel);
             this.Controls.Add(minSnrNumUpDown);
             this.Controls.Add(minSnrLabel);
-            this.Controls.Add(removeOnWeakSnrCheckBox);
 
             formLoaded = true;
             ApplyAdvancedLayout();
@@ -1815,9 +1809,9 @@ namespace WSJTX_Controller
                 // site's own comment for why that specific piece was NOT touched in this pass.
                 if (wsjtxClient.port != 0) iniFile.Write("port", wsjtxClient.port.ToString());
                 iniFile.Write("timeout", ((int)timeoutNumUpDown.Value).ToString());
-                iniFile.Write("ignoreWeakSnr", ignoreWeakSnrCheckBox.Checked.ToString());
                 iniFile.Write("minSnr", ((int)minSnrNumUpDown.Value).ToString());
-                iniFile.Write("removeOnWeakSnr", removeOnWeakSnrCheckBox.Checked.ToString());
+                iniFile.DeleteKey("ignoreWeakSnr");     // migrated at load (2026-12-21)
+                iniFile.DeleteKey("removeOnWeakSnr");
                 iniFile.Write("useDirected", callDirCqCheckBox.Checked.ToString());
                 iniFile.Write("directedCqLockedEntry", directedCqLockedEntry ?? "");
                 if (directedTextBox.Text == separateBySpaces) directedTextBox.Clear();
@@ -7195,7 +7189,8 @@ namespace WSJTX_Controller
             // built from the checked lists above).
             List<string> AllOrder(string key) => (iniFile.Read(key) ?? "").Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToList();
             using (var dlg = new RowDisplayOrderDlg(currentCallWaitingOrder, currentRawDecodeOrder, currentSpotWatchOrder, wsjtxClient.debug,
-                AllOrder("callWaitingRowOrderAll"), AllOrder("rawDecodeRowOrderAll"), AllOrder("spotWatchRowOrderAll")))
+                AllOrder("callWaitingRowOrderAll"), AllOrder("rawDecodeRowOrderAll"), AllOrder("spotWatchRowOrderAll"),
+                loggedRowOrderFields, AllOrder("loggedRowOrderAll")))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
@@ -7212,9 +7207,14 @@ namespace WSJTX_Controller
                 iniFile.Write("spotWatchRowOrder", string.Join(",", dlg.SelectedSpotWatchFields));
                 spotWatchRowOrderFields = new List<string>(dlg.SelectedSpotWatchFields);
 
+                iniFile.Write("loggedRowOrderAll", string.Join(",", dlg.AllLoggedFields));
+                iniFile.Write("loggedRowOrder", string.Join(",", dlg.SelectedLoggedFields));
+                loggedRowOrderFields = new List<string>(dlg.SelectedLoggedFields);
+
                 wsjtxClient.RefreshCallWaitingRows();
                 wsjtxClient.RefreshAdvancedLists();
                 RenderSpotWatchList();
+                wsjtxClient.RefreshLoggedRows();
             }
         }
 
