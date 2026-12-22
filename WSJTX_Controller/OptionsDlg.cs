@@ -332,6 +332,7 @@ namespace WSJTX_Controller
             BuildStationOperatorTab();
             BuildProfilesTab();
             ReparentControlsToDialog();
+            ApplyOptionsLayout();   // 2026-12-21: settings moved to their new pages (OptionsDlg.Layout.cs)
 
             // Order must match _categoryListBox.Items (OptionsDlg.Designer.cs) and
             // HotkeysCategoryIndex above -- generalPanel first (Basic left the list 2026-10-01). profilesPanel is appended
@@ -341,7 +342,7 @@ namespace WSJTX_Controller
             // (EnterSetupMode), every choice on it also set elsewhere.
             var categoryPanels = _categoryPanels = new List<Control> {
                 generalPanel, receiveReplyPanel, transmitPanel, hotkeysPanel,
-                advUiPanel, wantedCallsPanel, spotWatchPanel, soundsPanel, radioPanel,
+                advUiPanel, wantedCallsPanel, spotWatchPanel, spottingNetworksPanel, soundsPanel, radioPanel,
                 decodeEnginePanel, decodePanel, frequenciesPanel, notificationsPanel, logbookSyncPanel,
                 appearancePanel, stationOperatorPanel, profilesPanel
             };
@@ -2816,7 +2817,7 @@ namespace WSJTX_Controller
             var txLevelHelp = new System.Windows.Forms.Label
             {
                 Text = "The engine's FT8/FT4 transmit tone (drive) level -- the software \"Pwr\" control. " +
-                       "Separate from the Radio input/output master level on the Decode Engine tab.",
+                       "Separate from the Radio input/output master level on the Audio page.",
                 Location = new System.Drawing.Point(10, 18),
                 Size = new System.Drawing.Size(372, 40),
                 Font = font,
@@ -2870,7 +2871,7 @@ namespace WSJTX_Controller
                 Font = font,
                 AccessibleName = "Engine transmit tone level percent",
                 AccessibleDescription = "The FT8/FT4 transmit tone drive level inside the engine, in 0.5 percent steps. " +
-                    "Separate from the Radio input/output master level on the Decode Engine tab. Sent to the " +
+                    "Separate from the Radio input/output master level on the Audio page. Sent to the " +
                     "engine live; the shown value only changes once the engine confirms it.",
             };
             _radioTxLevelGroupBox.Controls.Add(_radioEngineTxLevelUpDown);
@@ -3830,9 +3831,9 @@ namespace WSJTX_Controller
                 ForeColor = System.Drawing.SystemColors.ControlText,
                 Location = new System.Drawing.Point(left, y),
                 Size = new System.Drawing.Size(w, 48),
-                Text = "The engine's decode settings (Decode Engine tab). Decode depth, the decoders " +
+                Text = "The engine's decode settings. Decode depth, the decoders " +
                        "and the JTDX settings take effect immediately; the rest take effect the next time " +
-                       "the engine restarts (changing them here, or changing decode engine/radio settings, restarts it).",
+                       "the engine restarts (changing them here, or changing audio or radio settings, restarts it).",
                 TabStop = false,
                 Font = font,
             };

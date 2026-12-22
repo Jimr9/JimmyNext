@@ -20096,12 +20096,12 @@ static class JimmyTests
             Check("a new install: Hamlib is the radio mode", ctrl.Radio.Mode == RadioControlMode.HamlibRigctld, true);
             Check("nothing chosen -> not set up", ctrl.RadioSetUp, false);
             CheckStr("...and the setup message names the radio and its audio, and where",
-                ctrl.SetupMessage(), "To begin operating, set in Options: your radio on the Radio page, and your radio's audio devices on the Decode Engine page.");
+                ctrl.SetupMessage(), "To begin operating, set in Options: your radio on the Radio page, and your radio's audio devices on the Audio page.");
             ctrl.Radio.RigModel = "2037"; ctrl.Radio.ComPort = "COM4";
             ctrl.NativeEngine.AudioInputDevice = "USB Audio CODEC";
             Check("an output device still missing -> not set up (never Windows' default)", ctrl.RadioSetUp, false);
             CheckStr("...the message names only what is missing",
-                ctrl.SetupMessage(), "To begin operating, set in Options: your radio's audio devices on the Decode Engine page.");
+                ctrl.SetupMessage(), "To begin operating, set in Options: your radio's audio devices on the Audio page.");
             ctrl.NativeEngine.AudioOutputDevice = "USB Audio CODEC";
             Check("model, port and both audio devices -> set up", ctrl.RadioSetUp && ctrl.SetupComplete, true);
             CheckStr("...no setup message", ctrl.SetupMessage(), null);

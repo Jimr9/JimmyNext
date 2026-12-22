@@ -53,7 +53,7 @@ namespace WSJTX_Controller
           + "Records are sent at most every five minutes.\r\n\r\n"
           + "A contact counts when it is logged, or when the other station ends the exchange with RR73, RRR or 73 to you; the record says which. "
           + "Each record carries your callsign, so it shows when you were on the air and whom you called.\r\n\r\n"
-          + "Station details: while records are sent, your station power and antenna from Options, General are sent too: "
+          + "Station details: while records are sent, your station power and antenna from Options, Station & Operator, and the antenna settings on Options, Spotting Networks, are sent too: "
           + "the antenna as you describe it, its type, its gain, and whether it radiates all round (a vertical) or can be turned "
           + "(a beam you can turn). Anything you have not set is left out.\r\n\r\n"
           + "What is published: after each test of the score, every call made between the start of the tested version and the test is published "
@@ -65,8 +65,8 @@ namespace WSJTX_Controller
           + "of the address itself: the same for one address on one day, and it cannot be turned back into the address.\r\n\r\n"
           + "Not sent: audio, your logbook or your exact location. Nothing is sent during a contest, or until Jimmy Next has your callsign "
           + "and a grid of at least 4 characters.\r\n\r\n"
-          + "To stop, turn off both Share how my calls end and Show contact chance scores in Options, General. With both off, nothing is sent. "
-          + "You can see the records waiting to be sent, and delete them, in Options, General.\r\n\r\n"
+          + "To stop, turn off both Share how my calls end and Show contact chance scores in Options, Spotting Networks. With both off, nothing is sent. "
+          + "You can see the records waiting to be sent, and delete them, in Options, Spotting Networks.\r\n\r\n"
           + "To have your records removed, write to hello@openspotting.org and name your callsign.";
 
         // The outbox as shown (Nexus's maskHidden): a record whose score the operator was not shown

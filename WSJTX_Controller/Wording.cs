@@ -210,7 +210,7 @@ namespace WSJTX_Controller
             ("Status.SetupNeeded", "To begin operating, set in Options: {List}.", "setup not finished; {List} is the parts below still missing"),
             ("Status.SetupCallGrid", "your callsign and grid on the Station & Operator page", "missing part: callsign and grid"),
             ("Status.SetupRadio", "your radio on the Radio page", "missing part: radio"),
-            ("Status.SetupAudio", "your radio's audio devices on the Decode Engine page", "missing part: audio devices"),
+            ("Status.SetupAudio", "your radio's audio devices on the Audio page", "missing part: audio devices"),
             ("List.EmptyCalling", "[No stations calling]", "standard layout: nobody waiting, a QSO in progress"),
             ("List.EmptyCallingOrInProgress", "[No stations calling or in progress]", "standard layout: nobody waiting, no QSO"),
             ("List.EmptyAvailable", "No available stations", "advanced layout: a TX/RX list with nobody in it"),

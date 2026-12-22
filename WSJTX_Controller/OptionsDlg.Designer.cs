@@ -105,9 +105,10 @@ namespace WSJTX_Controller
                 "Advanced UI",
                 "Wanted Calls",
                 "Spot Watch",
+                "Spotting Networks",
                 "Sounds",
                 "Radio",
-                "Decode Engine",
+                "Audio",
                 "Decode",
                 "Frequencies",
                 "Notifications",
@@ -315,7 +316,7 @@ namespace WSJTX_Controller
             //
             // decodeEnginePanel
             //
-            this.decodeEnginePanel.AccessibleName = "Decode Engine";
+            this.decodeEnginePanel.AccessibleName = "Audio";
             this.decodeEnginePanel.AutoScroll = true;
             this.decodeEnginePanel.Dock = System.Windows.Forms.DockStyle.Fill;
             this.decodeEnginePanel.Name = "decodeEnginePanel";

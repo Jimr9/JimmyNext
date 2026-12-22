@@ -6185,7 +6185,7 @@ namespace WSJTX_Controller
                 // operator must act. Same "Native engine" ErrorWarningEvent convention as the
                 // launch-failure path above.
                 wsjtxClient?.Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, "Native engine",
-                    "stopped unexpectedly -- gave up auto-restarting after repeated crashes. Check Options > Decode Engine and try again."));
+                    "stopped unexpectedly -- gave up auto-restarting after repeated crashes. Check Options > Audio and try again."));
                 return;
             }
 

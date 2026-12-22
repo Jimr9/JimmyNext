@@ -1626,7 +1626,7 @@ namespace WSJTX_Controller
                         // an error, since adding a human cluster node only ADDS coverage
                         // (SSB/phone) it doesn't unlock something otherwise broken.
                         string tip = (result != null && !result.Configured)
-                            ? " -- add a DX cluster server in Options > Decode Engine for SSB/phone spots too"
+                            ? " -- add a DX cluster server in Options > Spotting Networks for SSB/phone spots too"
                             : "";
                         _dxStatusLabel.Text = $"{_dxList.Items.Count} spots" +
                             (result?.LastEventAgeSecs != null ? $" -- last spot {FormatAgeSecs(result.LastEventAgeSecs)}" : "") +
