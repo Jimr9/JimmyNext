@@ -59,7 +59,7 @@ namespace WSJTX_Controller
 
         private static readonly string[] CommonModes =
         {
-            "FT8", "FT4", "SSB", "CW", "RTTY", "PSK31", "FM", "AM", "WSPR", "JT65", "JT9", "MSK144", "FST4",
+            "FT8", "FT4", "FT2", "SSB", "CW", "RTTY", "PSK31", "FM", "AM", "WSPR", "JT65", "JT9", "MSK144", "FST4",
         };
         private static readonly string[] Programs = { "POTA", "SOTA", "WWFF" };
 

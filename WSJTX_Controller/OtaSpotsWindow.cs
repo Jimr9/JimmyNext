@@ -1402,7 +1402,8 @@ namespace WSJTX_Controller
         internal static int DxpeditionModeRank(DxpeditionPlan p)
         {
             var modes = p.Modes ?? Array.Empty<string>();
-            if (modes.Any(m => m.Equals("FT8", StringComparison.OrdinalIgnoreCase) || m.Equals("FT4", StringComparison.OrdinalIgnoreCase))) return 0;
+            if (modes.Any(m => m.Equals("FT8", StringComparison.OrdinalIgnoreCase) || m.Equals("FT4", StringComparison.OrdinalIgnoreCase)
+                || m.Equals("FT2", StringComparison.OrdinalIgnoreCase))) return 0;
             return modes.Length == 0 ? 1 : 2;
         }
 

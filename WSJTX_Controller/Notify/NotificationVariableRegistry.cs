@@ -115,7 +115,7 @@ namespace WSJTX_Controller
             [NotificationEventType.OperatingModeSummary] = new List<NotificationVariable>
             {
                 new NotificationVariable("Mode", "\"Listen\" or \"CQ\"."),
-                new NotificationVariable("SubMode", "\", FT4\" on FT4, otherwise empty."),
+                new NotificationVariable("SubMode", "\", FT4\" on FT4, \", FT2\" on FT2, otherwise empty."),
             },
             [NotificationEventType.ReceiveSideId] = new List<NotificationVariable>
             {

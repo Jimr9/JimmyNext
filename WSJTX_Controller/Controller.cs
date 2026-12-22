@@ -4688,7 +4688,8 @@ namespace WSJTX_Controller
             if (string.IsNullOrEmpty(call)) { ShowMessage(Wording.Get("Msg.PathNoStation"), false); return; }
             string grid = wsjtxClient?.GridHeardFrom(call);
             if (string.IsNullOrEmpty(grid)) { ShowMessage(Wording.Fill("Msg.PathNoGrid", ("Call", call)), false); return; }
-            string mode = wsjtxClient?.CurrentMode == "FT4" ? "FT4" : "FT8";
+            // FT2 asks for FT4's figures: Nexus's best times knows only FT8, FT4, CW and SSB.
+            string mode = wsjtxClient?.CurrentMode == "FT4" || wsjtxClient?.CurrentMode == "FT2" ? "FT4" : "FT8";
             bool full = pathModelFull;
             System.Threading.Tasks.Task.Run(() =>
             {

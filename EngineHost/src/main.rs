@@ -894,7 +894,7 @@ fn parse_args() -> Args {
 ///   GET_FT_DRIVE                         -- "OK <band>[/<mode>]=<level>;..." -- the active radio's
 ///                                          FT drive memory, for Jimmy to keep in its profile
 ///                                          (EngineHost keeps no settings.json).
-///   SET_TIER FT8|FT4                   -- calls Engine::set_tier(Tier). Responds
+///   SET_TIER FT8|FT4|FT2               -- calls Engine::set_tier(Tier). Responds
 ///                                          "OK <TIER> <PERIOD_SECS>" (e.g. "OK FT4 7.5") or
 ///                                          "ERR <message>". Jimmy's own Alt+M (Toggle Mode)
 ///                                          hotkey -- under classic WSJT-X/UDP mode this always
@@ -1920,8 +1920,13 @@ fn handle_control_connection(
             // engine's own FT8/FT4 default -- a deliberate, separate Jimmy-side choice, not
             // something this command relies on or should be described as providing.
             match v.trim() {
-                "FT8" | "FT4" => {
-                    let requested = if v.trim() == "FT8" { tempo_app::dto::Tier::Ft8 } else { tempo_app::dto::Tier::Ft4 };
+                // FT2 added 2026-12-22: Nexus's own fast FT mode, switched the same way.
+                "FT8" | "FT4" | "FT2" => {
+                    let requested = match v.trim() {
+                        "FT8" => tempo_app::dto::Tier::Ft8,
+                        "FT4" => tempo_app::dto::Tier::Ft4,
+                        _ => tempo_app::dto::Tier::Ft2,
+                    };
                     // Tier-confirmation redesign, 2026-09-15: one lock acquisition covers both
                     // the mutation and reading the resulting state back -- set_tier() is
                     // synchronous and infallible (confirmed directly from tempo-app/src/
@@ -4112,6 +4117,14 @@ mod tests {
         assert_eq!(
             set_tier_wire_response(tempo_app::dto::Tier::Ft4, 7.5),
             "OK FT4 7.5"
+        );
+    }
+
+    #[test]
+    fn set_tier_wire_response_ft2() {
+        assert_eq!(
+            set_tier_wire_response(tempo_app::dto::Tier::Ft2, 3.75),
+            "OK FT2 3.75"
         );
     }
 

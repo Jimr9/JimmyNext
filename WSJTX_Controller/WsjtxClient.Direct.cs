@@ -4155,7 +4155,7 @@ namespace WSJTX_Controller
         // Alt+M (Toggle Mode) equivalent for direct-engine mode -- see SetOperatingMode's own
         // comment for why classic UDP/CAT mode never needed this (WSJT-X's UDP API has no
         // outbound mode-change command; Jimmy only ever observed WSJT-X's own self-reported
-        // mode). newTier must be "FT8" or "FT4".
+        // mode). newTier must be "FT8", "FT4" or "FT2".
         //
         // Returns success (unlike a fire-and-forget DirectSetXxx helper) -- found live (Codex
         // release audit, 2026-08-19): this used to be void, discarding whether the engine ever
@@ -4263,7 +4263,7 @@ namespace WSJTX_Controller
             var result = new List<WorkingFreqArg>();
             for (int i = 0; i < freq.Bands.Length && i < bandNumbers.Length; i++)
             {
-                foreach (string mode in new[] { "FT8", "FT4" })
+                foreach (string mode in new[] { "FT8", "FT4", "FT2" })
                 {
                     var entry = freq.Bands[i].Find(e => e.Mode == mode);
                     if (entry == null) continue;

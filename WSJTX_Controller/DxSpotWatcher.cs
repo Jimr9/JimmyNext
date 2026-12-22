@@ -119,6 +119,8 @@ namespace WSJTX_Controller
                 int secPastMinute = (int)(utcTime.TimeOfDay.TotalSeconds % 60);
                 return WsjtxClient.IsFt4EvenWindow(secPastMinute);
             }
+            if (string.Equals(mode, "FT2", StringComparison.OrdinalIgnoreCase))
+                return WsjtxClient.IsFt2EvenWindow((int)(utcTime.TimeOfDay.TotalSeconds % 60));
             int secPastHour = (int)(utcTime.TimeOfDay.TotalSeconds % 3600);
             return (secPastHour / 15) % 2 == 0;
         }

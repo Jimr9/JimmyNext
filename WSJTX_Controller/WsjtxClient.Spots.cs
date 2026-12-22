@@ -55,10 +55,10 @@ namespace WSJTX_Controller
             // FT8 or FT4, said by the spot itself. "DIGI", "DATA", SSB, CW or nothing at all is
             // never taken to mean FT8.
             string mode = (spotMode ?? "").Trim().ToUpperInvariant();
-            if (mode != "FT8" && mode != "FT4")
+            if (mode != "FT8" && mode != "FT4" && mode != "FT2")
             {
-                plan.Reason = mode.Length == 0 ? "The spot does not say which mode it is. Only an FT8 or FT4 spot can be prepared."
-                    : $"The spot is {mode}. Only an FT8 or FT4 spot can be prepared.";
+                plan.Reason = mode.Length == 0 ? "The spot does not say which mode it is. Only an FT8, FT4 or FT2 spot can be prepared."
+                    : $"The spot is {mode}. Only an FT8, FT4 or FT2 spot can be prepared.";
                 return plan;
             }
             plan.Tier = mode;

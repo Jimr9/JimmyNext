@@ -77,7 +77,7 @@ namespace WSJTX_Controller
             // live, 2026-08-09, from a report that Alt+M did nothing under direct-engine mode.
             if (_directConnected && newModeValue != mode && !_tierChangeRequestInFlight)
             {
-                string tier = newModeValue == "FT4" ? "FT4" : "FT8";
+                string tier = newModeValue == "FT4" || newModeValue == "FT2" ? newModeValue : "FT8";
                 // Found live (Codex release audit, 2026-08-19): `mode` used to be set right after
                 // calling DirectSetTier regardless of whether the engine ever confirmed the
                 // switch. Only commit Jimmy's own local FT8/FT4 state once the engine has
@@ -331,8 +331,10 @@ namespace WSJTX_Controller
         // implementations, not an oversight. FT8 15s / FT4 7.5s; unknown/null/any other value
         // conservatively uses the longer FT8 period, matching both prior implementations' own
         // fallback choice.
+        // FT2 (2026-12-22): 3.75 s, Nexus's fixed FT2 period (modes::ModeKind::Ft2).
         public static double PeriodSecondsForMode(string mode) =>
-            string.Equals(mode, "FT4", StringComparison.OrdinalIgnoreCase) ? 7.5 : 15.0;
+            string.Equals(mode, "FT4", StringComparison.OrdinalIgnoreCase) ? 7.5
+            : string.Equals(mode, "FT2", StringComparison.OrdinalIgnoreCase) ? 3.75 : 15.0;
 
         // Fix, 2026-09-14 (Stage 7c timing audit): FT4's period (7.5s) does not divide evenly
         // into a 60-second minute the way FT8's 15s does, so parity needs four explicit windows
@@ -346,6 +348,18 @@ namespace WSJTX_Controller
             int sec = secondsCount % 60;
             return (sec >= 0 && sec < 7) || (sec >= 15 && sec < 22) || (sec >= 30 && sec < 37) || (sec >= 45 && sec < 52);
         }
+
+        // FT2 (2026-12-22): 3.75 s periods, 16 to a minute starting at :00, so even periods start
+        // at :00, :07.5, :15 ... A whole second counts as the period it starts in.
+        public static bool IsFt2EvenWindow(int secondsCount)
+        {
+            int sec = secondsCount % 60;
+            return (int)(sec / 3.75) % 2 == 0;
+        }
+
+        // FT4 and FT2 share FT4's message set (no RR73 choice: RR73 is always sent).
+        public static bool IsFt4MessageSet(string mode) =>
+            string.Equals(mode, "FT4", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "FT2", StringComparison.OrdinalIgnoreCase);
 
         // FT8's and FT4's T/R periods are fixed protocol constants, not something
         // that varies station to station -- pulled out as its own pure function so

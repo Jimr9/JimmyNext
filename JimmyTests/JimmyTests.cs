@@ -2249,6 +2249,7 @@ static class JimmyTests
         OtherProgramsTests();
         SpotRowsTests();
         SpotPrepareTests();
+        Ft2ModeTests();
         AppLookTests();
         ProfileLogbookTests();
         SharedSettingsTests();
@@ -23508,6 +23509,49 @@ static class JimmyTests
             failed++;
         }
         finally { AppLook.ResetForTests(); }
+    }
+
+    // FT2 (2026-12-22): the third FT mode, done the Nexus way -- 3.75 s periods, FT4's message
+    // set, Alt+M going FT8, FT4, FT2, and Nexus's own FT2 calling frequencies.
+    static void Ft2ModeTests()
+    {
+        Console.WriteLine("\n── FT2: period, even/odd, Alt+M order, frequencies, spots ──");
+        Check("FT2 period is 3.75 seconds", WsjtxClient.PeriodSecondsForMode("FT2") == 3.75, true);
+        Check("FT2 period in ms is 3750", WsjtxClient.DefaultTrPeriodMs("FT2") == 3750, true);
+        Check("FT8 and FT4 periods are unchanged", WsjtxClient.PeriodSecondsForMode("FT8") == 15.0 && WsjtxClient.PeriodSecondsForMode("FT4") == 7.5, true);
+        Check("FT2 even periods start at :00, :07.5, :15",
+            WsjtxClient.IsFt2EvenWindow(0) && WsjtxClient.IsFt2EvenWindow(3) && WsjtxClient.IsFt2EvenWindow(8)
+            && WsjtxClient.IsFt2EvenWindow(11) && WsjtxClient.IsFt2EvenWindow(15) && WsjtxClient.IsFt2EvenWindow(56), true);
+        Check("FT2 odd periods start at :03.75, :11.25",
+            !WsjtxClient.IsFt2EvenWindow(4) && !WsjtxClient.IsFt2EvenWindow(7) && !WsjtxClient.IsFt2EvenWindow(12)
+            && !WsjtxClient.IsFt2EvenWindow(14) && !WsjtxClient.IsFt2EvenWindow(59), true);
+        Check("FT2 wraps each minute (second 60 is second 0)", WsjtxClient.IsFt2EvenWindow(60) && !WsjtxClient.IsFt2EvenWindow(64), true);
+        Check("FT2 and FT4 share FT4's message set; FT8 does not",
+            WsjtxClient.IsFt4MessageSet("FT2") && WsjtxClient.IsFt4MessageSet("FT4") && !WsjtxClient.IsFt4MessageSet("FT8"), true);
+        CheckStr("Alt+M: FT8 goes to FT4", WsjtxClient.NextOperatingMode("FT8"), "FT4");
+        CheckStr("Alt+M: FT4 goes to FT2", WsjtxClient.NextOperatingMode("FT4"), "FT2");
+        CheckStr("Alt+M: FT2 goes back to FT8", WsjtxClient.NextOperatingMode("FT2"), "FT8");
+        CheckStr("Alt+M: an unknown mode goes to FT8", WsjtxClient.NextOperatingMode(""), "FT8");
+
+        string tmpIniPath = Path.Combine(Path.GetTempPath(), "JimmyTest_Ft2Freq_" + Guid.NewGuid().ToString("N") + ".ini");
+        try
+        {
+            var ini = new IniFile(tmpIniPath);
+            ini.Write("freqEntries", "5:FT8:14074:0:USB;5:FT2:14084:0:USB");
+            var settings = new FrequencySettings();
+            settings.LoadFromIni(ini);
+            Check("a saved FT2 frequency row loads (it used to be dropped as an unknown mode)",
+                settings.Bands[5].Count == 2 && settings.Bands[5].Exists(e => e.Mode == "FT2" && e.FreqKHz == 14084), true);
+        }
+        finally { try { File.Delete(tmpIniPath); } catch { } }
+
+        var bandsMeters = new List<int> { 160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6 };
+        IEnumerable<int> Dials(int idx, string tier) => bandsMeters[idx] == 20 ? (tier == "FT2" ? new[] { 14084 } : new[] { 14074 }) : new int[0];
+        var p = WsjtxClient.PlanSpot("k1abc", "FT2", 14084.5, bandsMeters, Dials);
+        Check("an FT2 spot is prepared on the FT2 dial", p.Ok && p.Tier == "FT2" && p.Band == "20m" && p.DialKHz == 14084, true);
+        Check("FT2 is in the even/odd label for spots too",
+            DxSpotWatcher.IsEvenPeriod(new DateTime(2026, 12, 22, 12, 0, 8, DateTimeKind.Utc), "FT2")
+            && !DxSpotWatcher.IsEvenPeriod(new DateTime(2026, 12, 22, 12, 0, 4, DateTimeKind.Utc), "FT2"), true);
     }
 
     static void SpotPrepareTests()

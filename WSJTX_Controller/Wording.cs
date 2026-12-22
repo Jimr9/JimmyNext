@@ -340,7 +340,7 @@ namespace WSJTX_Controller
         };
 
         private static readonly HashSet<string> Acronyms = new HashSet<string>
-            { "DXCC", "POTA", "SOTA", "CQ", "RX", "TX", "SWR", "ALC", "CAT", "QSO", "QRZ", "LOTW", "FT8", "FT4", "WAS", "PSK", "DX" };
+            { "DXCC", "POTA", "SOTA", "CQ", "RX", "TX", "SWR", "ALC", "CAT", "QSO", "QRZ", "LOTW", "FT8", "FT4", "FT2", "WAS", "PSK", "DX" };
 
         internal static string ShortName(string key)
         {

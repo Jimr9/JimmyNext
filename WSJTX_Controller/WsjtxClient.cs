@@ -76,7 +76,7 @@ namespace WSJTX_Controller
 
         internal string nl = Environment.NewLine;
 
-        private List<string> supportedModes = new List<string>() { "FT8", "FT4" };
+        private List<string> supportedModes = new List<string>() { "FT8", "FT4", "FT2" };
 
         public int maxPrevTo = 2;
         public int maxPrevPotaTo = 4;
@@ -266,7 +266,9 @@ namespace WSJTX_Controller
         internal IReadOnlyList<int> BandsMeters => bands;
         private Dictionary<string, List<int>> freqsDict = new Dictionary<string, List<int>>(){
             {"FT8", new List<int>(){ 1840, 3573, 5357, 7074, 10136, 14074, 18100, 21074, 24915, 28074, 50313 }},
-            {"FT4", new List<int>(){ 1840, 3575, 5357, 7047, 10140, 14080, 18104, 21140, 24919, 28180, 50318 }}};
+            {"FT4", new List<int>(){ 1840, 3575, 5357, 7047, 10140, 14080, 18104, 21140, 24919, 28180, 50318 }},
+            // FT2 (2026-12-22): Nexus's FT2 plan (bandplan.rs ft2_band_plan, from Decodium).
+            {"FT2", new List<int>(){ 1843, 3578, 5360, 7062, 10144, 14084, 18108, 21144, 24923, 28184, 50316 }}};
         // Read-only view for Options > Frequencies -- the built-in default (pre-override) values
         // shown when a band has no operator override, and restored by "Restore all to defaults".
         internal IReadOnlyDictionary<string, IReadOnlyList<int>> FreqsDictDefaults =>
@@ -1911,10 +1913,14 @@ namespace WSJTX_Controller
         }
         // ------------------------------------------------------------------------------------
 
+        // Alt+M's order: FT8, FT4, FT2, then FT8 again (FT2 added 2026-12-22, as Nexus offers
+        // all three). Anything else goes to FT8.
+        public static string NextOperatingMode(string mode) =>
+            mode == "FT8" ? "FT4" : mode == "FT4" ? "FT2" : "FT8";
+
         public bool ToggleOperatingMode()
         {
-            string newMode = mode != "FT8" ? "FT8" : "FT4";
-            SetOperatingMode(newMode);
+            SetOperatingMode(NextOperatingMode(mode));
             return true;
         }
 
@@ -2817,6 +2823,7 @@ namespace WSJTX_Controller
             // shared WsjtxClient.IsFt4EvenWindow, no longer duplicated here and in
             // DxSpotWatcher.IsEvenPeriod independently.
             if (mode == "FT4") return IsFt4EvenWindow(secPastHour);
+            if (mode == "FT2") return IsFt2EvenWindow(secPastHour);
 
             return (secPastHour / (trPeriod / 1000)) % 2 == 0;
         }
@@ -4161,7 +4168,7 @@ namespace WSJTX_Controller
 
         private void UpdateRR73()
         {
-            if (mode == "FT4")
+            if (IsFt4MessageSet(mode))
             {
                 ctrl.useRR73CheckBox.Checked = true;
                 ctrl.useRR73CheckBox.Enabled = false;
@@ -4419,7 +4426,7 @@ namespace WSJTX_Controller
 
         private void StartProcessDecodeTimer2()
         {
-            if (processDecodeTimer2.Enabled || (mode != "FT8" && mode != "FT4")) return;
+            if (processDecodeTimer2.Enabled || !supportedModes.Contains(mode)) return;
             // Fix, 2026-09-14 (Stage 7c timing audit): derived from the canonical
             // DefaultTrPeriodMs(mode) chokepoint (period/10) instead of an independent literal
             // table -- identical values for both modes already gated above (1500/750ms).

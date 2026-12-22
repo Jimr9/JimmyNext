@@ -9,7 +9,7 @@ namespace WSJTX_Controller
     // selected.
     public class FrequencyEntry
     {
-        public string Mode { get; set; }        // "FT8" or "FT4"
+        public string Mode { get; set; }        // "FT8", "FT4" or "FT2"
         public int FreqKHz { get; set; }
         public Keys Hotkey { get; set; } = Keys.None;
         // T18 fix, 2026-08-23 (CONFIRMED bug -- Jimmy test fix list item 17-18): FrequencyEntry
@@ -68,7 +68,7 @@ namespace WSJTX_Controller
                 if (parts.Length != 4 && parts.Length != 5) continue;
                 if (!int.TryParse(parts[0], out int bandIdx) || bandIdx < 0 || bandIdx >= Bands.Length) continue;
                 string mode = parts[1];
-                if (mode != "FT8" && mode != "FT4") continue;
+                if (mode != "FT8" && mode != "FT4" && mode != "FT2") continue;
                 if (!int.TryParse(parts[2], out int freqKHz) || freqKHz <= 0) continue;
                 if (!int.TryParse(parts[3], out int hotkeyVal)) continue;
                 string sideband = "USB";

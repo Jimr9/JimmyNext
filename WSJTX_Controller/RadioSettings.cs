@@ -217,7 +217,7 @@ namespace WSJTX_Controller
             if (double.TryParse(ini.Read("radioLastDialFrequencyHz"), System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double lastDial) && lastDial > 0)
                 LastDialFrequencyHz = lastDial;
-            if (ini.Read("radioLastTier") is string lastTier && (lastTier == "FT8" || lastTier == "FT4"))
+            if (ini.Read("radioLastTier") is string lastTier && (lastTier == "FT8" || lastTier == "FT4" || lastTier == "FT2"))
                 LastTier = lastTier;
             if (double.TryParse(ini.Read("radioLastTxLevel"), System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out double lastTxLevel) && lastTxLevel >= 0.0 && lastTxLevel <= 1.0)

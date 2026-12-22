@@ -4297,10 +4297,13 @@ namespace WSJTX_Controller
         // separate "no entries yet" display logic anywhere else.
         private void EnsureBandHasEntries(int bandIdx)
         {
-            if (_pendingFreqBands[bandIdx].Count > 0) return;
+            // Per mode (2026-12-22, FT2): a band saved before FT2 existed has FT8 and FT4 rows
+            // only; its FT2 row is added here from the built-in default, which is also the dial
+            // bandToFreq falls back to for a mode with no row.
             var defaults = wsjtxClient.FreqsDictDefaults;
-            _pendingFreqBands[bandIdx].Add(new FrequencyEntry { Mode = "FT8", FreqKHz = defaults["FT8"][bandIdx] });
-            _pendingFreqBands[bandIdx].Add(new FrequencyEntry { Mode = "FT4", FreqKHz = defaults["FT4"][bandIdx] });
+            foreach (string m in new[] { "FT8", "FT4", "FT2" })
+                if (!_pendingFreqBands[bandIdx].Exists(e => e.Mode == m) && defaults.ContainsKey(m))
+                    _pendingFreqBands[bandIdx].Add(new FrequencyEntry { Mode = m, FreqKHz = defaults[m][bandIdx] });
         }
 
         // Rebuilds the flat list from every band's _pendingFreqBands entries -- each band's
