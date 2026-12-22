@@ -101,6 +101,7 @@ namespace WSJTX_Controller
                 "General",
                 "Receive / Auto Reply",
                 "Transmit",
+                "Smart Mode",
                 "Hotkeys",
                 "Advanced UI",
                 "Wanted Calls",

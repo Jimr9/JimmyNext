@@ -35,7 +35,8 @@ namespace WSJTX_Controller
         // constants that used to live here (AdvUiTabIndex/WantedCallsTabIndex/SpotWatchTabIndex/
         // SoundsTabIndex) were already dead code before this change -- nothing ever read them --
         // so they're not being carried forward.
-        private const int HotkeysCategoryIndex = 3;   // 2026-10-01: Basic (was 0) is now setup's last step
+        private const int HotkeysCategoryIndex = 4;   // 2026-12-21: Smart Mode page added after Transmit
+        private System.Windows.Forms.Panel smartModePanel;   // 2026-10-01: Basic (was 0) is now setup's last step
 
         // Advanced UI tab — controls created dynamically in BuildAdvancedUiTab()
         private System.Windows.Forms.CheckBox advCallLayoutCheckBox;
@@ -341,7 +342,7 @@ namespace WSJTX_Controller
             // 2026-10-01: basicPanel is no longer an Options page -- it is setup's "Operating" step
             // (EnterSetupMode), every choice on it also set elsewhere.
             var categoryPanels = _categoryPanels = new List<Control> {
-                generalPanel, receiveReplyPanel, transmitPanel, hotkeysPanel,
+                generalPanel, receiveReplyPanel, transmitPanel, smartModePanel, hotkeysPanel,
                 advUiPanel, wantedCallsPanel, spotWatchPanel, spottingNetworksPanel, soundsPanel, radioPanel,
                 decodeEnginePanel, decodePanel, frequenciesPanel, notificationsPanel, logbookSyncPanel,
                 appearancePanel, stationOperatorPanel, profilesPanel
@@ -856,16 +857,17 @@ namespace WSJTX_Controller
             };
             rcvTransmitGroupBox.Controls.Add(_manualCallAnnounceAttemptsCheckBox);
 
-            var smartStartGroup = new System.Windows.Forms.GroupBox
+            // Smart Mode is its own Options page, right after Transmit (Jim, 2026-12-21: most of
+            // the Transmit page was Smart Mode). The page itself carries the name, so no group
+            // box repeats it; every setting keeps its place, order and saved value.
+            var smartStartGroup = smartModePanel = new System.Windows.Forms.Panel
             {
-                Text           = "Smart Mode",
                 AccessibleName = "Smart Mode",
-                Location       = new System.Drawing.Point(5, 200),
-                Size           = new System.Drawing.Size(650, 280),
+                AutoScroll     = true,
+                Dock           = System.Windows.Forms.DockStyle.Fill,
+                Name           = "smartModePanel",
                 Font           = font,
-                TabStop        = false,
             };
-            transmitPanel.Controls.Add(smartStartGroup);
 
             // OFF preserves today's Enter behaviour exactly; ON means "work this station when it
             // is appropriate" instead of transmitting immediately -- see TargetMonitor /
@@ -1108,7 +1110,7 @@ namespace WSJTX_Controller
                 Text           = "RX/TX Audio Frequency Controls...",
                 AccessibleName = "RX/TX Audio Frequency Controls",
                 AutoSize       = true,
-                Location       = new System.Drawing.Point(10, 486),
+                Location       = new System.Drawing.Point(10, 200),
                 TabIndex       = 5,
                 Font           = font,
             };
