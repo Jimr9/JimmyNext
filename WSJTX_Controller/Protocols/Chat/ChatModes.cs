@@ -69,13 +69,27 @@ namespace WSJTX_Controller
         private static readonly long?[] CwStartHz =
             { 1810000, 3530000, null, 7030000, 10110000, 14030000, 18080000, 21030000, 24900000, 28030000, 50090000 };
 
+        // RTTY's list in Nexus gives where the signal is. In LSB with sound card tones (AFSK) the
+        // radio hears below its dial, so the dial is the signal plus the mark tone: Nexus's
+        // rtty_plan_dial / rtty_channel_plan, which its RTTY channel list shows. 2125 Hz is
+        // Nexus's default mark (rtty_low_tone_hz). 40 m: signal 7.080, dial 7.082125.
+        internal const int RttyAfskMarkHz = 2125;
+
         internal static long? DefaultDialHz(ChatMode m, int bandIdx)
         {
             if (m == null || bandIdx < 0) return null;
             if (m == Cw) return bandIdx < CwStartHz.Length ? CwStartHz[bandIdx] : null;
             var t = DefaultHz[m.Key];
-            return bandIdx < t.Length ? t[bandIdx] : null;
+            long? hz = bandIdx < t.Length ? t[bandIdx] : null;
+            return m == Rtty && hz.HasValue ? hz + RttyAfskMarkHz : hz;
         }
+
+        // Entering a mode: whether to move the radio to that mode's dial. A list mode goes to its
+        // own dial unless already there (within 500 Hz). CW has no list: it goes to the CW part of
+        // the band only when the radio is not already near it (within 25 kHz of the CW start), so
+        // a CW frequency the operator tuned is kept, but FT8's 7.074 is left.
+        internal static bool RetuneOnEntry(ChatMode m, long dialHz, long targetHz) =>
+            Math.Abs(dialHz - targetHz) > (m == Cw ? 25000 : 500);
 
         internal static string FreqKey(ChatMode m, int bandIdx) => $"chatFreq.{m.Key}.{bandIdx}";
 

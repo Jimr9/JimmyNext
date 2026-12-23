@@ -131,10 +131,10 @@ namespace WSJTX_Controller
                 ChatError = null;
                 ChatLastCall = null;
                 if (!_chatTranscripts.ContainsKey(now.Key)) _chatTranscripts[now.Key] = new StringBuilder();
-                // The operator's own dial for this band, where Options > Chat Frequencies has one
-                // that differs from where the engine put the radio.
-                if (now.HasFrequencyList && bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
-                    && Math.Abs((long)dialFrequency - hz) > 500)
+                // The mode's dial for this band (Options > Chat Frequencies, or Nexus's), where the
+                // radio is not already there; CW goes to the CW part of the band.
+                if (bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
+                    && ChatModes.RetuneOnEntry(now, (long)dialFrequency, hz))
                     RetuneBand(b, (uint)hz, "ChatEnter", ChatSideband(now));
                 ShowChatWindow();
                 StartChatPoll();

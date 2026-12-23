@@ -23527,7 +23527,12 @@ static class JimmyTests
         CheckStr("a standard menu reads its lines without the & and keeps its dividers",
             string.Join(",", new NativeMenu().Add("&Queue Paper Card", () => { }).Separator().Add("Show &Cards", () => { }, enabled: false).Lines),
             "Queue Paper Card,-,Show Cards");
-        Check("RTTY 20 m is Nexus's 14.083", ChatModes.DialHz(ChatModes.Rtty, 5, k => null) == 14083000, true);
+        Check("RTTY 20 m: Nexus's 14.083 signal, so the LSB dial is 14.085125 (Nexus's rtty_plan_dial)", ChatModes.DialHz(ChatModes.Rtty, 5, k => null) == 14085125, true);
+        Check("RTTY 40 m: the radio's dial is 7.082125", ChatModes.DialHz(ChatModes.Rtty, 3, k => null) == 7082125, true);
+        Check("entering CW from FT8's 7.074 moves the radio to the CW part", ChatModes.RetuneOnEntry(ChatModes.Cw, 7074000, 7030000), true);
+        Check("entering CW already on 7.040 keeps the operator's frequency", ChatModes.RetuneOnEntry(ChatModes.Cw, 7040000, 7030000), false);
+        Check("entering RTTY on the engine's own 7.0821 dial does not retune", ChatModes.RetuneOnEntry(ChatModes.Rtty, 7082100, 7082125), false);
+        Check("entering RTTY from 7.080 retunes to 7.082125", ChatModes.RetuneOnEntry(ChatModes.Rtty, 7080000, 7082125), true);
         Check("PSK31 20 m is 14.070", ChatModes.DialHz(ChatModes.Psk, 5, k => null) == 14070000, true);
         Check("JS8 40 m is 7.078", ChatModes.DialHz(ChatModes.Js8, 3, k => null) == 7078000, true);
         Check("an Options frequency wins over Nexus's", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "14085000" : null) == 14085000, true);
