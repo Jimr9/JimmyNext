@@ -1920,6 +1920,8 @@ namespace WSJTX_Controller
 
         public bool ToggleOperatingMode()
         {
+            // From WSPR, Alt+M goes back to the FT mode WSPR was entered from.
+            if (InWspr) { LeaveWspr(); return true; }
             SetOperatingMode(NextOperatingMode(mode));
             return true;
         }

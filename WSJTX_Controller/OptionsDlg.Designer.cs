@@ -112,7 +112,7 @@ namespace WSJTX_Controller
                 "Radio",
                 "Audio",
                 "Decode",
-                "Frequencies",
+                "FT Frequencies",
                 "Notifications",
                 "Speech",
                 "Logbooks and Lookups",
@@ -341,7 +341,7 @@ namespace WSJTX_Controller
             //
             // frequenciesPanel
             //
-            this.frequenciesPanel.AccessibleName = "Frequencies";
+            this.frequenciesPanel.AccessibleName = "FT Frequencies";
             this.frequenciesPanel.AutoScroll = true;
             this.frequenciesPanel.Dock = System.Windows.Forms.DockStyle.Fill;
             this.frequenciesPanel.Name = "frequenciesPanel";

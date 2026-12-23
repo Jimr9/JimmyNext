@@ -894,7 +894,7 @@ fn parse_args() -> Args {
 ///   GET_FT_DRIVE                         -- "OK <band>[/<mode>]=<level>;..." -- the active radio's
 ///                                          FT drive memory, for Jimmy to keep in its profile
 ///                                          (EngineHost keeps no settings.json).
-///   SET_TIER FT8|FT4|FT2               -- calls Engine::set_tier(Tier). Responds
+///   SET_TIER FT8|FT4|FT2|WSPR          -- calls Engine::set_tier(Tier). Responds
 ///                                          "OK <TIER> <PERIOD_SECS>" (e.g. "OK FT4 7.5") or
 ///                                          "ERR <message>". Jimmy's own Alt+M (Toggle Mode)
 ///                                          hotkey -- under classic WSJT-X/UDP mode this always
@@ -1921,10 +1921,14 @@ fn handle_control_connection(
             // something this command relies on or should be described as providing.
             match v.trim() {
                 // FT2 added 2026-12-22: Nexus's own fast FT mode, switched the same way.
-                "FT8" | "FT4" | "FT2" => {
+                // WSPR added 2026-12-22: Nexus's beacon tier (Jimmy's WSPR window). set_tier
+                // itself halts a long over and moves the dial to the band's WSPR frequency;
+                // the beacon only keys with transmit on and SET_BEACON's percent and power set.
+                "FT8" | "FT4" | "FT2" | "WSPR" => {
                     let requested = match v.trim() {
                         "FT8" => tempo_app::dto::Tier::Ft8,
                         "FT4" => tempo_app::dto::Tier::Ft4,
+                        "WSPR" => tempo_app::dto::Tier::Wspr,
                         _ => tempo_app::dto::Tier::Ft2,
                     };
                     // Tier-confirmation redesign, 2026-09-15: one lock acquisition covers both
@@ -2147,6 +2151,59 @@ fn handle_control_connection(
                     let _ = writeln!(stream, "ERR {e}");
                 }
             }
+        } else if let Some(v) = line.strip_prefix("SET_BEACON ") {
+            // Jimmy's WSPR page (2026-12-22): Nexus's Settings.beacon_tx_percent (0..=100, 0 =
+            // listen only) and beacon_power_dbm (the engine refuses to beacon until it is set),
+            // through apply_settings like every other settings field here. "OK" or "ERR".
+            let mut it = v.split_whitespace();
+            match (
+                it.next().and_then(|x| x.parse::<u8>().ok()),
+                it.next().and_then(|x| x.parse::<i32>().ok()),
+            ) {
+                (Some(pct), Some(dbm)) if pct <= 100 && (0..=60).contains(&dbm) => {
+                    let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut s = eng.settings().clone();
+                    s.beacon_tx_percent = pct;
+                    s.beacon_power_dbm = dbm;
+                    eng.apply_settings(s);
+                    let _ = writeln!(stream, "OK");
+                }
+                _ => {
+                    let _ = writeln!(stream, "ERR bad SET_BEACON args: {}", v.trim());
+                }
+            }
+        } else if line == "WSPR_HEARD_ME" {
+            // Jimmy's WSPR "Heard me" list (2026-12-22): who reported our beacon in the last
+            // hour, from wspr.live -- Nexus's own reader (propagation::live::wspr::fetch_wspr,
+            // the one its shell polls every 5 minutes). A network call, so on its own thread.
+            // "OK <json array>" of {time, rxCall, rxGrid, band, snr, freqMhz}, or "ERR <message>".
+            let call = engine.lock().unwrap_or_else(|e| e.into_inner()).settings().mycall.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                match propagation::live::wspr::fetch_wspr(&call) {
+                    Ok(spots) => {
+                        let rows: Vec<serde_json::Value> = spots
+                            .iter()
+                            .map(|p| {
+                                serde_json::json!({
+                                    "time": p.time,
+                                    "rxCall": p.rx_call,
+                                    "rxGrid": p.rx_grid,
+                                    "band": p.band.label(),
+                                    "snr": p.snr,
+                                    "freqMhz": p.freq_mhz,
+                                })
+                            })
+                            .collect();
+                        let _ = writeln!(stream, "OK {}", serde_json::Value::Array(rows));
+                    }
+                    Err(e) => {
+                        let _ = writeln!(stream, "ERR {}", e.replace(['\r', '\n'], " "));
+                    }
+                }
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            });
+            return;
         } else if let Some(v) = line.strip_prefix("SET_DECODE_DEPTH ") {
             // WSJT-X "Fast/Normal/Deep" (1/2/3), Jimmy's Decode tab -- the one decode-tab
             // setting with a live setter (Engine::set_decode_depth), so this can change
@@ -4125,6 +4182,14 @@ mod tests {
         assert_eq!(
             set_tier_wire_response(tempo_app::dto::Tier::Ft2, 3.75),
             "OK FT2 3.75"
+        );
+    }
+
+    #[test]
+    fn set_tier_wire_response_wspr() {
+        assert_eq!(
+            set_tier_wire_response(tempo_app::dto::Tier::Wspr, 120.0),
+            "OK WSPR 120"
         );
     }
 

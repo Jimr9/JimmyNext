@@ -335,6 +335,13 @@ namespace WSJTX_Controller
                 Template = "Solar proton event, {Level}, polar paths absorbed.",
                 SpeakWhen = SpeakWhen.AfterRx,
             },
+            // WSPR (2026-12-22): once per new station per band, in the WSPR window.
+            [NotificationEventType.WsprHeard] = new NotificationPolicy
+            {
+                Enabled = true,
+                Priority = NotificationPriority.Normal,
+                Template = "WSPR heard {Call}, {Distance}, {Snr}.",
+            },
 
             [NotificationEventType.AutoTxResume] = new NotificationPolicy
             {
@@ -615,6 +622,7 @@ namespace WSJTX_Controller
             [NotificationEventType.SpaceWeatherStormWatch] = "Geomagnetic storm watch",
             [NotificationEventType.SpaceWeatherFlare] = "Solar flare",
             [NotificationEventType.SpaceWeatherProtons] = "Solar proton event",
+            [NotificationEventType.WsprHeard] = "WSPR station heard",
             [NotificationEventType.StationWatchStarted] = "Station Watch started",
             [NotificationEventType.StationWatchStopped] = "Station Watch stopped",
             [NotificationEventType.StationWatchActivity] = "Station Watch target activity",

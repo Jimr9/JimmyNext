@@ -1,0 +1,78 @@
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace WSJTX_Controller
+{
+    // Options > WSPR (2026-12-22), right after FT Frequencies: how often the beacon sends and the
+    // power it reports. The WSPR window (Alt+Shift+M, WSPR) has the band and Transmit. Saved per
+    // profile; the engine gets them at once when WSPR is running.
+    public partial class OptionsDlg
+    {
+        private NumericUpDown _wsprPercent, _wsprPower;
+
+        private void AddWsprCategory(List<Control> panels)
+        {
+            if (InSetupMode) return;
+            var p = new Panel { AccessibleName = "WSPR", AutoScroll = true, Dock = DockStyle.Fill, Name = "wsprPanel" };
+            var font = SupportFont;
+            int tab = 0, y = 8;
+
+            p.Controls.Add(new TextBox
+            {
+                ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None, BackColor = SystemColors.Control, TabStop = true, TabIndex = tab++,
+                AccessibleName = "About WSPR", Font = font, Location = new Point(8, y), Size = new Size(560, 60),
+                Text = "WSPR sends and hears small beacon signals, every 2 minutes, to show who hears you and where. " +
+                       "Open it with the protocol menu, Alt+Shift+M. The beacon only sends when Transmit beacon is ticked in the WSPR window. " +
+                       "Your power is published with every report, so it must be what you really send.",
+            });
+            y += 68;
+
+            p.Controls.Add(new Label { Text = "Transmit on this percent of periods:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            string savedPct = ctrl.SettingsIni?.Read(WsjtxClient.WsprPercentKey);
+            if (string.IsNullOrWhiteSpace(savedPct) || !int.TryParse(savedPct, out int pct) || pct < 0 || pct > 100)
+                pct = WsjtxClient.DefaultWsprTxPercent;   // never saved yet: 20, as the window would use
+            _wsprPercent = new NumericUpDown
+            {
+                Minimum = 0, Maximum = 100, Value = pct, Location = new Point(300, y), Width = 70, TabIndex = tab++, Font = font,
+                AccessibleName = "Transmit percent",
+                AccessibleDescription = "20 is usual. 0 means listen only.",
+            };
+            p.Controls.Add(_wsprPercent);
+            y += 32;
+
+            p.Controls.Add(new Label { Text = "Beacon power in dBm:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            int.TryParse(ctrl.SettingsIni?.Read(WsjtxClient.WsprPowerKey), out int dbm);
+            if (dbm < 0 || dbm > 60) dbm = 0;
+            _wsprPower = new NumericUpDown
+            {
+                Minimum = 0, Maximum = 60, Value = dbm, Location = new Point(300, y), Width = 70, TabIndex = tab++, Font = font,
+                AccessibleName = "Beacon power, dBm",
+                AccessibleDescription = "0 means not set, and the beacon will not send. 23 is 200 milliwatts, 30 is 1 watt, 37 is 5 watts, 40 is 10 watts.",
+            };
+            p.Controls.Add(_wsprPower);
+            y += 30;
+
+            p.Controls.Add(new TextBox
+            {
+                ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None, BackColor = SystemColors.Control, TabStop = false, Font = font,
+                Location = new Point(8, y), Size = new Size(560, 34),
+                Text = "0 means not set. 23 dBm is 200 mW, 30 is 1 W, 37 is 5 W, 40 is 10 W.",
+            });
+
+            // Right after FT Frequencies, in both the page list and the panels.
+            int at = panels.IndexOf(frequenciesPanel) + 1;
+            if (at <= 0 || at > panels.Count) at = panels.Count;
+            panels.Insert(at, p);
+            _categoryListBox.Items.Insert(at, "WSPR");
+        }
+
+        private void SaveWspr()
+        {
+            if (_wsprPercent == null || ctrl.SettingsIni == null) return;
+            ctrl.SettingsIni.Write(WsjtxClient.WsprPercentKey, ((int)_wsprPercent.Value).ToString());
+            ctrl.SettingsIni.Write(WsjtxClient.WsprPowerKey, ((int)_wsprPower.Value).ToString());
+            ctrl.wsjtxClient?.ApplyWsprSettings();
+        }
+    }
+}

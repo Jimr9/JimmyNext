@@ -3627,6 +3627,32 @@ namespace WSJTX_Controller
             return null;
         }
 
+        // WSPR window (2026-12-22): while another protocol runs, its window is the operating
+        // window, and these main-window keys work there too. The FT-only keys do not: their
+        // lists and calling are not in use.
+        internal bool HandleProtocolWindowKey(Keys keyData, Form protocolWindow)
+        {
+            if (!formLoaded || keyData == Keys.None || wsjtxClient == null) return false;
+            bool Is(HotkeyAction a) => hotkeyConfig[a] != Keys.None && keyData == hotkeyConfig[a];
+            bool handled = true;
+            string prev = _activeHotkeyOrigin;
+            _activeHotkeyOrigin = HotkeyConfig.FormatKeys(keyData);
+            try
+            {
+                if (Is(HotkeyAction.Help)) modeHelpLabel_Click(null, null);
+                else if (Is(HotkeyAction.Options)) optionsButton_Click(null, null);
+                else if (Is(HotkeyAction.ProtocolMenu)) ProtocolMenu.Show(protocolWindow, wsjtxClient);
+                else if (Is(HotkeyAction.ToggleMode)) wsjtxClient.ToggleOperatingMode();
+                else if (Is(HotkeyAction.BandUp)) wsjtxClient.BandUp();
+                else if (Is(HotkeyAction.BandDown)) wsjtxClient.BandDown();
+                else handled = false;
+            }
+            finally { _activeHotkeyOrigin = prev; }
+            // Options and help open as their own windows; when they close, the main window
+            // passes focus back to the protocol window (WsjtxClient.Wspr ShowWsprWindow).
+            return handled;
+        }
+
         private bool ProcessCmdKeyCore(ref Message msg, Keys keyData)
         {
             if (!formLoaded) return false;
@@ -3714,6 +3740,12 @@ namespace WSJTX_Controller
             if (keyData == hotkeyConfig[HotkeyAction.ToggleMode])
             {
                 return wsjtxClient.ToggleOperatingMode();
+            }
+
+            if (keyData == hotkeyConfig[HotkeyAction.ProtocolMenu] && hotkeyConfig[HotkeyAction.ProtocolMenu] != Keys.None)
+            {
+                ProtocolMenu.Show(this, wsjtxClient);
+                return true;
             }
 
             if (keyData == hotkeyConfig[HotkeyAction.BandUp])

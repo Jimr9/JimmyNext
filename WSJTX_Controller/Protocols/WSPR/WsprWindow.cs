@@ -1,0 +1,230 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace WSJTX_Controller
+{
+    // WSPR (2026-12-22): read top to bottom -- what it is doing now, the band, Transmit, the
+    // stations heard, who heard me, and Close (back to the FT mode it came from). Escape closes.
+    // Its lists are its own, never the FT station list, and read one station per line.
+    internal sealed class WsprWindow : Form
+    {
+        private readonly WsjtxClient _client;
+        private readonly TextBox _status;
+        private readonly ComboBox _band;
+        private readonly CheckBox _transmit;
+        private readonly ListBox _heard, _heardMe;
+        private readonly Label _heardLabel, _heardMeLabel;
+        private readonly TextBox _heardMeStatus;
+        private bool _leaving, _updatingBand, _updatingTx;
+        // Arrowing through the band list must not retune on every press: the radio moves once
+        // the choice has rested for a second.
+        private readonly Timer _bandSettle = new Timer { Interval = 1000 };
+        // The band the operator chose, until the radio is there (or 15 seconds pass): the
+        // status refresh must not put the list back on the old band meanwhile.
+        private int? _chosenBand;
+        private DateTime _chosenAt;
+
+        public WsprWindow(WsjtxClient client)
+        {
+            _client = client;
+            Text = "WSPR";
+            AccessibleName = "WSPR";
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(620, 520);
+            MinimumSize = new Size(480, 400);
+            KeyPreview = true;
+            // While WSPR runs this is the operating window: Alt+Tab shows one Jimmy Next entry,
+            // and landing on it comes here (WsjtxClient.Wspr: the main window passes focus on).
+            ShowInTaskbar = false;
+            Font = new Font("Microsoft Sans Serif", 9F);
+            int tab = 0, y = 8;
+
+            _status = new TextBox
+            {
+                ReadOnly = true, Multiline = true, TabIndex = tab++, Location = new Point(8, y), Size = new Size(600, 36),
+                AccessibleName = "WSPR status", BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            };
+            Controls.Add(_status);
+            y += 42;
+
+            Controls.Add(new Label { Text = "&Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
+            _band = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(70, y), Width = 120, TabIndex = tab++,
+                AccessibleName = "Band",
+            };
+            foreach (int i in WsprBandPlan.BandIndexes())
+                _band.Items.Add(new BandItem(i, $"{WsjtxClient.BandMeters[i]}m"));
+            _band.SelectedIndexChanged += (s, e) => { if (!_updatingBand) { _bandSettle.Stop(); _bandSettle.Start(); } };
+            _bandSettle.Tick += Band_Changed;
+            Controls.Add(_band);
+
+            _transmit = new CheckBox
+            {
+                Text = "&Transmit beacon", AutoSize = true, Location = new Point(220, y + 2), TabIndex = tab++,
+                AccessibleName = "Transmit beacon",
+                AccessibleDescription = "Sends your WSPR beacon on part of the periods, as set on the WSPR page in Options.",
+            };
+            _transmit.CheckedChanged += Transmit_Changed;
+            Controls.Add(_transmit);
+            y += 34;
+
+            _heardLabel = new Label { Text = "&Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
+            Controls.Add(_heardLabel);
+            y += 20;
+            _heard = new ListBox
+            {
+                Location = new Point(8, y), Size = new Size(600, 170), TabIndex = tab++, IntegralHeight = false,
+                AccessibleName = "Heard", HorizontalScrollbar = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            };
+            Controls.Add(_heard);
+            y += 176;
+
+            _heardMeLabel = new Label { Text = "Heard &me, last hour, from wspr.live:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
+            Controls.Add(_heardMeLabel);
+            y += 20;
+            _heardMeStatus = new TextBox
+            {
+                ReadOnly = true, TabIndex = tab++, Location = new Point(8, y), Width = 480, AccessibleName = "Heard me status",
+                BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
+            };
+            Controls.Add(_heardMeStatus);
+            var check = new Button { Text = "&Check now", Location = new Point(500, y - 3), Width = 108, TabIndex = tab++, AccessibleName = "Check heard me now" };
+            check.Click += (s, e) => _client.RefreshWsprHeardMe();
+            Controls.Add(check);
+            y += 26;
+            _heardMe = new ListBox
+            {
+                Location = new Point(8, y), Size = new Size(600, 150), TabIndex = tab++, IntegralHeight = false,
+                AccessibleName = "Heard me", HorizontalScrollbar = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            };
+            Controls.Add(_heardMe);
+
+            var close = new Button
+            {
+                Text = "C&lose", Width = 90, TabIndex = tab++, AccessibleName = "Close, back to FT",
+                Location = new Point(518, ClientSize.Height - 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+            };
+            close.Click += (s, e) => Close();
+            Controls.Add(close);
+            _heardMe.Height = close.Top - 8 - _heardMe.Top;
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(keyData, this)) return true;
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            _bandSettle.Stop();
+            _bandSettle.Dispose();
+            base.OnFormClosed(e);
+            if (!_leaving) _client.WsprWindowClosedByUser();
+        }
+
+        // The mode changed elsewhere (Alt+M, the protocol menu): close without switching again.
+        internal void CloseWithoutLeaving()
+        {
+            _leaving = true;
+            Close();
+        }
+
+        internal void RefreshAll()
+        {
+            RefreshStatus();
+            RefreshHeard();
+            RefreshHeardMe();
+        }
+
+        internal void RefreshStatus()
+        {
+            if (IsDisposed) return;
+            string text = _client.WsprStatusText();
+            if (_status.Text != text) _status.Text = text;
+            _updatingTx = true;
+            if (_transmit.Checked != _client.WsprTxOn) _transmit.Checked = _client.WsprTxOn;
+            _updatingTx = false;
+            // The band list follows the radio only while the operator is not using it: not while
+            // it has focus, not while a choice is settling, not while a chosen band is on its way.
+            int? idx = _client.CurrentBandIndex;
+            if (_chosenBand.HasValue && (idx == _chosenBand || DateTime.UtcNow - _chosenAt > TimeSpan.FromSeconds(15)))
+                _chosenBand = null;
+            if (_band.Focused || _bandSettle.Enabled || _chosenBand.HasValue) return;
+            _updatingBand = true;
+            for (int i = 0; i < _band.Items.Count; i++)
+                if (((BandItem)_band.Items[i]).Index == idx && _band.SelectedIndex != i) { _band.SelectedIndex = i; break; }
+            _updatingBand = false;
+        }
+
+        // Keeps the selected row on the same station while rows are added above it.
+        internal void RefreshHeard()
+        {
+            if (IsDisposed) return;
+            var rows = _client.WsprHeard.Newest().Select(s => WsprHeardList.RowText(s, _client.myGrid)).ToList();
+            FillKeepingPlace(_heard, rows);
+            _heardLabel.Text = rows.Count == 0 ? "&Heard: none yet" : $"&Heard: {rows.Count}";
+            _heard.AccessibleName = rows.Count == 0 ? "Heard, none yet" : "Heard";
+            RefreshStatus();
+        }
+
+        internal void RefreshHeardMe()
+        {
+            if (IsDisposed) return;
+            if (_heardMeStatus.Text != _client.WsprHeardMeStatus) _heardMeStatus.Text = _client.WsprHeardMeStatus;
+            FillKeepingPlace(_heardMe, _client.WsprHeardMeRows);
+        }
+
+        private static void FillKeepingPlace(ListBox box, System.Collections.Generic.List<string> rows)
+        {
+            if (box.Items.Cast<string>().SequenceEqual(rows)) return;
+            string selected = box.SelectedItem as string;
+            string key = selected?.Split(',')[0];
+            box.BeginUpdate();
+            box.Items.Clear();
+            foreach (var r in rows) box.Items.Add(r);
+            int keep = key == null ? -1 : rows.FindIndex(r => r.Split(',')[0] == key);
+            if (keep >= 0) box.SelectedIndex = keep;
+            else if (rows.Count > 0 && box.Focused) box.SelectedIndex = 0;
+            box.EndUpdate();
+        }
+
+        private void Band_Changed(object sender, EventArgs e)
+        {
+            _bandSettle.Stop();
+            if (!(_band.SelectedItem is BandItem item)) return;
+            if (item.Index == _client.CurrentBandIndex) return;
+            _chosenBand = item.Index;
+            _chosenAt = DateTime.UtcNow;
+            _client.WsprSelectBand(item.Index);
+        }
+
+        private void Transmit_Changed(object sender, EventArgs e)
+        {
+            if (_updatingTx) return;
+            string problem = _client.SetWsprTransmit(_transmit.Checked);
+            if (problem != null)
+            {
+                _updatingTx = true;
+                _transmit.Checked = false;
+                _updatingTx = false;
+                MessageBox.Show(this, problem, "WSPR", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        private sealed class BandItem
+        {
+            public readonly int Index;
+            private readonly string _label;
+            public BandItem(int index, string label) { Index = index; _label = label; }
+            public override string ToString() => _label;
+        }
+    }
+}

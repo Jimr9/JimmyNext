@@ -47,14 +47,18 @@ namespace WSJTX_Controller
         {
             if (freq == null) return null;
             int? idx = FreqToBandIdx(freq);
-            if (idx == null || (int)idx < 0 || !freqsDict.Keys.Contains(mode) || (int)idx >= freqsDict[mode].Count) return null;
+            if (idx == null || (int)idx < 0 || !HasBandTable(mode) || (int)idx >= bands.Count) return null;
             return $"{bands[(int)idx]}m";
         }
 
         private int? bandToFreq(int? idx)
         {
-            if (idx == null || (int)idx < 0 || !freqsDict.Keys.Contains(mode) || (int)idx >= freqsDict[mode].Count) return null;
+            if (idx == null || (int)idx < 0 || !HasBandTable(mode) || (int)idx >= bands.Count) return null;
             int i = (int)idx;
+            // WSPR (2026-12-22): its own fixed dials (WsprBandPlan, Nexus's table), never the
+            // FT Frequencies rows. Whole kHz here only answers "does this band have one"; the
+            // retune itself uses WsprBandPlan.DialHz (RetuneBand below).
+            if (mode == "WSPR") return WsprBandPlan.DialKHz(i);
 
             // Options > Frequencies: the first (lowest) entry for the current mode in this
             // band's list is its primary/canonical frequency -- empty (operator never
@@ -84,13 +88,15 @@ namespace WSJTX_Controller
 
         public bool BandUp()
         {
-            if (!freqsDict.Keys.Contains(mode)) return false;
+            if (!HasBandTable(mode)) return false;
             // Prefer the last REQUESTED band over the last CONFIRMED one, so repeated presses
             // before a real CAT round-trip lands keep advancing instead of re-requesting the
             // same band each time -- see _pendingBandIdx's own comment.
             int? effectiveIdx = _pendingBandIdx ?? bandIdx;
-            if (effectiveIdx == null || (int)effectiveIdx >= freqsDict[mode].Count - 1) return false;
+            if (effectiveIdx == null || (int)effectiveIdx >= bands.Count - 1) return false;
             int targetIdx = (int)effectiveIdx + 1;
+            // WSPR has no 60 m dial: step over a band without one.
+            while (targetIdx < bands.Count - 1 && bandToFreq(targetIdx) == null) targetIdx++;
             if (bandToFreq(targetIdx) == null) return false;
 
             ClearAudioOffsets();
@@ -108,10 +114,11 @@ namespace WSJTX_Controller
 
         public bool BandDown()
         {
-            if (!freqsDict.Keys.Contains(mode)) return false;
+            if (!HasBandTable(mode)) return false;
             int? effectiveIdx = _pendingBandIdx ?? bandIdx;
             if (effectiveIdx == null || (int)effectiveIdx <= 0) return false;
             int targetIdx = (int)effectiveIdx - 1;
+            while (targetIdx > 0 && bandToFreq(targetIdx) == null) targetIdx--;
             if (bandToFreq(targetIdx) == null) return false;
 
             ClearAudioOffsets();
@@ -126,8 +133,8 @@ namespace WSJTX_Controller
 
         public bool SelectBand(int targetIdx)
         {
-            if (!freqsDict.Keys.Contains(mode)) return false;
-            if (targetIdx < 0 || targetIdx >= freqsDict[mode].Count) return false;
+            if (!HasBandTable(mode)) return false;
+            if (targetIdx < 0 || targetIdx >= bands.Count) return false;
             if (bandToFreq(targetIdx) == null) return false;
             if (bandIdx != null && (int)bandIdx == targetIdx) return false;
 
@@ -199,7 +206,12 @@ namespace WSJTX_Controller
         // instead of RetuneBand's core overload hardcoding "USB" for every caller -- BandUp/
         // BandDown/SelectBand (the only callers of THIS overload) go through here.
         private void RetuneBand(int targetIdx, string caller, string detail = null) =>
-            RetuneBand(targetIdx, (uint)(bandToFreq(targetIdx) * 1000), caller, bandToSideband(targetIdx), detail);
+            RetuneBand(targetIdx,
+                mode == "WSPR" ? (uint)(WsprBandPlan.DialHz(targetIdx) ?? 0) : (uint)(bandToFreq(targetIdx) * 1000),
+                caller, mode == "WSPR" ? "USB" : bandToSideband(targetIdx), detail);
+
+        // A mode with a dial for each band: the FT modes (freqsDict) and WSPR (WsprBandPlan).
+        private bool HasBandTable(string m) => m != null && (freqsDict.ContainsKey(m) || m == "WSPR");
 
         // SelectFrequency's own entry point: an explicit target frequency, not necessarily the
         // band's primary/first entry bandToFreq(targetIdx) would resolve to.

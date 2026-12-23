@@ -348,6 +348,7 @@ namespace WSJTX_Controller
                 decodeEnginePanel, decodePanel, frequenciesPanel, notificationsPanel, speechPanel, logbookSyncPanel,
                 appearancePanel, stationOperatorPanel, profilesPanel
             };
+            AddWsprCategory(categoryPanels);   // WSPR, right after FT Frequencies (Protocols\WSPR\OptionsDlg.Wspr.cs)
             AddOtherProgramsCategory(categoryPanels);   // output to other programs (OptionsDlg.OtherPrograms.cs)
             AddSupportCategories(categoryPanels);   // Support / Support Helper, when switched on (OptionsDlg.Support.cs)
             CategoryListNav.Wire(_categoryListBox, _categoryDetailHost, categoryPanels);
@@ -1639,6 +1640,7 @@ namespace WSJTX_Controller
             SaveLookupTab();
             SaveAppearanceTab();
             SaveOtherPrograms();
+            SaveWspr();
             // Release-audit finding, 2026-08-20: commit these settings to disk NOW, not only on
             // the next clean app shutdown -- see SaveOptionsRelatedSettings's own comment
             // (Controller.cs). Every Save*Tab() above already applied its changes live to
@@ -4618,6 +4620,7 @@ namespace WSJTX_Controller
                 NotificationEventType.SpaceWeatherStormWatch,
                 NotificationEventType.SpaceWeatherFlare,
                 NotificationEventType.SpaceWeatherProtons,
+                NotificationEventType.WsprHeard,
             };
 
             // ── B. Event list ────────────────────────────────────────────────────────────────
@@ -6780,6 +6783,7 @@ namespace WSJTX_Controller
             HotkeyAction.BandDown,
             HotkeyAction.ToggleMode,
             HotkeyAction.ToggleHound,
+            HotkeyAction.ProtocolMenu,
             HotkeyAction.AnnounceFreq,
             HotkeyAction.TxFreqUp,
             HotkeyAction.TxFreqDown,

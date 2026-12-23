@@ -2250,6 +2250,7 @@ static class JimmyTests
         SpotRowsTests();
         SpotPrepareTests();
         Ft2ModeTests();
+        WsprTests();
         AppLookTests();
         ProfileLogbookTests();
         SharedSettingsTests();
@@ -23513,6 +23514,46 @@ static class JimmyTests
 
     // FT2 (2026-12-22): the third FT mode, done the Nexus way -- 3.75 s periods, FT4's message
     // set, Alt+M going FT8, FT4, FT2, and Nexus's own FT2 calling frequencies.
+    static void WsprTests()
+    {
+        Console.WriteLine("\n── WSPR: dials, period, heard list, protocol menu key ──");
+        Check("WSPR period is 2 minutes", WsjtxClient.PeriodSecondsForMode("WSPR") == 120.0, true);
+        Check("WSPR 20 m dial is Nexus's 14.0956 MHz", WsprBandPlan.DialHz(5) == 14095600, true);
+        Check("WSPR 160 m dial is 1.8366 MHz", WsprBandPlan.DialHz(0) == 1836600, true);
+        Check("WSPR has no 60 m dial", WsprBandPlan.DialHz(2) == null, true);
+        Check("WSPR bands are every band but 60 m", string.Join(",", WsprBandPlan.BandIndexes()) == "0,1,3,4,5,6,7,8,9,10", true);
+        CheckStr("Alt+M from FT2 still goes to FT8, never WSPR", WsjtxClient.NextOperatingMode("FT2"), "FT8");
+
+        var heard = new WsprHeardList();
+        var t0 = new DateTime(2026, 12, 22, 14, 30, 0, DateTimeKind.Utc);
+        Check("a new beacon is spoken once", heard.Add("K1ABC", "FN42", -18, "20m", t0), true);
+        Check("the same beacon again is not spoken again", heard.Add("K1ABC", "FN42", -15, "20m", t0.AddMinutes(2)), false);
+        Check("the same beacon on another band is new", heard.Add("K1ABC", "FN42", -20, "40m", t0.AddMinutes(4)), true);
+        Check("one row per call per band", heard.Count == 2, true);
+        var newest = heard.Newest();
+        Check("newest first", newest[0].Band == "40m" && newest[1].Band == "20m", true);
+        Check("a repeat updates the report", newest[1].Snr == -15 && newest[1].Times == 2, true);
+        string row = WsprHeardList.RowText(newest[1], "EN34");
+        Check("a heard row reads call, grid, distance, report, band, time",
+            row.StartsWith("K1ABC, FN42, ") && row.EndsWith(", -15 dB, 20m, 14:32 UTC"), true);
+        CheckStr("no grid: no distance", WsprHeardList.SpokenDistance("EN34", null), "");
+        Check("an empty call is ignored", heard.Add("", "FN42", -10, "20m", t0), false);
+        string me = WsprHeardList.HeardMeRowText("G4XYZ", "IO91", -22, "20m", 1766413800, "EN34");
+        Check("a heard-me row reads call, grid, distance, report, band, time",
+            me.StartsWith("G4XYZ, IO91, ") && me.EndsWith(", -22 dB, 20m, 14:30 UTC"), true);
+
+        var p1430 = new DateTime(2026, 12, 22, 14, 30, 0, DateTimeKind.Utc);
+        ulong slot = (ulong)(new DateTimeOffset(p1430).ToUnixTimeSeconds() / 120) + 1;
+        Check("a WSPR row's time is the start of its 2-minute period",
+            WsjtxClient.WsprPeriodStartUtc(slot, p1430.AddSeconds(115)) == p1430, true);
+        Check("with no slot, the even minute before the period that just ended",
+            WsjtxClient.WsprPeriodStartUtc(0, p1430.AddMinutes(2).AddSeconds(5)) == p1430, true);
+        Check("transmit percent starts at 20", WsjtxClient.DefaultWsprTxPercent == 20, true);
+
+        var hk = new HotkeyConfig();
+        Check("the protocol menu is Alt+Shift+M", hk[HotkeyAction.ProtocolMenu] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.Shift | System.Windows.Forms.Keys.M), true);
+    }
+
     static void Ft2ModeTests()
     {
         Console.WriteLine("\n── FT2: period, even/odd, Alt+M order, frequencies, spots ──");

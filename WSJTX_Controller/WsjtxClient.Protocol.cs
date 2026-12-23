@@ -77,7 +77,7 @@ namespace WSJTX_Controller
             // live, 2026-08-09, from a report that Alt+M did nothing under direct-engine mode.
             if (_directConnected && newModeValue != mode && !_tierChangeRequestInFlight)
             {
-                string tier = newModeValue == "FT4" || newModeValue == "FT2" ? newModeValue : "FT8";
+                string tier = newModeValue == "FT4" || newModeValue == "FT2" || newModeValue == WsprMode ? newModeValue : "FT8";
                 // Found live (Codex release audit, 2026-08-19): `mode` used to be set right after
                 // calling DirectSetTier regardless of whether the engine ever confirmed the
                 // switch. Only commit Jimmy's own local FT8/FT4 state once the engine has
@@ -129,6 +129,7 @@ namespace WSJTX_Controller
                             "Transmit disabled -- the engine did not apply the requested tier. Verify the tier and re-enable transmit manually."));
                         return;
                     }
+                    string previousMode = mode;
                     mode = tier;
                     newMode = true;
                     // The resulting period is already known, authoritative, from this SAME
@@ -158,6 +159,7 @@ namespace WSJTX_Controller
                     EndContact(ContactEndReason.ContextReset);
                     ResetBandSession();
                     ShowStatus();
+                    OnOperatingModeApplied(previousMode, tier);   // WSPR window in or out (Protocols\WSPR)
                 });
             }
             return true;
@@ -334,7 +336,8 @@ namespace WSJTX_Controller
         // FT2 (2026-12-22): 3.75 s, Nexus's fixed FT2 period (modes::ModeKind::Ft2).
         public static double PeriodSecondsForMode(string mode) =>
             string.Equals(mode, "FT4", StringComparison.OrdinalIgnoreCase) ? 7.5
-            : string.Equals(mode, "FT2", StringComparison.OrdinalIgnoreCase) ? 3.75 : 15.0;
+            : string.Equals(mode, "FT2", StringComparison.OrdinalIgnoreCase) ? 3.75
+            : string.Equals(mode, "WSPR", StringComparison.OrdinalIgnoreCase) ? 120.0 : 15.0;
 
         // Fix, 2026-09-14 (Stage 7c timing audit): FT4's period (7.5s) does not divide evenly
         // into a 60-second minute the way FT8's 15s does, so parity needs four explicit windows

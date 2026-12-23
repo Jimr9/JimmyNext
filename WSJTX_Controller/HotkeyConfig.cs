@@ -30,6 +30,8 @@ namespace WSJTX_Controller
         ToggleMode,
         // 2026-09-26: traditional FT8 DXpedition Hound on/off (session only -- see WsjtxClient.ToggleHound).
         ToggleHound,
+        // 2026-12-22: a menu of every protocol (FT8, FT4, FT2, WSPR); Alt+M still cycles the FT modes.
+        ProtocolMenu,
         // Frequency Control
         AnnounceFreq,
         TxFreqUp,
@@ -131,6 +133,9 @@ namespace WSJTX_Controller
             // 2026-09-26: Ctrl+Shift+D ("DXpedition") -- free of every default here; NewerActions
             // below keeps an upgrading operator's existing binding of it.
             [HotkeyAction.ToggleHound]     = Keys.Control | Keys.Shift | Keys.D,
+            // 2026-12-22: Alt+Shift+M, beside Alt+M -- free of every default here; NewerActions
+            // keeps an upgrading operator's existing binding of it.
+            [HotkeyAction.ProtocolMenu]    = Keys.Alt | Keys.Shift | Keys.M,
             // Frequency Control -- accessible equivalents of dragging the waterfall markers.
             // No arrow keys (screen readers own those) and no F10 (menu bar / Shift+F10 context
             // menu). The F11/F12 family pairs with those two keys already being audio level
@@ -223,8 +228,9 @@ namespace WSJTX_Controller
             [HotkeyAction.PowerSwr]        = "Quick Power / SWR Check",
             [HotkeyAction.BandUp]          = "Band Up",
             [HotkeyAction.BandDown]        = "Band Down",
-            [HotkeyAction.ToggleMode]      = "Toggle Mode (FT8 / FT4)",
+            [HotkeyAction.ToggleMode]      = "Toggle Mode (FT8 / FT4 / FT2)",
             [HotkeyAction.ToggleHound]     = "Toggle Hound (FT8 DXpedition)",
+            [HotkeyAction.ProtocolMenu]    = "Protocol Menu (FT8, FT4, FT2, WSPR)",
             [HotkeyAction.AnnounceFreq]    = "Announce Rx / Tx Frequencies",
             [HotkeyAction.TxFreqUp]        = "Transmit Frequency Up",
             [HotkeyAction.TxFreqDown]      = "Transmit Frequency Down",
@@ -306,6 +312,8 @@ namespace WSJTX_Controller
             HotkeyAction.WorkWatchedStationNow,
             // 2026-09-26: has a default, but an upgrading operator's conflicting binding wins.
             HotkeyAction.ToggleHound,
+            // 2026-12-22: the same.
+            HotkeyAction.ProtocolMenu,
             // Ships with no default key (operator request, 2026-09-12) -- unassigned is expected,
             // not an error.
             HotkeyAction.SmartStartStatus,
@@ -358,6 +366,8 @@ namespace WSJTX_Controller
             HotkeyAction.PreparedStationReady,
             // 2026-11-12 -- same protection for Ctrl+Shift+E.
             HotkeyAction.TransmitOn,
+            // 2026-12-22 -- same protection for Alt+Shift+M.
+            HotkeyAction.ProtocolMenu,
         };
 
         // Populated by LoadFromIni: newer actions that were left unassigned because this

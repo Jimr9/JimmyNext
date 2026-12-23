@@ -1,0 +1,43 @@
+diff --git a/src/dxcc.rs b/src/dxcc.rs
+index a9ac0ea53..1f44ca7ca 100644
+--- a/src/dxcc.rs
++++ b/src/dxcc.rs
+@@ -469,6 +469,21 @@ fn is_operating_suffix(part: &str) -> bool {
+         part,
+         "P" | "M" | "A" | "R" | "QRP" | "QRPP" | "FD" | "FF" | "LH" | "LT" | "LGT"
+     ) || (part.len() == 1 && part.chars().all(|c| c.is_ascii_digit()))
++        || is_call_area_and_state(part)
++}
++
++/// A call area and a US state after the slash, as special-event stations sign (`W1AW/8OH`,
++/// `W1AW/5AR`): where the station is inside its own country, not a country prefix. Read as a
++/// prefix, `8OH` is Botswana and `5AR` Libya. (Jimmy Next patch, Nexus #742.)
++fn is_call_area_and_state(part: &str) -> bool {
++    const STATES: [&str; 51] = [
++        "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA",
++        "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
++        "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT",
++        "VA", "WA", "WV", "WI", "WY", "DC",
++    ];
++    let b = part.as_bytes();
++    b.len() == 3 && b[0].is_ascii_digit() && STATES.contains(&&part[1..])
+ }
+ 
+ /// `up` without the operating suffixes it ends in: `G3ABC/EA8/P` → `G3ABC/EA8`. Only off the end:
+@@ -941,6 +956,16 @@ pub fn dxcc_entity_names() -> Vec<&'static str> {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn call_area_and_state_after_the_slash_is_the_base_calls_country() {
++        let us = resolve("W1AW").unwrap().dxcc;
++        for c in ["W1AW/8OH", "W1AW/5AR", "W1AW/7AZ", "W1AW/4KY", "W1AW/4VA", "W1AW/2NJ", "W1AW/1MA"] {
++            assert_eq!(resolve(c).map(|i| i.dxcc), Some(us), "{c}");
++        }
++        // A real prefix after the slash still decides.
++        assert_ne!(resolve("W1AW/VP9").map(|i| i.dxcc), Some(us));
++    }
++
+     use super::*;
+ 
+     /// A `COUNTRY` text names the current entity whose name it is, case and spacing aside — a WAE

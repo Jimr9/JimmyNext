@@ -147,5 +147,9 @@ namespace WSJTX_Controller
         // "K1ABC, call 2 of 10". Published only when Options > Transmit "Announce each call,
         // Smart Mode off" is ticked.
         ManualCallAttempt,
+
+        // WSPR (2026-12-22): a beacon heard for the first time on this band this session, in the
+        // WSPR window ("WSPR heard K1ABC, 1200 miles, minus 18"). Never for a repeat.
+        WsprHeard,
     }
 }

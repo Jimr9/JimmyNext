@@ -573,6 +573,9 @@ namespace WSJTX_Controller
         // Output to other programs: the engine's own account, as JSON, or null when it does not answer.
         internal static string WsjtxOutStatus() => SendCommand("WSJTX_OUT_STATUS", 3000);
 
+        // WSPR window "Heard me" (2026-12-22): EngineHost asks wspr.live, up to 20 seconds.
+        internal static string WsprHeardMe() => SendCommand("WSPR_HEARD_ME", 25000);
+
         // The calendar as EngineHost last read it (refreshed there every 15 minutes); refreshNow
         // reads the feed first (the Refresh Calendar button), which can take up to 20 seconds.
         public DxpeditionsResult GetDxpeditions(out string error) => GetJson<DxpeditionsResult>("DXPEDITIONS", out error);

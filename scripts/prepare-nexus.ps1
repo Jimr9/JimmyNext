@@ -169,6 +169,7 @@ $PatchTargets = @{
     "modes-v127-jtdx.patch"                      = "crates\modes"
     "tempo-app-v127-decoder.patch"               = "crates\tempo-app"
     "tempo-audio-v127-cat.patch"                 = "crates\tempo-audio"
+    "propagation-dxcc-state-suffix.patch"        = "crates\propagation"
 }
 
 # patch.exe writes "checking file ..." to stdout but any warning/failure detail to stderr;

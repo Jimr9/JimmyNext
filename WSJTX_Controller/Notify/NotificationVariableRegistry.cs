@@ -186,6 +186,13 @@ namespace WSJTX_Controller
             {
                 new NotificationVariable("Level", "NOAA's radiation storm level, e.g. \"S1\"."),
             },
+            [NotificationEventType.WsprHeard] = new List<NotificationVariable>
+            {
+                new NotificationVariable("Call", "The beacon's callsign."),
+                new NotificationVariable("Distance", "How far away, e.g. \"1200 miles\" or \"distance unknown\"."),
+                new NotificationVariable("Snr", "Its signal report in dB, e.g. \"-18\"."),
+                new NotificationVariable("Band", "The band, e.g. \"20m\"."),
+            },
             [NotificationEventType.AutoTxResume] = new List<NotificationVariable>
             {
                 new NotificationVariable("Callsign", "The station Jimmy has automatically resumed working."),

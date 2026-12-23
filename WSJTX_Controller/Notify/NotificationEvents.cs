@@ -762,6 +762,28 @@ namespace WSJTX_Controller
         public IReadOnlyDictionary<string, string> ToTokens() => _tokens;
     }
 
+    // WSPR (2026-12-22): WsjtxClient.Wspr publishes it once per new station per band.
+    public sealed class WsprHeardEvent : INotificationEvent
+    {
+        private readonly Dictionary<string, string> _tokens;
+
+        public WsprHeardEvent(string call, string distance, int snr, string band)
+        {
+            DedupKey = "wspr:" + call + "|" + band;
+            _tokens = new Dictionary<string, string>
+            {
+                ["Call"] = call ?? "",
+                ["Distance"] = distance ?? "",
+                ["Snr"] = snr.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["Band"] = band ?? "",
+            };
+        }
+
+        public NotificationEventType EventType => NotificationEventType.WsprHeard;
+        public string DedupKey { get; }
+        public IReadOnlyDictionary<string, string> ToTokens() => _tokens;
+    }
+
     public sealed class ClockOutOfSyncEvent : INotificationEvent
     {
         public double OffsetSeconds { get; }
