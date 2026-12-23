@@ -342,6 +342,14 @@ namespace WSJTX_Controller
                 Priority = NotificationPriority.Normal,
                 Template = "WSPR heard {Call}, {Distance}, {Snr}.",
             },
+            // The chat window (2026-12-23): received text as it is read out, never joined with
+            // anything older or repeated.
+            [NotificationEventType.ChatText] = new NotificationPolicy
+            {
+                Enabled = true,
+                Priority = NotificationPriority.Normal,
+                Template = "{Text}",
+            },
 
             [NotificationEventType.AutoTxResume] = new NotificationPolicy
             {
@@ -623,6 +631,7 @@ namespace WSJTX_Controller
             [NotificationEventType.SpaceWeatherFlare] = "Solar flare",
             [NotificationEventType.SpaceWeatherProtons] = "Solar proton event",
             [NotificationEventType.WsprHeard] = "WSPR station heard",
+            [NotificationEventType.ChatText] = "Chat text received",
             [NotificationEventType.StationWatchStarted] = "Station Watch started",
             [NotificationEventType.StationWatchStopped] = "Station Watch stopped",
             [NotificationEventType.StationWatchActivity] = "Station Watch target activity",

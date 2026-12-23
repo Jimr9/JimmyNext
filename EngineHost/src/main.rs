@@ -327,6 +327,7 @@ mod log_tools;
 mod lotw_batch;
 mod lotw_users;
 mod osn_host;
+mod chat_host;
 mod station_antenna;
 mod wsjtx_out;
 
@@ -1631,7 +1632,10 @@ fn handle_control_connection(
     };
     let line = line.trim();
 
-        if line == "LIST_DEVICES" || line == "LIST_OUTPUT_DEVICES" {
+        if let Some(reply) = chat_host::handle(line, &engine) {
+            // Jimmy's chat window (2026-12-23): RTTY, PSK31, JTTY, JS8 and CW -- see chat_host.rs.
+            let _ = writeln!(stream, "{reply}");
+        } else if line == "LIST_DEVICES" || line == "LIST_OUTPUT_DEVICES" {
             let (inputs, outputs) = tempo_audio::device::available_devices();
             let devices = if line == "LIST_DEVICES" { inputs } else { outputs };
             for dev in devices {
@@ -3836,6 +3840,12 @@ fn main() {
             }
         });
     }
+    // The chat window's receive threads (2026-12-23), as the Nexus desktop starts them at
+    // launch (src-tauri lib.rs, the `radio` block): receive only, each idle until its decoder
+    // is armed by CHAT_ENTER. JS8 and CW decode inside the radio loop itself.
+    tempo_audio::rttyrx::spawn_rtty_rx(engine.clone());
+    tempo_audio::pskrx::spawn_psk_rx(engine.clone());
+    tempo_audio::jttyrx::spawn_jtty_rx(engine.clone());
     RADIO_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
     let radio_handle = std::thread::spawn(move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_radio(engine, cfg)))

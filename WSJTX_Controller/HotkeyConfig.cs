@@ -230,7 +230,7 @@ namespace WSJTX_Controller
             [HotkeyAction.BandDown]        = "Band Down",
             [HotkeyAction.ToggleMode]      = "Toggle Mode (FT8 / FT4 / FT2)",
             [HotkeyAction.ToggleHound]     = "Toggle Hound (FT8 DXpedition)",
-            [HotkeyAction.ProtocolMenu]    = "Protocol Menu (FT8, FT4, FT2, WSPR)",
+            [HotkeyAction.ProtocolMenu]    = "Protocol Menu (FT, WSPR and chat modes)",
             [HotkeyAction.AnnounceFreq]    = "Announce Rx / Tx Frequencies",
             [HotkeyAction.TxFreqUp]        = "Transmit Frequency Up",
             [HotkeyAction.TxFreqDown]      = "Transmit Frequency Down",

@@ -1,0 +1,391 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Text.Json;
+
+namespace WSJTX_Controller
+{
+    // The chat window (2026-12-23): RTTY, PSK31, JTTY, JS8 and CW. Like WSPR it is its own
+    // operating window and one protocol runs at a time; the FT station list, Smart Mode and
+    // calling never see chat text. Entering a chat mode puts Nexus in that mode's section (or
+    // JS8's tier) and arms its decoder (EngineHost chat_host.rs, CHAT_ENTER); leaving goes back to
+    // the FT mode, and the dial, it came from. Nothing transmits until the operator sends.
+    public partial class WsjtxClient
+    {
+        internal bool InChat => ChatModes.IsChat(mode);
+        internal ChatMode CurrentChatMode => ChatModes.ByLabel(mode);
+
+        private string _chatReturnMode = "FT8";
+        private ulong _chatReturnDialHz;
+        private int? _chatReturnBandIdx;
+        private bool _chatReturnPending;
+        private bool _chatEnterInFlight;
+        private ChatWindow _chatWindow;
+        private System.Windows.Forms.Timer _chatPollTimer;
+        private bool _chatPollInFlight;
+        private ChatReader _chatReader;
+        private bool _chatFocusHooked;
+        private long _chatJttyLastId = -1;
+
+        // What the window shows, kept here so it survives the window being closed and reopened
+        // in the same session (each mode its own).
+        private readonly Dictionary<string, StringBuilder> _chatTranscripts = new Dictionary<string, StringBuilder>();
+        internal string ChatTranscript => CurrentChatMode is ChatMode m && _chatTranscripts.TryGetValue(m.Key, out var sb) ? sb.ToString() : "";
+        internal List<string> ChatHeard { get; private set; } = new List<string>();
+        internal bool ChatSending { get; private set; }
+        internal string ChatSendingText { get; private set; } = "";
+        internal string ChatError { get; private set; }
+        internal int ChatWpm { get; private set; }
+        internal string ChatLastCall { get; private set; }
+
+        private string ReadSetting(string key) => ctrl?.SettingsIni?.Read(key);
+
+        internal ChatReading ChatReadingFor(ChatMode m) => ChatModes.Reading(m, ReadSetting);
+
+        // The protocol menu and the chat window come here.
+        internal void EnterChat(ChatMode m)
+        {
+            if (m == null) return;
+            if (CurrentChatMode == m) { ShowChatWindow(); return; }
+            if (_chatEnterInFlight) return;
+            if (!_directConnected)
+            {
+                Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, $"{m.Label} is not available", "the engine is not connected"));
+                return;
+            }
+            if (!InChat)
+            {
+                // Remember where FT was, coming from FT or from WSPR (which has its own memory).
+                _chatReturnMode = InWspr ? _wsprReturnMode : (supportedModes.Contains(mode) ? mode : "FT8");
+                _chatReturnDialHz = InWspr ? _wsprReturnDialHz : dialFrequency;
+                _chatReturnBandIdx = InWspr ? _wsprReturnBandIdx : bandIdx;
+            }
+            if (transmitting || txEnabled) HaltTx();
+            if (InWspr) _wsprTxOn = false;
+            StopChatPoll();
+            EnqueueDirectCommand($"CHAT_SET {ChatModes.SettingsJson(ReadSetting)}", resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");
+            });
+            string wire = m == ChatModes.Psk && ChatModes.Pick(ReadSetting, ChatModes.PskModeKey, ChatModes.PskModes, 0) == "QPSK31" ? "qpsk" : m.Key;
+            _chatEnterInFlight = true;
+            EnqueueDirectCommand($"CHAT_ENTER {wire}", resp =>
+            {
+                _chatEnterInFlight = false;
+                if (resp == null || !resp.StartsWith("OK"))
+                {
+                    DebugOutput($"{Time()} [CHAT] CHAT_ENTER {wire}: {(resp ?? "<no response>")}");
+                    Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, $"{m.Label} could not start",
+                        resp != null && resp.StartsWith("ERR ") ? resp.Substring(4) : "the engine did not confirm"));
+                    if (InChat) StartChatPoll();   // still in the mode we were in
+                    return;
+                }
+                string previousMode = mode;
+                mode = m.Label;
+                newMode = true;
+                trPeriod = null;
+                ClearCalls();
+                EndContact(ContactEndReason.ContextReset);
+                ResetBandSession();
+                ShowStatus();
+                OnOperatingModeApplied(previousMode, mode);
+            });
+        }
+
+        // toMode null: back to the FT mode and dial the chat window was entered from.
+        internal void LeaveChat(string toMode = null)
+        {
+            if (!InChat) return;
+            string target = string.IsNullOrEmpty(toMode) ? _chatReturnMode : toMode;
+            if (target != WsprMode && !supportedModes.Contains(target)) target = "FT8";
+            _chatReturnPending = target == _chatReturnMode;
+            if (target == WsprMode) { EnterWspr(); return; }
+            SetOperatingMode(target);   // sends CHAT_LEAVE first (ChatLeaveBeforeTierChange)
+        }
+
+        // SetOperatingMode calls this before it switches the engine's tier away from a chat mode:
+        // the engine leaves the chat section, its decoders and any sending, then the tier follows.
+        private void ChatLeaveBeforeTierChange()
+        {
+            StopChatPoll();
+            EnqueueDirectCommand("CHAT_LEAVE", resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_LEAVE: {(resp ?? "<no response>")}");
+            });
+        }
+
+        // Called from OnOperatingModeApplied (WSPR's) for every confirmed mode change.
+        private void OnChatModeApplied(string previousMode, string newMode)
+        {
+            var now = ChatModes.ByLabel(newMode);
+            if (now != null)
+            {
+                _chatReader = new ChatReader(ChatReadingFor(now));
+                ChatHeard = new List<string>();
+                ChatSending = false;
+                ChatError = null;
+                ChatLastCall = null;
+                if (!_chatTranscripts.ContainsKey(now.Key)) _chatTranscripts[now.Key] = new StringBuilder();
+                // The operator's own dial for this band, where Options > Chat Frequencies has one
+                // that differs from where the engine put the radio.
+                if (now.HasFrequencyList && bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
+                    && Math.Abs((long)dialFrequency - hz) > 500)
+                    RetuneBand(b, (uint)hz, "ChatEnter", ChatSideband(now));
+                ShowChatWindow();
+                StartChatPoll();
+            }
+            else if (ChatModes.IsChat(previousMode))
+            {
+                StopChatPoll();
+                CloseChatWindowQuietly();
+                if (_chatReturnPending && newMode == _chatReturnMode && bandIdx is int b
+                    && b == _chatReturnBandIdx && _chatReturnDialHz > 0
+                    && bandToFreq(b) is int homeKHz && (ulong)homeKHz * 1000UL != _chatReturnDialHz)
+                    RetuneBand(b, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband(b));
+                _chatReturnPending = false;
+            }
+        }
+
+        // The rig mode the engine is told with a chat dial; the section decides the rest
+        // (Nexus's rig_mode: RTTY LSB, the keyboard modes USB, CW by its band rule).
+        internal static string ChatSideband(ChatMode m) => m == ChatModes.Rtty ? "LSB" : "USB";
+
+        private void StartChatPoll()
+        {
+            if (_chatPollTimer == null)
+            {
+                _chatPollTimer = new System.Windows.Forms.Timer { Interval = 500 };
+                _chatPollTimer.Tick += (s, e) => ChatPollTick();
+            }
+            _chatPollTimer.Start();
+        }
+
+        private void StopChatPoll() => _chatPollTimer?.Stop();
+
+        private void ChatPollTick()
+        {
+            if (!InChat) { StopChatPoll(); return; }
+            // A partial word or line that has waited long enough is said now.
+            if (_chatReader?.FlushIfIdle(DateTime.UtcNow) is string idle) SpeakChat(idle);
+            if (_chatPollInFlight) return;
+            _chatPollInFlight = true;
+            EnqueueDirectCommand("CHAT_STATE", resp =>
+            {
+                _chatPollInFlight = false;
+                if (resp == null || !resp.StartsWith("{") || !InChat) return;
+                try { ApplyChatState(resp); }
+                catch (Exception ex) { DebugOutput($"{Time()} [CHAT] state unreadable: {ex.Message}"); }
+            });
+        }
+
+        private void ApplyChatState(string json)
+        {
+            var m = CurrentChatMode;
+            if (m == null) return;
+            using (var doc = JsonDocument.Parse(json))
+            {
+                var r = doc.RootElement;
+                if (r.TryGetProperty("mode", out var md) && md.GetString() is string wire && wire != m.Key && !(m == ChatModes.Psk && wire == "qpsk"))
+                    return;   // an answer from before a mode change
+                bool wasSending = ChatSending;
+                ChatSending = r.TryGetProperty("sending", out var sd) && sd.ValueKind == JsonValueKind.True;
+                ChatSendingText = r.TryGetProperty("txText", out var tt) && tt.ValueKind == JsonValueKind.String ? tt.GetString() : "";
+                string err = r.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String ? er.GetString() : null;
+                if (!string.IsNullOrEmpty(err) && err != ChatError) DebugOutput($"{Time()} [CHAT] {m.Label}: {err}");
+                ChatError = err;
+                ChatWpm = r.TryGetProperty("wpm", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetInt32() : 0;
+                var heard = new List<string>();
+                if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
+                    foreach (var h in hl.EnumerateArray())
+                    {
+                        string call = h.TryGetProperty("call", out var c) ? c.GetString() : null;
+                        if (string.IsNullOrEmpty(call)) continue;
+                        int? snr = h.TryGetProperty("snr", out var sn) && sn.ValueKind == JsonValueKind.Number ? (int?)sn.GetInt32() : null;
+                        heard.Add(snr.HasValue ? $"{call}, {snr.Value}" : call);
+                    }
+                ChatHeard = heard;
+                var transcript = _chatTranscripts[m.Key];
+                bool added = false;
+                if (r.TryGetProperty("new", out var nl) && nl.ValueKind == JsonValueKind.Array)
+                    foreach (var n in nl.EnumerateArray())
+                    {
+                        string text = n.TryGetProperty("text", out var t) ? t.GetString() : null;
+                        if (string.IsNullOrEmpty(text)) continue;
+                        string from = n.TryGetProperty("from", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : "";
+                        added = true;
+                        if (m == ChatModes.Js8)
+                        {
+                            // JS8 comes as whole messages: one line each in the window.
+                            string line = string.IsNullOrEmpty(from) || text.StartsWith(from) ? text : $"{from}: {text}";
+                            if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
+                            transcript.Append(line.TrimEnd()).Append("\r\n");
+                            SpeakChat(_chatReader.Add(text + "\n", DateTime.UtcNow));
+                            if (!string.IsNullOrEmpty(from)) ChatLastCall = from;
+                        }
+                        else
+                        {
+                            // JTTY's messages grow as they are heard: a new message starts a new line.
+                            long id = n.TryGetProperty("id", out var idv) && idv.ValueKind == JsonValueKind.Number ? idv.GetInt64() : -1;
+                            if (m == ChatModes.Jtty && id != _chatJttyLastId)
+                            {
+                                if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
+                                _chatJttyLastId = id;
+                            }
+                            transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+                            SpeakChat(_chatReader.Add(text, DateTime.UtcNow));
+                        }
+                        if (ChatModes.LastCall(text, myCall) is string lc) ChatLastCall = lc;
+                    }
+                // The window keeps the last 20,000 characters.
+                if (transcript.Length > 24000) transcript.Remove(0, transcript.Length - 20000);
+                if (added) _chatWindow?.RefreshTranscript();
+                if (added || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
+            }
+        }
+
+        private void SpeakChat(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            Notify?.Publish(new ChatTextEvent(text, CurrentChatMode?.Label ?? ""));
+        }
+
+        // The window's Send (Enter in the compose box). Null on success, else why not.
+        internal void ChatSend(string text, Action<string> done)
+        {
+            if (!InChat) { done?.Invoke("No chat mode is on."); return; }
+            if (string.IsNullOrWhiteSpace(text)) { done?.Invoke(null); return; }
+            string one = text.Replace("\r\n", " ").Replace("\n", " ");
+            EnqueueDirectCommand($"CHAT_SEND {one}", resp =>
+            {
+                if (resp != null && resp.StartsWith("OK"))
+                {
+                    DebugOutput($"{Time()} [CHAT] {CurrentChatMode?.Label} sent: {one}");
+                    done?.Invoke(null);
+                }
+                else
+                {
+                    string why = resp == null ? "the engine did not answer" : resp.StartsWith("ERR ") ? resp.Substring(4) : resp;
+                    DebugOutput($"{Time()} [CHAT] {CurrentChatMode?.Label} send refused: {why}");
+                    done?.Invoke(why);
+                }
+            }, isTxArm: true);
+        }
+
+        // Escape in the chat window: stop sending now (Nexus's Stop TX).
+        internal void ChatStop()
+        {
+            if (!InChat) return;
+            EnqueueDirectCommand("CHAT_STOP", resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_STOP: {(resp ?? "<no response>")}");
+            }, isPriority: true);
+        }
+
+        internal void ChatClear()
+        {
+            if (!(CurrentChatMode is ChatMode m)) return;
+            _chatTranscripts[m.Key].Clear();
+            _chatReader?.Clear();
+            EnqueueDirectCommand("CHAT_CLEAR", null);
+            _chatWindow?.RefreshTranscript();
+        }
+
+        // The window's Audio tone box: puts the decoder (and the transmit tone) on that tone.
+        internal void ChatNet(int hz, Action<string> done)
+        {
+            EnqueueDirectCommand($"CHAT_NET {hz}", resp =>
+                done?.Invoke(resp != null && resp.StartsWith("OK") ? null : resp == null ? "the engine did not answer" : resp.StartsWith("ERR ") ? resp.Substring(4) : resp));
+        }
+
+        // Options OK, or the window's own quick settings: the engine gets them at once.
+        internal void ApplyChatSettings()
+        {
+            if (_chatReader != null && CurrentChatMode is ChatMode m) _chatReader.Reading = ChatReadingFor(m);
+            if (_directConnected) EnqueueDirectCommand($"CHAT_SET {ChatModes.SettingsJson(ReadSetting)}", resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");
+            });
+            _chatWindow?.RefreshStatus();
+        }
+
+        internal void SetChatReading(ChatReading reading)
+        {
+            if (!(CurrentChatMode is ChatMode m) || ctrl?.SettingsIni == null) return;
+            ctrl.SettingsIni.Write(ChatModes.ReadingKey(m), ((int)reading).ToString());
+            if (_chatReader != null) _chatReader.Reading = reading;
+        }
+
+        // "Go to frequency": any frequency the radio's band list knows.
+        internal string ChatGoTo(string text)
+        {
+            if (!(CurrentChatMode is ChatMode m)) return "No chat mode is on.";
+            long? hz = ChatModes.ParseFrequency(text);
+            if (hz == null) return "Type a frequency such as 14.083 or 14083.";
+            int? b = FreqToBandIdx(hz.Value / 1e6);
+            if (b == null) return $"{ChatModes.MHzText(hz.Value)} is not on a band Jimmy Next knows.";
+            RetuneBand((int)b, (uint)hz.Value, "ChatGoTo", ChatSideband(m));
+            return null;
+        }
+
+        internal string ChatStatusText()
+        {
+            var m = CurrentChatMode;
+            if (m == null) return "";
+            string band = CurrentBandStr ?? "band unknown";
+            string mhz = dialFrequency > 0 ? $"{ChatModes.MHzText((long)dialFrequency)} MHz" : "";
+            string what = ChatSending ? "sending" : "receiving";
+            string wpm = m == ChatModes.Cw && ChatWpm > 0 ? $", heard at {ChatWpm} words per minute" : "";
+            string err = string.IsNullOrEmpty(ChatError) ? "" : $" {ChatError}";
+            return $"{m.Label}, {band}{(mhz.Length > 0 ? ", " + mhz : "")}, {what}{wpm}.{err}";
+        }
+
+        internal void ChatSpellLastCall()
+        {
+            string call = ChatLastCall;
+            Notify?.Publish(new ChatTextEvent(string.IsNullOrEmpty(call) ? "No call heard yet." : ChatModes.Spell(call), CurrentChatMode?.Label ?? ""));
+        }
+
+        private void ShowChatWindow()
+        {
+            if (!_chatFocusHooked && ctrl != null)
+            {
+                _chatFocusHooked = true;
+                ctrl.Activated += (s, e) =>
+                {
+                    var w = _chatWindow;
+                    if (InChat && w != null && !w.IsDisposed && w.Visible)
+                        ctrl.BeginInvoke(new Action(() => { if (InChat && !w.IsDisposed) w.Activate(); }));
+                };
+            }
+            if (_chatWindow == null || _chatWindow.IsDisposed)
+            {
+                _chatWindow = new ChatWindow(this);
+                _chatWindow.Show(ctrl);
+            }
+            else
+            {
+                _chatWindow.ModeChanged();
+                if (_chatWindow.WindowState == System.Windows.Forms.FormWindowState.Minimized)
+                    _chatWindow.WindowState = System.Windows.Forms.FormWindowState.Normal;
+                _chatWindow.Activate();
+            }
+            _chatWindow.RefreshAll();
+        }
+
+        private void CloseChatWindowQuietly()
+        {
+            if (_chatWindow == null || _chatWindow.IsDisposed) { _chatWindow = null; return; }
+            var w = _chatWindow;
+            _chatWindow = null;
+            w.CloseWithoutLeaving();
+        }
+
+        internal void ChatWindowClosedByUser()
+        {
+            _chatWindow = null;
+            LeaveChat();
+        }
+
+        internal bool ChatSelectBand(int idx) => SelectBand(idx);
+    }
+}

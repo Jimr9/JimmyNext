@@ -94,6 +94,9 @@ namespace WSJTX_Controller
                 // read wait whenever the engine host is slow, starting, or hung. Now runs on a
                 // background Task; only the (already-computed) state update/notification is
                 // marshaled back via BeginInvoke, same pattern as RetuneBand/ToggleTuningProcess.
+                // Leaving the chat window (Protocols\Chat): the engine leaves the chat section
+                // first, then the tier follows, in order on the same command queue.
+                if (InChat && !ChatModes.IsChat(newModeValue)) ChatLeaveBeforeTierChange();
                 _tierChangeRequestInFlight = true;
                 // Codex Audit 02 follow-up, 2026-08-21: DirectSetTier now routes through the
                 // ordered dispatcher (WsjtxClient.Direct.cs's own class comment) instead of this

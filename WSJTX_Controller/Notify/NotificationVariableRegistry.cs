@@ -193,6 +193,11 @@ namespace WSJTX_Controller
                 new NotificationVariable("Snr", "Its signal report in dB, e.g. \"-18\"."),
                 new NotificationVariable("Band", "The band, e.g. \"20m\"."),
             },
+            [NotificationEventType.ChatText] = new List<NotificationVariable>
+            {
+                new NotificationVariable("Text", "The received text, as the reading choice says it."),
+                new NotificationVariable("Mode", "The chat mode, e.g. \"RTTY\"."),
+            },
             [NotificationEventType.AutoTxResume] = new List<NotificationVariable>
             {
                 new NotificationVariable("Callsign", "The station Jimmy has automatically resumed working."),

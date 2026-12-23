@@ -51,9 +51,10 @@ namespace WSJTX_Controller
                 Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "WSPR is not available", "the engine is not connected"));
                 return;
             }
-            _wsprReturnMode = supportedModes.Contains(mode) ? mode : "FT8";
-            _wsprReturnDialHz = dialFrequency;
-            _wsprReturnBandIdx = bandIdx;
+            // From the chat window, back to where FT was before it.
+            _wsprReturnMode = InChat ? _chatReturnMode : supportedModes.Contains(mode) ? mode : "FT8";
+            _wsprReturnDialHz = InChat ? _chatReturnDialHz : dialFrequency;
+            _wsprReturnBandIdx = InChat ? _chatReturnBandIdx : bandIdx;
             _wsprTxOn = false;
             DirectSetBeacon(WsprTxPercent, WsprPowerDbm);
             SetOperatingMode(WsprMode);
@@ -73,6 +74,7 @@ namespace WSJTX_Controller
         // Called by SetOperatingMode once the engine has confirmed a mode change.
         private void OnOperatingModeApplied(string previousMode, string newMode)
         {
+            OnChatModeApplied(previousMode, newMode);   // the chat window in or out (Protocols\Chat)
             if (newMode == WsprMode && previousMode != WsprMode)
             {
                 // Coming back to WSPR in the same session picks up where it left off: the Heard

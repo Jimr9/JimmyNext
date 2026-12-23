@@ -59,6 +59,9 @@ namespace WSJTX_Controller
             // FT Frequencies rows. Whole kHz here only answers "does this band have one"; the
             // retune itself uses WsprBandPlan.DialHz (RetuneBand below).
             if (mode == "WSPR") return WsprBandPlan.DialKHz(i);
+            // The chat window (2026-12-23): each chat mode's own list (Options > Chat Frequencies).
+            if (ChatModes.ByLabel(mode) is ChatMode chat)
+                return ChatModes.DialHz(chat, i, ReadSetting) is long chatHz ? (int?)(chatHz / 1000) : null;
 
             // Options > Frequencies: the first (lowest) entry for the current mode in this
             // band's list is its primary/canonical frequency -- empty (operator never
@@ -207,11 +210,13 @@ namespace WSJTX_Controller
         // BandDown/SelectBand (the only callers of THIS overload) go through here.
         private void RetuneBand(int targetIdx, string caller, string detail = null) =>
             RetuneBand(targetIdx,
-                mode == "WSPR" ? (uint)(WsprBandPlan.DialHz(targetIdx) ?? 0) : (uint)(bandToFreq(targetIdx) * 1000),
-                caller, mode == "WSPR" ? "USB" : bandToSideband(targetIdx), detail);
+                mode == "WSPR" ? (uint)(WsprBandPlan.DialHz(targetIdx) ?? 0)
+                : ChatModes.ByLabel(mode) is ChatMode chat ? (uint)(ChatModes.DialHz(chat, targetIdx, ReadSetting) ?? 0)
+                : (uint)(bandToFreq(targetIdx) * 1000),
+                caller, mode == "WSPR" ? "USB" : ChatModes.ByLabel(mode) is ChatMode c2 ? ChatSideband(c2) : bandToSideband(targetIdx), detail);
 
         // A mode with a dial for each band: the FT modes (freqsDict) and WSPR (WsprBandPlan).
-        private bool HasBandTable(string m) => m != null && (freqsDict.ContainsKey(m) || m == "WSPR");
+        private bool HasBandTable(string m) => m != null && (freqsDict.ContainsKey(m) || m == "WSPR" || ChatModes.IsChat(m));
 
         // SelectFrequency's own entry point: an explicit target frequency, not necessarily the
         // band's primary/first entry bandToFreq(targetIdx) would resolve to.

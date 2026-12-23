@@ -22,7 +22,8 @@ namespace WSJTX_Controller
                 var item = new ToolStripMenuItem(m) { Checked = current == m, AccessibleName = m };
                 item.Click += (s, e) =>
                 {
-                    if (client.InWspr) client.LeaveWspr(target);
+                    if (client.InChat) client.LeaveChat(target);
+                    else if (client.InWspr) client.LeaveWspr(target);
                     else if (client.CurrentMode != target) client.SetOperatingMode(target);
                 };
                 menu.Items.Add(item);
@@ -30,6 +31,14 @@ namespace WSJTX_Controller
             var wspr = new ToolStripMenuItem("WSPR") { Checked = client.InWspr, AccessibleName = "WSPR" };
             wspr.Click += (s, e) => client.EnterWspr();
             menu.Items.Add(wspr);
+            // The chat window's modes (Protocols\Chat, 2026-12-23).
+            foreach (var cm in ChatModes.All)
+            {
+                var chosen = cm;
+                var chat = new ToolStripMenuItem(cm.Label) { Checked = client.CurrentChatMode == cm, AccessibleName = cm.Label };
+                chat.Click += (s, e) => client.EnterChat(chosen);
+                menu.Items.Add(chat);
+            }
             menu.Closed += (s, e) => owner.BeginInvoke(new Action(menu.Dispose));
             var at = new Point(Math.Max(0, owner.ClientSize.Width / 2 - 60), Math.Max(0, owner.ClientSize.Height / 3));
             menu.Show(owner, at);

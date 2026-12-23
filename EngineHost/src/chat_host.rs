@@ -1,0 +1,480 @@
+//! Jimmy Next's chat window (2026-12-23): RTTY, PSK31/QPSK31, JTTY, JS8 and CW, each run by
+//! Nexus's own engine code exactly as the Nexus desktop runs it (src-tauri/src/lib.rs at
+//! v1.26.4: rtty_*, psk_*, jtty_*, js8_*, send_cw/stop_cw). This module only carries the calls
+//! over the control port, and keeps one thing Nexus's screens do not need: a cursor of what Jimmy
+//! has already been given, so each CHAT_STATE returns only the text that is new since the last.
+//!
+//! Commands (one line each, answered on the same connection):
+//!   CHAT_ENTER rtty|psk|qpsk|jtty|js8|cw  -- enters Nexus's section for it (RTTY, Keyboard with
+//!                                           PSK or JTTY as its modem, CW) or JS8's tier, and arms
+//!                                           the decoder. "OK <mode>" or "ERR <message>".
+//!   CHAT_LEAVE                            -- stops any sending, disarms every chat decoder, and
+//!                                           goes back to the Digital section. Jimmy then sends
+//!                                           SET_TIER for the FT mode it came from. "OK".
+//!   CHAT_STATE                            -- JSON: {mode, sending, txText, error, wpm, new:[{from,
+//!                                           text, freqHz, snr}], heard:[{call, band, snr}]}.
+//!                                           `new` holds only what arrived since the last call.
+//!   CHAT_SEND <text>                      -- an operator send (Enter in the compose box). TX is
+//!                                           turned on first if it is off: Enter is the act.
+//!                                           "OK" or "ERR <why it was refused>".
+//!   CHAT_STOP                             -- Nexus's Stop TX (halt_tx), which ends every keyer's
+//!                                           sending at once and turns TX off. "OK".
+//!   CHAT_CLEAR                            -- empties the mode's transcript. "OK".
+//!   CHAT_NET <hz>                         -- puts the decoder on an audio tone: RTTY/PSK netting,
+//!                                           JTTY's Rx frequency, CW's pitch. "OK" or "ERR".
+//!   CHAT_SET <json>                       -- the Options settings: {rttyBaud, rttyShift, pskMode,
+//!                                           js8Speed, cwWpm, cwPitch, cwKeyer, jttyStyle}, any
+//!                                           subset. "OK" or "ERR <message>".
+//!   CHAT_BANDPLAN rtty|psk|jtty|js8       -- Nexus's frequency list: "OK 20m=14.080000;...".
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use tempo_app::engine::Engine;
+use tempo_app::settings::{CwKeyerBackend, JttyMessageStyle};
+
+/// What Jimmy has already been given, for the mode it is in.
+#[derive(Default)]
+struct Cursor {
+    mode: String,
+    /// RTTY: the transcript's (char, ours) pairs last seen. PSK and CW: ours is always false.
+    stream: Vec<(char, bool)>,
+    /// JTTY: how much of each message's text has been given, by the decoder's message id.
+    jtty: HashMap<i64, usize>,
+    /// JS8: the rows already given.
+    js8: HashSet<(u64, i64, String)>,
+}
+
+fn cursor() -> &'static Mutex<Cursor> {
+    static C: OnceLock<Mutex<Cursor>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Cursor::default()))
+}
+
+/// Where in `now` the new part starts, given what `prev` was. The engine keeps a capped
+/// transcript (4000 characters) trimmed from the front, so the old text may have lost its start:
+/// the first suffix of `prev` that `now` begins with is the overlap. No overlap (a Clear, or more
+/// arrived than the cap) means all of `now` is new.
+pub fn new_from<T: PartialEq>(prev: &[T], now: &[T]) -> usize {
+    if prev.is_empty() {
+        return 0;
+    }
+    for k in 0..prev.len() {
+        let tail = &prev[k..];
+        if now.len() >= tail.len() && &now[..tail.len()] == tail {
+            return tail.len();
+        }
+    }
+    0
+}
+
+/// The mode names Jimmy uses, and the section entry each one is in Nexus.
+fn section_for(mode: &str) -> Option<&'static str> {
+    match mode {
+        "rtty" => Some("rtty"),
+        "psk" | "qpsk" => Some("keyboard"),
+        "jtty" => Some("jtty"),
+        "cw" => Some("cw"),
+        "js8" => Some("digital"),
+        _ => None,
+    }
+}
+
+fn lock(engine: &Arc<Mutex<Engine>>) -> std::sync::MutexGuard<'_, Engine> {
+    engine.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn disarm_all(eng: &mut Engine) {
+    eng.set_rtty_armed(false);
+    eng.set_psk_armed(false);
+    eng.set_jtty_armed(false);
+}
+
+/// Handles a CHAT_ line, or returns None for anything else.
+pub fn handle(line: &str, engine: &Arc<Mutex<Engine>>) -> Option<String> {
+    if let Some(m) = line.strip_prefix("CHAT_ENTER ") {
+        return Some(enter(m.trim(), engine));
+    }
+    if line == "CHAT_LEAVE" {
+        let mut eng = lock(engine);
+        eng.halt_tx();
+        disarm_all(&mut eng);
+        eng.set_operating_mode_with_arming("digital", true, false);
+        *cursor().lock().unwrap_or_else(|e| e.into_inner()) = Cursor::default();
+        return Some("OK".into());
+    }
+    if line == "CHAT_STATE" {
+        return Some(state(engine).to_string());
+    }
+    if let Some(text) = line.strip_prefix("CHAT_SEND ") {
+        return Some(match send(text, engine) {
+            Ok(()) => "OK".into(),
+            Err(e) => format!("ERR {}", e.replace('\n', " ")),
+        });
+    }
+    if line == "CHAT_STOP" {
+        lock(engine).halt_tx();
+        return Some("OK".into());
+    }
+    if line == "CHAT_CLEAR" {
+        let mode = cursor().lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
+        let mut eng = lock(engine);
+        match mode.as_str() {
+            "rtty" => eng.rtty_clear(),
+            "psk" | "qpsk" => eng.psk_clear(),
+            "jtty" => eng.jtty_clear(),
+            "cw" => eng.cw_clear(),
+            _ => {}
+        }
+        drop(eng);
+        let mut c = cursor().lock().unwrap_or_else(|e| e.into_inner());
+        c.stream.clear();
+        return Some("OK".into());
+    }
+    if let Some(v) = line.strip_prefix("CHAT_NET ") {
+        let Ok(hz) = v.trim().parse::<f32>() else {
+            return Some(format!("ERR bad CHAT_NET value: {}", v.trim()));
+        };
+        let mode = cursor().lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
+        let mut eng = lock(engine);
+        let r = match mode.as_str() {
+            "rtty" => eng.rtty_net(hz),
+            "psk" | "qpsk" => {
+                eng.psk_net(hz);
+                Ok(())
+            }
+            "jtty" => {
+                let ftol = eng.settings().jtty_ftol_hz as f32;
+                eng.set_jtty_rx(hz, ftol)
+            }
+            "cw" => {
+                let mut s = eng.settings().clone();
+                s.cw_pitch_hz = hz.clamp(300.0, 1200.0);
+                eng.apply_settings(s);
+                Ok(())
+            }
+            _ => Err("no chat mode is on".to_string()),
+        };
+        return Some(match r {
+            Ok(()) => "OK".into(),
+            Err(e) => format!("ERR {e}"),
+        });
+    }
+    if let Some(json) = line.strip_prefix("CHAT_SET ") {
+        return Some(match set(json, engine) {
+            Ok(()) => "OK".into(),
+            Err(e) => format!("ERR {e}"),
+        });
+    }
+    if let Some(m) = line.strip_prefix("CHAT_BANDPLAN ") {
+        let plan = match m.trim() {
+            "rtty" => tempo_app::bandplan::rtty_band_plan(),
+            "psk" | "qpsk" => tempo_app::bandplan::psk_band_plan(),
+            "jtty" => tempo_app::bandplan::jtty_band_plan(),
+            "js8" => tempo_app::bandplan::js8_band_plan(),
+            other => return Some(format!("ERR no frequency list for {other}")),
+        };
+        let rows: Vec<String> = plan.iter().map(|c| format!("{}={:.6}", c.band, c.dial_mhz)).collect();
+        return Some(format!("OK {}", rows.join(";")));
+    }
+    None
+}
+
+fn enter(mode: &str, engine: &Arc<Mutex<Engine>>) -> String {
+    let Some(section) = section_for(mode) else {
+        return format!("ERR unknown chat mode: {mode}");
+    };
+    let mut eng = lock(engine);
+    eng.halt_tx();
+    disarm_all(&mut eng);
+    if mode == "js8" {
+        eng.set_operating_mode_with_arming("digital", true, false);
+        eng.js8_enter();
+    } else {
+        // arm_manual = true: as the Nexus desktop enters a section from its own screen (TX is
+        // armed for a manual mode, which keys nothing until a send; never behind a Stop).
+        eng.set_operating_mode_with_arming(section, true, true);
+    }
+    match mode {
+        "rtty" => eng.set_rtty_armed(true),
+        "psk" | "qpsk" => {
+            let kind = if mode == "qpsk" {
+                tempo_core::psk::PskModeKind::Qpsk31
+            } else {
+                tempo_core::psk::PskModeKind::Bpsk31
+            };
+            if let Err(e) = eng.set_psk_mode(kind, false) {
+                return format!("ERR {e}");
+            }
+            eng.set_psk_armed(true);
+        }
+        "jtty" => eng.set_jtty_armed(true),
+        _ => {}
+    }
+    // Seed the cursor with what is already there, so old text is not read out as new.
+    let mut c = Cursor { mode: mode.to_string(), ..Cursor::default() };
+    match mode {
+        "rtty" => {
+            let s = eng.rtty_state();
+            c.stream = s.text.chars().zip(s.tx.iter().copied().chain(std::iter::repeat(false))).collect();
+        }
+        "psk" | "qpsk" => c.stream = eng.psk_state().text.chars().map(|ch| (ch, false)).collect(),
+        "cw" => c.stream = eng.cw_decode().text.chars().map(|ch| (ch, false)).collect(),
+        "jtty" => {
+            for l in eng.jtty_state().lines {
+                c.jtty.insert(l.id, l.text.chars().count());
+            }
+        }
+        "js8" => {
+            for r in eng.js8_state().activity {
+                c.js8.insert(js8_key(&r));
+            }
+        }
+        _ => {}
+    }
+    drop(eng);
+    *cursor().lock().unwrap_or_else(|e| e.into_inner()) = c;
+    format!("OK {mode}")
+}
+
+fn js8_key(r: &tempo_app::dto::Js8ActivityRow) -> (u64, i64, String) {
+    (r.at_ms, (r.freq_hz * 10.0).round() as i64, r.text.clone())
+}
+
+/// A JS8 row Jimmy reads: a one-frame message, or the reassembled line of a longer one, never
+/// each frame of it as well (they would read the message twice).
+fn js8_row_is_message(r: &tempo_app::dto::Js8ActivityRow) -> bool {
+    match r.flags {
+        Some(f) => f.assembled || (f.first && f.last),
+        None => true,
+    }
+}
+
+fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
+    let mut c = cursor().lock().unwrap_or_else(|e| e.into_inner());
+    let eng = lock(engine);
+    let mode = c.mode.clone();
+    let mut new: Vec<serde_json::Value> = Vec::new();
+    let mut heard: Vec<serde_json::Value> = Vec::new();
+    let (mut sending, mut tx_text, mut error, mut wpm) = (false, String::new(), None::<String>, 0u32);
+    let stream_new = |c: &mut Cursor, now: Vec<(char, bool)>| -> String {
+        let from = new_from(&c.stream, &now);
+        let text: String = now[from..].iter().filter(|(_, ours)| !ours).map(|(ch, _)| *ch).collect();
+        c.stream = now;
+        text
+    };
+    match mode.as_str() {
+        "rtty" => {
+            let s = eng.rtty_state();
+            sending = s.sending;
+            tx_text = s.tx_text.clone();
+            error = s.keyer_error.clone();
+            let now: Vec<(char, bool)> =
+                s.text.chars().zip(s.tx.iter().copied().chain(std::iter::repeat(false))).collect();
+            let t = stream_new(&mut c, now);
+            if !t.is_empty() {
+                new.push(serde_json::json!({ "from": "", "text": t, "freqHz": s.mark_hz, "snr": null }));
+            }
+        }
+        "psk" | "qpsk" => {
+            let s = eng.psk_state();
+            sending = s.sending;
+            tx_text = s.tx_text.clone();
+            error = s.keyer_error.clone();
+            let t = stream_new(&mut c, s.text.chars().map(|ch| (ch, false)).collect());
+            if !t.is_empty() {
+                new.push(serde_json::json!({ "from": "", "text": t, "freqHz": s.center_hz, "snr": null }));
+            }
+        }
+        "cw" => {
+            let d = eng.cw_decode();
+            wpm = d.wpm;
+            let t = stream_new(&mut c, d.text.chars().map(|ch| (ch, false)).collect());
+            if !t.is_empty() {
+                new.push(serde_json::json!({ "from": "", "text": t, "freqHz": eng.settings().cw_pitch_hz, "snr": null }));
+            }
+        }
+        "jtty" => {
+            let s = eng.jtty_state();
+            sending = s.tx.sending;
+            error = s.tx.refusal.clone().or_else(|| s.notice.clone());
+            for l in &s.lines {
+                if l.tx || l.review.is_some() {
+                    continue;
+                }
+                let chars: Vec<char> = l.text.chars().collect();
+                let given = c.jtty.get(&l.id).copied().unwrap_or(0).min(chars.len());
+                if chars.len() > given {
+                    let t: String = chars[given..].iter().collect();
+                    new.push(serde_json::json!({ "from": "", "text": t, "freqHz": l.freq_hz, "snr": l.snr, "id": l.id }));
+                }
+                c.jtty.insert(l.id, chars.len());
+            }
+            for h in &s.heard {
+                heard.push(serde_json::json!({ "call": h.call, "band": h.band, "snr": h.snr }));
+            }
+        }
+        "js8" => {
+            let s = eng.js8_state();
+            sending = s.sending;
+            for r in &s.activity {
+                if r.mine || !js8_row_is_message(r) {
+                    continue;
+                }
+                if c.js8.insert(js8_key(r)) {
+                    new.push(serde_json::json!({ "from": r.from, "text": r.text, "freqHz": r.freq_hz, "snr": r.snr_db }));
+                }
+            }
+            for h in &s.stations {
+                heard.push(serde_json::json!({ "call": h.call, "band": "", "snr": h.snr_db }));
+            }
+        }
+        _ => {}
+    }
+    serde_json::json!({
+        "mode": mode,
+        "sending": sending,
+        "txText": tx_text,
+        "error": error,
+        "wpm": wpm,
+        "new": new,
+        "heard": heard,
+    })
+}
+
+fn send(text: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
+    let text = text.trim_end();
+    if text.trim().is_empty() {
+        return Err("nothing to send".into());
+    }
+    let mode = cursor().lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
+    {
+        let mut eng = lock(engine);
+        // Enter in the compose box is the operator's own act, as Nexus's TX button is.
+        if !eng.tx_enabled() {
+            eng.set_tx_enabled_by_operator(true);
+        }
+        match mode.as_str() {
+            "rtty" => return eng.rtty_send_text(text),
+            "psk" | "qpsk" => return eng.psk_send_text(text),
+            "js8" => return eng.js8_send(None, text.to_string()),
+            "cw" => {
+                eng.send_cw_as(text, false);
+                return match eng.cw_keyer_error() {
+                    Some(e) => Err(e),
+                    None => Ok(()),
+                };
+            }
+            "jtty" => {}
+            _ => return Err("no chat mode is on".into()),
+        }
+    }
+    // JTTY renders its audio off the engine lock, as the Nexus desktop's jtty_send does.
+    let owned = text.to_string();
+    tempo_app::engine::jtty_tx::run_bound(
+        engine,
+        move |e| e.jtty_plan_send(&owned, "", None),
+        |_| Ok(()),
+        |_| {},
+    )
+    .map(|_| ())
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ChatSettings {
+    rtty_baud: Option<f64>,
+    rtty_shift: Option<u32>,
+    psk_mode: Option<String>,
+    js8_speed: Option<u8>,
+    cw_wpm: Option<u32>,
+    cw_pitch: Option<f32>,
+    cw_keyer: Option<String>,
+    jtty_style: Option<String>,
+}
+
+fn set(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
+    let a: ChatSettings = serde_json::from_str(json).map_err(|e| format!("bad CHAT_SET args: {e}"))?;
+    let mut eng = lock(engine);
+    let mut s = eng.settings().clone();
+    if let Some(b) = a.rtty_baud {
+        if !(b == 45.45 || b == 50.0 || b == 75.0) {
+            return Err(format!("RTTY speed {b} is not 45.45, 50 or 75 baud"));
+        }
+        s.rtty_baud = b;
+    }
+    if let Some(sh) = a.rtty_shift {
+        if !matches!(sh, 170 | 200 | 425 | 850) {
+            return Err(format!("RTTY shift {sh} is not 170, 200, 425 or 850 Hz"));
+        }
+        s.rtty_shift_hz = sh;
+    }
+    if let Some(p) = a.cw_pitch {
+        s.cw_pitch_hz = p.clamp(300.0, 1200.0);
+    }
+    if let Some(k) = a.cw_keyer.as_deref() {
+        s.cw_keyer = match k {
+            "cat" => CwKeyerBackend::Cat,
+            "soundcard" => CwKeyerBackend::Soundcard,
+            other => return Err(format!("unknown CW keyer: {other}")),
+        };
+    }
+    if let Some(st) = a.jtty_style.as_deref() {
+        s.jtty_message_style = match st {
+            "contest" => JttyMessageStyle::Contest,
+            "ft8" => JttyMessageStyle::Ft8,
+            other => return Err(format!("unknown JTTY message style: {other}")),
+        };
+    }
+    eng.apply_settings(s);
+    if let Some(w) = a.cw_wpm {
+        eng.set_cw_wpm(w.clamp(5, 50));
+    }
+    if let Some(i) = a.js8_speed {
+        eng.js8_set_speed(i)?;
+    }
+    if let Some(p) = a.psk_mode.as_deref() {
+        let kind = match p {
+            "psk31" => tempo_core::psk::PskModeKind::Bpsk31,
+            "qpsk31" => tempo_core::psk::PskModeKind::Qpsk31,
+            other => return Err(format!("unknown PSK mode: {other}")),
+        };
+        eng.set_psk_mode(kind, false)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_text_is_only_what_arrived() {
+        let p: Vec<char> = "CQ CQ DE".chars().collect();
+        let n: Vec<char> = "CQ CQ DE W1AW".chars().collect();
+        assert_eq!(new_from(&p, &n), p.len());
+    }
+
+    #[test]
+    fn a_trimmed_transcript_still_finds_the_new_part() {
+        // The engine dropped "CQ " from the front and added " K".
+        let p: Vec<char> = "CQ DE W1AW".chars().collect();
+        let n: Vec<char> = "DE W1AW K".chars().collect();
+        let from = new_from(&p, &n);
+        assert_eq!(n[from..].iter().collect::<String>(), " K");
+    }
+
+    #[test]
+    fn a_cleared_transcript_is_all_new() {
+        let p: Vec<char> = "OLD TEXT".chars().collect();
+        let n: Vec<char> = "HI".chars().collect();
+        assert_eq!(new_from(&p, &n), 0);
+    }
+
+    #[test]
+    fn every_chat_mode_has_a_section() {
+        for m in ["rtty", "psk", "qpsk", "jtty", "js8", "cw"] {
+            assert!(section_for(m).is_some(), "{m}");
+        }
+        assert!(section_for("ft8").is_none());
+    }
+}

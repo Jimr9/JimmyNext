@@ -784,6 +784,23 @@ namespace WSJTX_Controller
         public IReadOnlyDictionary<string, string> ToTokens() => _tokens;
     }
 
+    // The chat window (2026-12-23): text as it is read out. Every piece is new, so each has its own key.
+    public sealed class ChatTextEvent : INotificationEvent
+    {
+        private static long _seq;
+        private readonly Dictionary<string, string> _tokens;
+
+        public ChatTextEvent(string text, string mode)
+        {
+            DedupKey = "chat:" + System.Threading.Interlocked.Increment(ref _seq).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _tokens = new Dictionary<string, string> { ["Text"] = text ?? "", ["Mode"] = mode ?? "" };
+        }
+
+        public NotificationEventType EventType => NotificationEventType.ChatText;
+        public string DedupKey { get; }
+        public IReadOnlyDictionary<string, string> ToTokens() => _tokens;
+    }
+
     public sealed class ClockOutOfSyncEvent : INotificationEvent
     {
         public double OffsetSeconds { get; }

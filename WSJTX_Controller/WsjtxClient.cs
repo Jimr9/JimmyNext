@@ -1922,6 +1922,7 @@ namespace WSJTX_Controller
         {
             // From WSPR, Alt+M goes back to the FT mode WSPR was entered from.
             if (InWspr) { LeaveWspr(); return true; }
+            if (InChat) { LeaveChat(); return true; }
             SetOperatingMode(NextOperatingMode(mode));
             return true;
         }

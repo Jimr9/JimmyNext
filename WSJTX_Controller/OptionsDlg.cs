@@ -349,6 +349,7 @@ namespace WSJTX_Controller
                 appearancePanel, stationOperatorPanel, profilesPanel
             };
             AddWsprCategory(categoryPanels);   // WSPR, right after FT Frequencies (Protocols\WSPR\OptionsDlg.Wspr.cs)
+            AddChatCategories(categoryPanels); // Chat Frequencies and Chat Modes, after WSPR (Protocols\Chat\OptionsDlg.Chat.cs)
             AddOtherProgramsCategory(categoryPanels);   // output to other programs (OptionsDlg.OtherPrograms.cs)
             AddSupportCategories(categoryPanels);   // Support / Support Helper, when switched on (OptionsDlg.Support.cs)
             CategoryListNav.Wire(_categoryListBox, _categoryDetailHost, categoryPanels);
@@ -1641,6 +1642,7 @@ namespace WSJTX_Controller
             SaveAppearanceTab();
             SaveOtherPrograms();
             SaveWspr();
+            SaveChat();
             // Release-audit finding, 2026-08-20: commit these settings to disk NOW, not only on
             // the next clean app shutdown -- see SaveOptionsRelatedSettings's own comment
             // (Controller.cs). Every Save*Tab() above already applied its changes live to
@@ -4621,6 +4623,7 @@ namespace WSJTX_Controller
                 NotificationEventType.SpaceWeatherFlare,
                 NotificationEventType.SpaceWeatherProtons,
                 NotificationEventType.WsprHeard,
+                NotificationEventType.ChatText,
             };
 
             // ── B. Event list ────────────────────────────────────────────────────────────────

@@ -151,5 +151,9 @@ namespace WSJTX_Controller
         // WSPR (2026-12-22): a beacon heard for the first time on this band this session, in the
         // WSPR window ("WSPR heard K1ABC, 1200 miles, minus 18"). Never for a repeat.
         WsprHeard,
+
+        // The chat window (2026-12-23): received RTTY, PSK31, JTTY, JS8 or CW text, read out by
+        // the mode's reading choice (word, character, line or sentence), and "spell last call".
+        ChatText,
     }
 }

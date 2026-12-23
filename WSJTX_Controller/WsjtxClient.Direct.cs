@@ -2345,13 +2345,14 @@ namespace WSJTX_Controller
                 // own comment and this method's startup-restore block below for where these get
                 // applied on the NEXT connection.
                 // Never a WSPR dial or tier: the next start comes back on the FT mode, not beaconing.
-                if (!InWspr)
+                if (!InWspr && !InChat)
                 {
                     ctrl.Radio.LastDialFrequencyHz = newDialFrequency;
                     if (!string.IsNullOrEmpty(this.mode)) ctrl.Radio.LastTier = this.mode;
                 }
             }
             if (InWspr) _wsprWindow?.RefreshStatus();
+            if (InChat) _chatWindow?.RefreshStatus();
 
             // Root-caused live, 2026-08-09: this method built smsg.Transmitting from the radio
             // but never actually copied it into the class-level `transmitting` field ShowStatus()
@@ -3070,6 +3071,8 @@ namespace WSJTX_Controller
             // WSPR (2026-12-22): beacons go to the WSPR window's own list, never the FT
             // station list, Smart Mode or calling (Protocols\WSPR\WsjtxClient.Wspr.cs).
             if (InWspr) { WsprApplyDecodes(snap); return; }
+            // The chat window reads its own text (CHAT_STATE): nothing here is for the FT lists.
+            if (InChat) return;
             if (snap.RecentDecodes == null || myCall == null) { FireAfterRxIfDue(force: false); return; }
 
             // AppSnapshot.recentDecodes is "signals decoded in the most recent RX slot" -- a

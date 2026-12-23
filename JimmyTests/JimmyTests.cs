@@ -2251,6 +2251,7 @@ static class JimmyTests
         SpotPrepareTests();
         Ft2ModeTests();
         WsprTests();
+        ChatTests();
         AppLookTests();
         ProfileLogbookTests();
         SharedSettingsTests();
@@ -23518,6 +23519,68 @@ static class JimmyTests
 
     // FT2 (2026-12-22): the third FT mode, done the Nexus way -- 3.75 s periods, FT4's message
     // set, Alt+M going FT8, FT4, FT2, and Nexus's own FT2 calling frequencies.
+    static void ChatTests()
+    {
+        Console.WriteLine("\n── Chat window: modes, frequencies, reading choices, Options pages ──");
+        CheckStr("the chat modes, in menu order", string.Join(",", ChatModes.All.Select(m => m.Label)), "RTTY,PSK31,JTTY,JS8,CW");
+        Check("RTTY 20 m is Nexus's 14.083", ChatModes.DialHz(ChatModes.Rtty, 5, k => null) == 14083000, true);
+        Check("PSK31 20 m is 14.070", ChatModes.DialHz(ChatModes.Psk, 5, k => null) == 14070000, true);
+        Check("JS8 40 m is 7.078", ChatModes.DialHz(ChatModes.Js8, 3, k => null) == 7078000, true);
+        Check("an Options frequency wins over Nexus's", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "14085000" : null) == 14085000, true);
+        Check("a saved 0 means no frequency on that band", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "0" : null) == null, true);
+        Check("CW has no list: an Options value is ignored", ChatModes.DialHz(ChatModes.Cw, 3, k => "7040000") == 7030000, true);
+        Check("14.083 reads as MHz", ChatModes.ParseFrequency("14.083") == 14083000, true);
+        Check("14083 reads as kHz", ChatModes.ParseFrequency("14083") == 14083000, true);
+        Check("nonsense is refused", ChatModes.ParseFrequency("abc") == null, true);
+
+        var w = new ChatReader(ChatReading.Word);
+        var t = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc);
+        Check("by word: half a word waits", w.Add("CQ C", t) == "CQ", true);
+        CheckStr("by word: the rest is said at the space", w.Add("Q DE ", t), "CQ DE");
+        Check("by word: nothing yet for a word still coming", w.Add("W1A", t) == null, true);
+        CheckStr("by word: said after a quiet moment", w.FlushIfIdle(t.AddSeconds(2)), "W1A");
+        var c = new ChatReader(ChatReading.Character);
+        CheckStr("by character: one at a time", c.Add("CQ K", t), "C Q K");
+        var l = new ChatReader(ChatReading.Line);
+        Check("by line: waits for the end of the line", l.Add("CQ CQ DE W1AW", t) == null, true);
+        CheckStr("by line: said at the line end", l.Add(" K\n", t), "CQ CQ DE W1AW K");
+        var sn = new ChatReader(ChatReading.Sentence);
+        Check("by sentence: waits for the full stop", sn.Add("NAME IS JIM", t) == null, true);
+        CheckStr("by sentence: said at the full stop", sn.Add(". QTH", t), "NAME IS JIM.");
+
+        CheckStr("the last call in received text", ChatModes.LastCall("CQ CQ DE W1AW W1AW K", "KB0UZT"), "W1AW");
+        CheckStr("my own call is not the last call", ChatModes.LastCall("W1AW DE KB0UZT K", "KB0UZT"), "W1AW");
+        CheckStr("spelling a call", ChatModes.Spell("W1AW/7"), "W 1 A W stroke 7");
+        string json = ChatModes.SettingsJson(k => null);
+        Check("the engine gets RTTY 45.45 baud, 170 Hz and CW 20 words per minute by default",
+            json.Contains("\"rttyBaud\":45.45") && json.Contains("\"rttyShift\":170") && json.Contains("\"cwWpm\":20") && json.Contains("\"cwKeyer\":\"cat\""), true);
+        Check("JS8 starts at Normal speed", json.Contains("\"js8Speed\":1"), true);
+        Check("received text is spoken as its own event", new ChatTextEvent("CQ", "RTTY").EventType == NotificationEventType.ChatText, true);
+
+        try
+        {
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
+            var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            using (var dlg = new OptionsDlg(wc, ctrl))
+            {
+                var panels = new List<System.Windows.Forms.Control> { new System.Windows.Forms.Panel { Name = "wsprPanel" } };
+                var lb = (System.Windows.Forms.ListBox)typeof(OptionsDlg).GetField("_categoryListBox", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(dlg);
+                lb.Items.Clear();
+                lb.Items.Add("WSPR");
+                typeof(OptionsDlg).GetMethod("AddChatCategories", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(dlg, new object[] { panels });
+                CheckStr("Options has Chat Frequencies and Chat Modes right after WSPR", string.Join(",", lb.Items.Cast<object>()), "WSPR,Chat Frequencies,Chat Modes");
+                Check("each page starts with a Protocol box", panels.Skip(1).All(p => p.Controls.OfType<System.Windows.Forms.ComboBox>().Any(cb => cb.AccessibleName == "Protocol")), true);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  chat Options pages threw: {ex.GetType().Name}: {ex.Message}");
+            failed++;
+        }
+    }
+
     static void WsprTests()
     {
         Console.WriteLine("\n── WSPR: dials, period, heard list, protocol menu key ──");
