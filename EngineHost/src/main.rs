@@ -3846,6 +3846,13 @@ fn main() {
     tempo_audio::rttyrx::spawn_rtty_rx(engine.clone());
     tempo_audio::pskrx::spawn_psk_rx(engine.clone());
     tempo_audio::jttyrx::spawn_jtty_rx(engine.clone());
+    // Nexus's AI CW decoder (DeepCW), as the Nexus desktop starts it: idle unless CW is on and
+    // the operator has it chosen. Its model (AGPL-3.0, (c) e04) ships in deepcw\ next to this exe
+    // (scripts\fetch-deepcw.ps1); without it the decoder says "model not installed" and CW
+    // uses the classic decoder's copy.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("deepcw"))) {
+        tempo_audio::aicw::spawn_ai_cw(engine.clone(), dir);
+    }
     RADIO_RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
     let radio_handle = std::thread::spawn(move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || run_radio(engine, cfg)))

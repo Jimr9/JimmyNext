@@ -92,3 +92,7 @@ WSJTX_Controller/SupportService.key
 
 # Private: support decisions log (tester names and reports), never published
 SUPPORT_DECISIONS.txt
+
+# Nexus's AI CW model (AGPL-3.0, (c) e04): fetched by scripts\fetch-deepcw.ps1, not vendored (15 MB).
+EngineHost/deepcw/model.onnx
+EngineHost/deepcw/model.onnx.json

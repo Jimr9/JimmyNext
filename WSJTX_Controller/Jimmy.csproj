@@ -139,6 +139,13 @@
     <!-- 2026-12-07: the JTDX-style decoder's callsign database, as Nexus ships it
          (tauri.conf.json: ../libtempo/vendor/wsjtx/ALLCALL7.TXT). jimmy-engine-host loads it from
          its own folder at start; without it the decoder filters no false decodes against it. -->
+    <!-- 2026-12-23: Nexus's AI CW decoder model (DeepCW, AGPL-3.0-only, (c) e04) and its license,
+         in deepcw\ next to jimmy-engine-host.exe, where the engine looks (main.rs). The model is
+         fetched by scripts\fetch-deepcw.ps1, not kept in the repo. -->
+    <None Include="..\EngineHost\deepcw\*.*">
+      <Link>Resources\EngineHost\deepcw\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="..\EngineHost\.nexus-src\libtempo\vendor\wsjtx\ALLCALL7.TXT">
       <Link>Resources\EngineHost\ALLCALL7.TXT</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

@@ -6,20 +6,20 @@ using System.Windows.Forms;
 namespace WSJTX_Controller
 {
     // The chat window (2026-12-23), one for RTTY, PSK31, JTTY, JS8 and CW. Read top to bottom:
-    // what it is doing now, the band, Go to frequency, the audio tone, the reading choice, the
-    // received text (review it with the arrows), the stations heard (JTTY and JS8), the box to
+    // what it is doing now, the band, Go to frequency, the audio tone, the reading choice, what
+    // is spoken (everything, only text with my call, or nothing), the received text (review it with the arrows), the stations heard (JTTY and JS8), the box to
     // type in (Enter sends), and the buttons. Escape stops sending at once; Close goes back to FT.
     // Mnemonics avoid Alt+O, Alt+K and Alt+M, which are Options, help and back to FT here too.
     internal sealed class ChatWindow : Form
     {
         private readonly WsjtxClient _client;
         private readonly TextBox _status, _goTo, _received, _compose;
-        private readonly ComboBox _band, _reading;
+        private readonly ComboBox _band, _reading, _speak;
         private readonly NumericUpDown _tone;
         private readonly Label _toneLabel, _heardLabel;
         private readonly ListBox _heard;
         private readonly Button _send, _stop, _spell, _clear, _close;
-        private bool _leaving, _updatingBand, _updatingReading;
+        private bool _leaving, _updatingBand, _updatingReading, _updatingSpeak;
         private readonly Timer _bandSettle = new Timer { Interval = 1000 };
         private int? _chosenBand;
         private DateTime _chosenAt;
@@ -29,8 +29,8 @@ namespace WSJTX_Controller
         {
             _client = client;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(640, 600);
-            MinimumSize = new Size(500, 480);
+            ClientSize = new Size(640, 634);
+            MinimumSize = new Size(500, 514);
             KeyPreview = true;
             ShowInTaskbar = false;   // the operating window while a chat mode runs (as WSPR's)
             Font = new Font("Microsoft Sans Serif", 9F);
@@ -80,6 +80,16 @@ namespace WSJTX_Controller
                 if (!_updatingReading && _reading.SelectedIndex >= 0) _client.SetChatReading((ChatReading)_reading.SelectedIndex);
             };
             Controls.Add(_reading);
+            y += 32;
+
+            Controls.Add(new Label { Text = "Speak &what:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
+            _speak = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(110, y), Width = 220, TabIndex = tab++, AccessibleName = "Speak what" };
+            _speak.Items.AddRange(ChatModes.SpeakNames);
+            _speak.SelectedIndexChanged += (s, e) =>
+            {
+                if (!_updatingSpeak && _speak.SelectedIndex >= 0) _client.SetChatSpeak((ChatSpeak)_speak.SelectedIndex);
+            };
+            Controls.Add(_speak);
             y += 34;
 
             Controls.Add(new Label { Text = "R&eceived:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ });
@@ -183,6 +193,9 @@ namespace WSJTX_Controller
             _updatingReading = true;
             _reading.SelectedIndex = (int)_client.ChatReadingFor(m);
             _updatingReading = false;
+            _updatingSpeak = true;
+            _speak.SelectedIndex = (int)_client.ChatSpeakFor(m);
+            _updatingSpeak = false;
             _displayed = "";
             _received.Text = "";
         }

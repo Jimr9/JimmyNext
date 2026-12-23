@@ -23555,6 +23555,25 @@ static class JimmyTests
         Check("the engine gets RTTY 45.45 baud, 170 Hz and CW 20 words per minute by default",
             json.Contains("\"rttyBaud\":45.45") && json.Contains("\"rttyShift\":170") && json.Contains("\"cwWpm\":20") && json.Contains("\"cwKeyer\":\"cat\""), true);
         Check("JS8 starts at Normal speed", json.Contains("\"js8Speed\":1"), true);
+        Check("CW starts on Nexus's AI decoder, RTTY not reversed",
+            json.Contains("\"cwDecoder\":\"ai\"") && json.Contains("\"rttyReverse\":false"), true);
+        Check("the regular decoder and Reverse reach the engine",
+            ChatModes.SettingsJson(k => k == ChatModes.CwDecoderKey ? ChatModes.CwDecoders[1] : k == ChatModes.RttyReverseKey ? "1" : null)
+                is string j2 && j2.Contains("\"cwDecoder\":\"classic\"") && j2.Contains("\"rttyReverse\":true"), true);
+        Check("everything is spoken by default", ChatModes.Speak(ChatModes.Rtty, k => null) == ChatSpeak.Everything, true);
+        Check("the Speak choice is kept per mode", ChatModes.Speak(ChatModes.Cw, k => k == "chatSpeak.cw" ? "1" : null) == ChatSpeak.MyCall, true);
+        Check("my call as a word is found", ChatModes.HasCall("W1AW DE KB0UZT K", "KB0UZT"), true);
+        Check("my call portable is found", ChatModes.HasCall("CQ DE KB0UZT/P", "kb0uzt"), true);
+        Check("a longer call is not mine", ChatModes.HasCall("CQ DE KB0UZTX", "KB0UZT"), false);
+        Check("a JS8 heartbeat is a heartbeat", ChatModes.KindOf("W1AW: @HB HEARTBEAT FN31", false) == Js8Kind.Heartbeat, true);
+        Check("a JS8 CQ is a CQ", ChatModes.KindOf("W1AW: @ALLCALL CQ CQ CQ FN31", false) == Js8Kind.Cq, true);
+        Check("a JS8 message to me is mine, whatever it says", ChatModes.KindOf("W1AW: KB0UZT HEARTBEAT SNR -10", true) == Js8Kind.ToMe, true);
+        Check("JS8 hides heartbeats by default", ChatModes.Js8Shown("W1AW: @HB HEARTBEAT FN31", false, false, k => null), false);
+        Check("JS8 shows CQs and other stations by default",
+            ChatModes.Js8Shown("W1AW: @ALLCALL CQ CQ CQ FN31", false, false, k => null) && ChatModes.Js8Shown("W1AW: K1ABC SNR -12", false, false, k => null), true);
+        Check("JS8 hides weak decodes by default, but never one to me",
+            !ChatModes.Js8Shown("W1AW: K1ABC HELLO", false, true, k => null) && ChatModes.Js8Shown("W1AW: KB0UZT HELLO", true, true, k => null), true);
+        Check("Show heartbeats shows them", ChatModes.Js8Shown("W1AW: @HB HEARTBEAT FN31", false, false, k => k == ChatModes.Js8HeartbeatsKey ? "1" : null), true);
         Check("received text is spoken as its own event", new ChatTextEvent("CQ", "RTTY").EventType == NotificationEventType.ChatText, true);
 
         try

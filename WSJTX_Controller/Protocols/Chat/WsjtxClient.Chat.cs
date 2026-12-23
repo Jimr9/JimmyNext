@@ -24,6 +24,9 @@ namespace WSJTX_Controller
         private System.Windows.Forms.Timer _chatPollTimer;
         private bool _chatPollInFlight;
         private ChatReader _chatReader;
+        // "Only text with my call": received text gathered by line, each line spoken if it has
+        // my call in it.
+        private ChatReader _chatCallReader;
         private bool _chatFocusHooked;
         private long _chatJttyLastId = -1;
 
@@ -41,6 +44,7 @@ namespace WSJTX_Controller
         private string ReadSetting(string key) => ctrl?.SettingsIni?.Read(key);
 
         internal ChatReading ChatReadingFor(ChatMode m) => ChatModes.Reading(m, ReadSetting);
+        internal ChatSpeak ChatSpeakFor(ChatMode m) => ChatModes.Speak(m, ReadSetting);
 
         // The protocol menu and the chat window come here.
         internal void EnterChat(ChatMode m)
@@ -121,6 +125,7 @@ namespace WSJTX_Controller
             if (now != null)
             {
                 _chatReader = new ChatReader(ChatReadingFor(now));
+                _chatCallReader = new ChatReader(ChatReading.Line);
                 ChatHeard = new List<string>();
                 ChatSending = false;
                 ChatError = null;
@@ -167,6 +172,7 @@ namespace WSJTX_Controller
             if (!InChat) { StopChatPoll(); return; }
             // A partial word or line that has waited long enough is said now.
             if (_chatReader?.FlushIfIdle(DateTime.UtcNow) is string idle) SpeakChat(idle);
+            if (_chatCallReader?.FlushIfIdle(DateTime.UtcNow) is string line) SpeakIfMine(line);
             if (_chatPollInFlight) return;
             _chatPollInFlight = true;
             EnqueueDirectCommand("CHAT_STATE", resp =>
@@ -212,18 +218,29 @@ namespace WSJTX_Controller
                         string text = n.TryGetProperty("text", out var t) ? t.GetString() : null;
                         if (string.IsNullOrEmpty(text)) continue;
                         string from = n.TryGetProperty("from", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : "";
-                        added = true;
                         if (m == ChatModes.Js8)
                         {
+                            // The Show choices (heartbeats, CQs, other stations, weak decodes).
+                            bool toMe = n.TryGetProperty("toMe", out var tm) && tm.ValueKind == JsonValueKind.True;
+                            bool lowConf = n.TryGetProperty("lowConf", out var lc0) && lc0.ValueKind == JsonValueKind.True;
+                            if (!ChatModes.Js8Shown(text, toMe, lowConf, ReadSetting)) continue;
+                            added = true;
                             // JS8 comes as whole messages: one line each in the window.
                             string line = string.IsNullOrEmpty(from) || text.StartsWith(from) ? text : $"{from}: {text}";
                             if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
                             transcript.Append(line.TrimEnd()).Append("\r\n");
-                            SpeakChat(_chatReader.Add(text + "\n", DateTime.UtcNow));
+                            var speak = ChatSpeakFor(m);
+                            if (speak == ChatSpeak.Everything) SpeakChat(_chatReader.Add(text + "\n", DateTime.UtcNow));
+                            else if (speak == ChatSpeak.MyCall && (toMe || ChatModes.HasCall(text, myCall))) SpeakChat(line);
                             if (!string.IsNullOrEmpty(from)) ChatLastCall = from;
                         }
                         else
                         {
+                            // JTTY: "Whole band" off shows only messages near my audio tone.
+                            if (m == ChatModes.Jtty && n.TryGetProperty("rx", out var rxv) && rxv.ValueKind == JsonValueKind.False
+                                && !ChatModes.Flag(ReadSetting, ChatModes.JttyWholeBandKey, true))
+                                continue;
+                            added = true;
                             // JTTY's messages grow as they are heard: a new message starts a new line.
                             long id = n.TryGetProperty("id", out var idv) && idv.ValueKind == JsonValueKind.Number ? idv.GetInt64() : -1;
                             if (m == ChatModes.Jtty && id != _chatJttyLastId)
@@ -232,7 +249,7 @@ namespace WSJTX_Controller
                                 _chatJttyLastId = id;
                             }
                             transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
-                            SpeakChat(_chatReader.Add(text, DateTime.UtcNow));
+                            SpeakReceived(text);
                         }
                         if (ChatModes.LastCall(text, myCall) is string lc) ChatLastCall = lc;
                     }
@@ -241,6 +258,22 @@ namespace WSJTX_Controller
                 if (added) _chatWindow?.RefreshTranscript();
                 if (added || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
             }
+        }
+
+        // Received text as it arrives (RTTY, PSK31, JTTY, CW), by the Speak choice.
+        private void SpeakReceived(string text)
+        {
+            var now = DateTime.UtcNow;
+            switch (ChatSpeakFor(CurrentChatMode))
+            {
+                case ChatSpeak.Everything: SpeakChat(_chatReader?.Add(text, now)); break;
+                case ChatSpeak.MyCall: SpeakIfMine(_chatCallReader?.Add(text, now)); break;
+            }
+        }
+
+        private void SpeakIfMine(string line)
+        {
+            if (line != null && ChatModes.HasCall(line, myCall)) SpeakChat(line);
         }
 
         private void SpeakChat(string text)
@@ -286,6 +319,7 @@ namespace WSJTX_Controller
             if (!(CurrentChatMode is ChatMode m)) return;
             _chatTranscripts[m.Key].Clear();
             _chatReader?.Clear();
+            _chatCallReader?.Clear();
             EnqueueDirectCommand("CHAT_CLEAR", null);
             _chatWindow?.RefreshTranscript();
         }
@@ -306,6 +340,14 @@ namespace WSJTX_Controller
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");
             });
             _chatWindow?.RefreshStatus();
+        }
+
+        internal void SetChatSpeak(ChatSpeak speak)
+        {
+            if (!(CurrentChatMode is ChatMode m) || ctrl?.SettingsIni == null) return;
+            ctrl.SettingsIni.Write(ChatModes.SpeakKey(m), ((int)speak).ToString());
+            _chatReader?.Clear();
+            _chatCallReader?.Clear();
         }
 
         internal void SetChatReading(ChatReading reading)

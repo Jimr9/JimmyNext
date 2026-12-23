@@ -41,7 +41,7 @@ tempo-app = { path = ".nexus-src/crates/tempo-app" }
 # (run_radio itself). `serial`: RTS/DTR PTT via the `serialport` crate -- Windows only needs
 # this for serial enumeration/control, no libudev involved (that's the Linux-only concern the
 # feature's own doc comment flags).
-tempo-audio = { path = ".nexus-src/crates/tempo-audio", features = ["device", "serial"] }
+tempo-audio = { path = ".nexus-src/crates/tempo-audio", features = ["device", "serial", "ai-cw"] }
 tempo-core = { path = ".nexus-src/crates/tempo-core" }
 # Direct-TCP control channel (Self-sufficiency plan Phase 6): serializes Engine::snapshot()'s
 # AppSnapshot to JSON for Jimmy's own DirectEngineClient to poll over the control port, replacing

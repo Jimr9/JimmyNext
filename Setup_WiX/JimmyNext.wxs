@@ -87,6 +87,7 @@
       <ComponentGroupRef Id="ResourcesEngineHostComponents" />
       <ComponentGroupRef Id="ResourcesHamlibComponents" />
       <ComponentGroupRef Id="ResourcesEngineHostHamlibComponents" />
+      <ComponentGroupRef Id="ResourcesEngineHostDeepcwComponents" />
       <ComponentRef Id="DesktopShortcutComp" />
       <ComponentRef Id="StartMenuShortcutComp" />
       <ComponentRef Id="EngineCrashDumpsComp" />
@@ -177,6 +178,8 @@
                    does all the launching, Jimmy only supplies the binary, and zero Nexus
                    source is touched. -->
               <Directory Id="ResourcesEngineHostHamlibDir" Name="hamlib" />
+              <!-- Nexus's AI CW decoder model (AGPL-3.0, (c) e04) and its license (2026-12-23). -->
+              <Directory Id="ResourcesEngineHostDeepcwDir" Name="deepcw" />
             </Directory>
             <Directory Id="ResourcesHamlibDir" Name="hamlib" />
             <Directory Id="ResourcesSoundsDir" Name="Sounds" />
@@ -241,6 +244,10 @@
          file). Harvesting a second, genuinely distinct source path is what actually works. -->
     <ComponentGroup Id="ResourcesEngineHostHamlibComponents" Directory="ResourcesEngineHostHamlibDir">
       <Files Include="PublishOutputNext\Resources\EngineHost\hamlib\*" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ResourcesEngineHostDeepcwComponents" Directory="ResourcesEngineHostDeepcwDir">
+      <Files Include="PublishOutputNext\Resources\EngineHost\deepcw\*" />
     </ComponentGroup>
   </Fragment>
 

@@ -29,6 +29,13 @@ namespace WSJTX_Controller
     // not one letter at a time. The text always stays in the window to review with the arrows.
     internal enum ChatReading { Word, Character, Line, Sentence }
 
+    // What received text is spoken (2026-12-23, Jim: "hear only the things we want"). The text is
+    // shown in the window either way, unless a mode's own Show choices hide it.
+    internal enum ChatSpeak { Everything, MyCall, Nothing }
+
+    // A JS8 message, by what it is: a heartbeat, a CQ, one to me, or anything else.
+    internal enum Js8Kind { ToMe, Heartbeat, Cq, Other }
+
     internal static class ChatModes
     {
         internal static readonly ChatMode Rtty = new ChatMode("RTTY", "rtty", "RTTY", true, false, ChatReading.Word);
@@ -43,6 +50,7 @@ namespace WSJTX_Controller
         internal static bool IsChat(string mode) => ByLabel(mode) != null;
 
         internal static readonly string[] ReadingNames = { "By word", "By character", "By line", "By sentence" };
+        internal static readonly string[] SpeakNames = { "Everything", "Only text with my call", "Nothing, show only" };
 
         // ── Frequencies: Nexus's own tables (tempo-app bandplan.rs at v1.26.4: rtty_band_plan,
         // psk_band_plan, jtty_band_plan, js8_band_plan), index-aligned with WsjtxClient.BandMeters
@@ -110,6 +118,60 @@ namespace WSJTX_Controller
                 ? (ChatReading)i : m.DefaultReading;
         }
 
+        internal static string SpeakKey(ChatMode m) => $"chatSpeak.{m.Key}";
+        internal static ChatSpeak Speak(ChatMode m, Func<string, string> read)
+        {
+            if (m == null) return ChatSpeak.Everything;
+            return int.TryParse(read?.Invoke(SpeakKey(m)), out int i) && i >= 0 && i < SpeakNames.Length
+                ? (ChatSpeak)i : ChatSpeak.Everything;
+        }
+
+        // Show choices, each mode its own. JS8 as JS8Call users expect: heartbeats hidden (they
+        // are automatic beacons, many a minute on a busy band), CQs and other stations' messages
+        // shown, low-confidence decodes hidden. Messages to me always show.
+        internal const string Js8HeartbeatsKey = "chatJs8Heartbeats", Js8CqKey = "chatJs8Cq",
+            Js8OthersKey = "chatJs8Others", Js8LowConfKey = "chatJs8LowConf";
+        internal const string JttyWholeBandKey = "chatJttyWholeBand", RttyReverseKey = "chatRttyReverse";
+        internal const string CwDecoderKey = "chatCwDecoder";
+        internal static readonly string[] CwDecoders = { "AI decoder, better on weak signals", "Regular decoder, faster" };
+
+        internal static bool Flag(Func<string, string> read, string key, bool fallback)
+        {
+            string v = read?.Invoke(key);
+            return v == "1" || v == "True" || v == "true" ? true : v == "0" || v == "False" || v == "false" ? false : fallback;
+        }
+
+        internal static Js8Kind KindOf(string text, bool toMe)
+        {
+            if (toMe) return Js8Kind.ToMe;
+            var words = (text ?? "").ToUpperInvariant().Split(new[] { ' ', ':', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Any(w => w == "HB" || w == "@HB" || w == "HEARTBEAT")) return Js8Kind.Heartbeat;
+            if (words.Any(w => w == "CQ")) return Js8Kind.Cq;
+            return Js8Kind.Other;
+        }
+
+        // Whether a JS8 message is shown (and so may be spoken), by the Show choices.
+        internal static bool Js8Shown(string text, bool toMe, bool lowConf, Func<string, string> read)
+        {
+            var kind = KindOf(text, toMe);
+            if (kind == Js8Kind.ToMe) return true;
+            if (lowConf && !Flag(read, Js8LowConfKey, false)) return false;
+            switch (kind)
+            {
+                case Js8Kind.Heartbeat: return Flag(read, Js8HeartbeatsKey, false);
+                case Js8Kind.Cq: return Flag(read, Js8CqKey, true);
+                default: return Flag(read, Js8OthersKey, true);
+            }
+        }
+
+        // Whether my call is in some text, as a whole word (KB0UZT, KB0UZT/P; not KB0UZTX).
+        internal static bool HasCall(string text, string myCall)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrWhiteSpace(myCall)) return false;
+            string call = System.Text.RegularExpressions.Regex.Escape(myCall.Trim().ToUpperInvariant());
+            return System.Text.RegularExpressions.Regex.IsMatch(text.ToUpperInvariant(), $@"(?<![A-Z0-9]){call}(?![A-Z0-9])");
+        }
+
         internal const string RttyBaudKey = "chatRttyBaud", RttyShiftKey = "chatRttyShift";
         internal const string PskModeKey = "chatPskMode", JttyStyleKey = "chatJttyStyle", Js8SpeedKey = "chatJs8Speed";
         internal const string CwWpmKey = "chatCwWpm", CwPitchKey = "chatCwPitch", CwKeyerKey = "chatCwKeyer";
@@ -142,9 +204,12 @@ namespace WSJTX_Controller
             int wpm = Int(read, CwWpmKey, 5, 50, 20);
             int pitch = Int(read, CwPitchKey, 300, 1200, 600);
             string keyer = Pick(read, CwKeyerKey, CwKeyers, 0) == CwKeyers[1] ? "soundcard" : "cat";
+            string decoder = Pick(read, CwDecoderKey, CwDecoders, 0) == CwDecoders[1] ? "classic" : "ai";
+            string reverse = Flag(read, RttyReverseKey, false) ? "true" : "false";
             return "{" + string.Join(",",
                 $"\"rttyBaud\":{baud}", $"\"rttyShift\":{shift}", $"\"pskMode\":\"{psk}\"", $"\"jttyStyle\":\"{style}\"",
-                $"\"js8Speed\":{js8}", $"\"cwWpm\":{wpm}", $"\"cwPitch\":{pitch}", $"\"cwKeyer\":\"{keyer}\"") + "}";
+                $"\"js8Speed\":{js8}", $"\"cwWpm\":{wpm}", $"\"cwPitch\":{pitch}", $"\"cwKeyer\":\"{keyer}\"",
+                $"\"cwDecoder\":\"{decoder}\"", $"\"rttyReverse\":{reverse}") + "}";
         }
 
         // The last callsign in some received text, for "spell the last call": letters and a digit,

@@ -288,6 +288,9 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
         "cw" => {
             let d = eng.cw_decode();
             wpm = d.wpm;
+            // The radio loop records a keyer failure after it tries to key, so it is read here,
+            // on the poll, as the Nexus desktop reads it from its snapshot.
+            error = eng.cw_keyer_error();
             let t = stream_new(&mut c, d.text.chars().map(|ch| (ch, false)).collect());
             if !t.is_empty() {
                 new.push(serde_json::json!({ "from": "", "text": t, "freqHz": eng.settings().cw_pitch_hz, "snr": null }));
@@ -305,7 +308,7 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                 let given = c.jtty.get(&l.id).copied().unwrap_or(0).min(chars.len());
                 if chars.len() > given {
                     let t: String = chars[given..].iter().collect();
-                    new.push(serde_json::json!({ "from": "", "text": t, "freqHz": l.freq_hz, "snr": l.snr, "id": l.id }));
+                    new.push(serde_json::json!({ "from": "", "text": t, "freqHz": l.freq_hz, "snr": l.snr, "id": l.id, "rx": l.rx }));
                 }
                 c.jtty.insert(l.id, chars.len());
             }
@@ -321,7 +324,8 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                     continue;
                 }
                 if c.js8.insert(js8_key(r)) {
-                    new.push(serde_json::json!({ "from": r.from, "text": r.text, "freqHz": r.freq_hz, "snr": r.snr_db }));
+                    new.push(serde_json::json!({ "from": r.from, "text": r.text, "freqHz": r.freq_hz, "snr": r.snr_db,
+                        "toMe": r.directed_to_me, "lowConf": r.low_conf }));
                 }
             }
             for h in &s.stations {
@@ -358,11 +362,11 @@ fn send(text: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
             "psk" | "qpsk" => return eng.psk_send_text(text),
             "js8" => return eng.js8_send(None, text.to_string()),
             "cw" => {
+                // An error left from an earlier send is not this one's: clear it, send, and let
+                // the poll report what this send's keying does (see state()).
+                eng.set_cw_keyer_error(None);
                 eng.send_cw_as(text, false);
-                return match eng.cw_keyer_error() {
-                    Some(e) => Err(e),
-                    None => Ok(()),
-                };
+                return Ok(());
             }
             "jtty" => {}
             _ => return Err("no chat mode is on".into()),
@@ -390,12 +394,35 @@ struct ChatSettings {
     cw_pitch: Option<f32>,
     cw_keyer: Option<String>,
     jtty_style: Option<String>,
+    rtty_reverse: Option<bool>,
+    cw_decoder: Option<String>,
 }
 
 fn set(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
     let a: ChatSettings = serde_json::from_str(json).map_err(|e| format!("bad CHAT_SET args: {e}"))?;
     let mut eng = lock(engine);
     let mut s = eng.settings().clone();
+    apply_to(&a, &mut s)?;
+    eng.apply_settings(s);
+    if let Some(w) = a.cw_wpm {
+        eng.set_cw_wpm(w.clamp(5, 50));
+    }
+    if let Some(i) = a.js8_speed {
+        eng.js8_set_speed(i)?;
+    }
+    if let Some(p) = a.psk_mode.as_deref() {
+        let kind = match p {
+            "psk31" => tempo_core::psk::PskModeKind::Bpsk31,
+            "qpsk31" => tempo_core::psk::PskModeKind::Qpsk31,
+            other => return Err(format!("unknown PSK mode: {other}")),
+        };
+        eng.set_psk_mode(kind, false)?;
+    }
+    Ok(())
+}
+
+// The settings that live in Nexus's Settings, checked and written to `s`.
+fn apply_to(a: &ChatSettings, s: &mut tempo_app::settings::Settings) -> Result<(), String> {
     if let Some(b) = a.rtty_baud {
         if !(b == 45.45 || b == 50.0 || b == 75.0) {
             return Err(format!("RTTY speed {b} is not 45.45, 50 or 75 baud"));
@@ -425,20 +452,16 @@ fn set(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
             other => return Err(format!("unknown JTTY message style: {other}")),
         };
     }
-    eng.apply_settings(s);
-    if let Some(w) = a.cw_wpm {
-        eng.set_cw_wpm(w.clamp(5, 50));
+    if let Some(r) = a.rtty_reverse {
+        s.rtty_reverse = r;
     }
-    if let Some(i) = a.js8_speed {
-        eng.js8_set_speed(i)?;
-    }
-    if let Some(p) = a.psk_mode.as_deref() {
-        let kind = match p {
-            "psk31" => tempo_core::psk::PskModeKind::Bpsk31,
-            "qpsk31" => tempo_core::psk::PskModeKind::Qpsk31,
-            other => return Err(format!("unknown PSK mode: {other}")),
+    // CW's decoder: Nexus's AI decoder (its default) or the classic one alone.
+    if let Some(d) = a.cw_decoder.as_deref() {
+        s.ai_cw_enabled = match d {
+            "ai" => true,
+            "classic" => false,
+            other => return Err(format!("unknown CW decoder: {other}")),
         };
-        eng.set_psk_mode(kind, false)?;
     }
     Ok(())
 }
@@ -476,5 +499,21 @@ mod tests {
             assert!(section_for(m).is_some(), "{m}");
         }
         assert!(section_for("ft8").is_none());
+    }
+
+    #[test]
+    fn the_cw_decoder_and_rtty_reverse_are_set() {
+        let mut s = tempo_app::settings::Settings::default();
+        assert!(s.ai_cw_active(), "Nexus's default has the AI decoder on");
+        let a: ChatSettings = serde_json::from_str(r#"{"cwDecoder":"classic","rttyReverse":true}"#).unwrap();
+        apply_to(&a, &mut s).unwrap();
+        assert!(!s.ai_cw_active());
+        assert!(s.cw_decoder_active(), "the classic decoder still copies");
+        assert!(s.rtty_reverse);
+        let a: ChatSettings = serde_json::from_str(r#"{"cwDecoder":"ai"}"#).unwrap();
+        apply_to(&a, &mut s).unwrap();
+        assert!(s.ai_cw_active());
+        let a: ChatSettings = serde_json::from_str(r#"{"cwDecoder":"both"}"#).unwrap();
+        assert!(apply_to(&a, &mut s).is_err());
     }
 }
