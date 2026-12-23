@@ -1,3 +1,5 @@
+diff --git a/src/adaptive.rs b/src/adaptive.rs
+index e23e5cf..8e229d5 100644
 --- a/src/adaptive.rs
 +++ b/src/adaptive.rs
 @@ -2,13 +2,15 @@
@@ -23,27 +25,7 @@
  //!
  //! # What it decides
  //!
-@@ -208,12 +210,15 @@
-     Half,
- }
- 
--/// WSJT-X's automatic thread count for `cores` logical cores (ft8var's table): 1 on 1 core, one
--/// fewer up to 4, two fewer up to 8, three fewer up to 15, 12 from 16.
-+/// The automatic thread count for `cores` logical cores: WSJT-X's (ft8var's table: two fewer up
-+/// to 8, three fewer up to 15, 12 from 16) above 4, and on 4 or fewer two fewer, never under one,
-+/// where the table takes one fewer. Nexus decodes in the window's own process at normal priority,
-+/// so on a 4-thread computer the table's 3 left the window one thread and it starved; the decoder
-+/// resolves its own automatic count the same way (`ft8::leave_a_core`).
- pub fn auto_threads(cores: u32) -> u32 {
-     match cores {
--        0 | 1 => 1,
--        2..=4 => cores - 1,
-+        0..=3 => 1,
-+        4 => 2,
-         5..=8 => cores - 2,
-         9..=15 => cores - 3,
-         _ => 12,
-@@ -716,6 +721,147 @@
+@@ -719,6 +721,147 @@ impl AdaptiveState {
      }
  }
  
@@ -191,7 +173,7 @@
  /// A hold on stepping up from Light on `threads` threads or more, until pass `until`.
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
  struct StrainHold {
-@@ -723,6 +869,11 @@
+@@ -726,6 +869,11 @@ struct StrainHold {
      until: u64,
  }
  
@@ -203,106 +185,11 @@
  /// The threads the budget in force allows this window at `rung`.
  fn cap(rung: Rung, limits: &Limits, state: &AdaptiveState) -> u32 {
      if rung == Rung::Light {
+diff --git a/src/adaptive/tests.rs b/src/adaptive/tests.rs
+index 8360375..bac6c5c 100644
 --- a/src/adaptive/tests.rs
 +++ b/src/adaptive/tests.rs
-@@ -209,13 +209,14 @@
- #[test]
- fn the_budgets_follow_the_cores_and_the_operators_choice() {
-     let b = |c, f| budgets(c, f, 0);
--    // Automatic: room 3 on 4, 7 on 8, 10 on 12, 12 on 16+; base is WSJT-X's table.
-+    // Automatic: room 3 on 4, 7 on 8, 10 on 12, 12 on 16+; base is the automatic count
-+    // (`auto_threads`), which leaves the window a core on 4 threads.
-     assert_eq!(
-         (
-             b(4, CoresFree::Automatic).room,
-             b(4, CoresFree::Automatic).base
-         ),
--        (3, 3)
-+        (3, 2)
-     );
-     assert_eq!(
-         (
-@@ -257,6 +258,25 @@
- }
- 
- #[test]
-+fn automatic_leaves_the_window_a_core_on_four_threads_or_fewer() {
-+    // At most two fewer than the threads on 4 or fewer (never none); WSJT-X's table above.
-+    assert_eq!(
-+        [1, 2, 3, 4].map(auto_threads),
-+        [1, 1, 1, 2],
-+        "a 2-core/4-thread machine decodes on 2, leaving the window a core"
-+    );
-+    for c in 5..=8 {
-+        assert_eq!(auto_threads(c), c - 2, "{c}: WSJT-X's table");
-+    }
-+    for c in 9..=15 {
-+        assert_eq!(auto_threads(c), c - 3, "{c}: WSJT-X's table");
-+    }
-+    for c in 16..=64 {
-+        assert_eq!(auto_threads(c), 12, "{c}: WSJT-X's table");
-+    }
-+}
-+
-+#[test]
- fn the_free_cap_leaves_a_core_and_never_reaches_zero() {
-     assert_eq!(free_cap(Some(6.0)), Some(5));
-     assert_eq!(free_cap(Some(6.9)), Some(5));
-@@ -950,10 +970,11 @@
- 
- #[test]
- fn light_only_when_easy_on_its_whole_base_budget_is_tight_and_light_is_faster() {
--    // A 4-core Pi-class box: Easy on its whole base budget (3 threads) is still Tight, but Light
--    // on one thread would be slower still, so it stays at Easy on 3.
-+    // A 4-core Pi-class box: Easy on its whole base budget (2 threads: automatic leaves the
-+    // window a core) is still Tight, but Light on one thread would be slower still, so it stays
-+    // at Easy on 2.
-     let (st, trace) = run(&mut Sim::new(4, 25_000.0), 80);
--    assert_eq!((st.rung, st.threads), (Rung::Easy, 3));
-+    assert_eq!((st.rung, st.threads), (Rung::Easy, 2));
-     assert!(trace.iter().all(|t| t.plan.rung >= Rung::Easy));
-     // Two cores (Easy's base budget is one thread): Light is faster, so it goes there.
-     let (st, _) = run(&mut Sim::new(2, 25_000.0), 80);
-@@ -1695,7 +1716,7 @@
- 
- #[test]
- fn the_ratio_is_learned_from_the_fastest_easy_pass_of_the_visit() {
--    // 4 cores, Keen 5 s: Light/1 1.25 s, Easy/2 1.5 s. The first Easy pass after the return is
-+    // 5 cores (Easy's base budget 3), Keen 5 s: Light/1 1.25 s, Easy/2 1.5 s. The first Easy pass after the return is
-     // spiked 2.5x; the visit's next pass (Easy/3, which strains) is not.
-     let mut st = light();
-     let up = feed_until(
-@@ -1703,17 +1724,17 @@
-         8,
-         1_250.0,
-         Screen::Clear,
--        &lim(4),
-+        &lim(5),
-         Reason::WentDeeper,
-     );
-     assert!(up && (st.rung, st.threads) == (Rung::Easy, 2));
--    feed(&mut st, 3_750.0, Screen::Clear, &lim(4));
-+    feed(&mut st, 3_750.0, Screen::Clear, &lim(5));
-     assert_eq!(
-         (st.rung, st.threads),
-         (Rung::Easy, 3),
-         "Easy adds a thread first"
-     );
--    feed(&mut st, 1_167.0, Screen::Strained, &lim(4));
-+    feed(&mut st, 1_167.0, Screen::Strained, &lim(5));
-     assert_eq!(
-         st.rung,
-         Rung::Light,
-@@ -1729,7 +1750,7 @@
-         60,
-         1_250.0,
-         Screen::Clear,
--        &lim(4),
-+        &lim(5),
-         Reason::WentDeeper,
-     );
-     assert!(back);
-@@ -2137,3 +2158,72 @@
+@@ -2158,3 +2158,72 @@ fn issue_583_the_fail_safe_still_fires_on_three_late_passes_after_the_grace() {
      assert_eq!(step(&mut st, &late, &l), Some(Reason::FellBackToEasy));
      assert_eq!((st.rung, st.threads), (Rung::Easy, 1));
  }
@@ -375,6 +262,8 @@
 +    assert_eq!(k.pass(false, false, true), Some(KeptChange::TriedAgain));
 +    assert_eq!((k.preset(), k.fewer_threads()), (JtdxPreset::Keen, false));
 +}
+diff --git a/src/decode_load.rs b/src/decode_load.rs
+index c715b40..b269a63 100644
 --- a/src/decode_load.rs
 +++ b/src/decode_load.rs
 @@ -11,15 +11,15 @@
@@ -396,7 +285,7 @@
  //! [`WINDOW`]) against it: up to 45 % of the budget is room to spare, up to 75 % comfortable, up
  //! to 100 % tight, past it running late. Nothing else has a budget yet, so its readout is the time
  //! alone: FT4 and FT2, whose numbers are for a later step to settle, and the standard FT8 decoder,
-@@ -58,7 +58,7 @@
+@@ -58,7 +58,7 @@ pub enum PassKind {
  pub struct PassSpec {
      pub kind: PassKind,
      pub tier: Tier,
@@ -405,9 +294,11 @@
      /// decoder.
      pub preset: Option<JtdxPreset>,
      /// The preset chosen in Settings when the job was built: differs from `preset` after a step
+diff --git a/src/dto.rs b/src/dto.rs
+index f8fbd71..df3fa7d 100644
 --- a/src/dto.rs
 +++ b/src/dto.rs
-@@ -5400,20 +5400,21 @@
+@@ -5400,20 +5400,21 @@ pub struct AutoRadioSwitch {
      pub refused: bool,
  }
  
@@ -435,7 +326,7 @@
      pub to: Option<crate::settings::JtdxPreset>,
      /// How long the late pass took, and the most it may take, milliseconds.
      pub decode_ms: u32,
-@@ -5440,7 +5441,7 @@
+@@ -5440,7 +5441,7 @@ pub struct DecodeLoad {
      /// The JTDX-style preset the last pass ran, `None` for the standard decoder.
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub preset: Option<crate::settings::JtdxPreset>,
@@ -444,9 +335,11 @@
      #[serde(default)]
      pub stepped_down: bool,
      /// The decoder threads the last pass ran on, and the computer's logical cores.
+diff --git a/src/engine.rs b/src/engine.rs
+index 083dcbf..7ad707d 100644
 --- a/src/engine.rs
 +++ b/src/engine.rs
-@@ -238,6 +238,8 @@
+@@ -238,6 +238,8 @@ mod experience_level_tests;
  mod ft4_jtdx_tests;
  #[cfg(test)]
  mod jtdx_calls_tests;
@@ -455,7 +348,7 @@
  /// Each radio's own keying lines, keyers, devices, ports and power caps.
  #[cfg(test)]
  mod per_radio_station_tests;
-@@ -1724,20 +1726,46 @@
+@@ -1724,20 +1726,46 @@ type NextSource = Arc<Mutex<Option<Box<dyn SignalSource>>>>;
  /// native decode makes it before it reads the buffers. Process-wide, as the buffers are.
  static HARQ_RESET_OWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
  
@@ -512,7 +405,7 @@
  }
  
  /// The preset a controller rung is: under a chosen preset it settles only on Easy, Keen and
-@@ -1753,11 +1781,18 @@
+@@ -1753,11 +1781,18 @@ fn rung_preset(r: crate::adaptive::Rung) -> crate::settings::JtdxPreset {
  }
  
  /// The JTDX-style FT8 decoder's depth and threads under the operator's chosen preset
@@ -533,7 +426,7 @@
  }
  
  /// The same for the FT8 a7 table.
-@@ -2646,8 +2681,10 @@
+@@ -2646,8 +2681,10 @@ pub struct DecodeJob {
      /// The JTDX-style decoder's request for FT8's full pass ([`Engine::jtdx_request`]), or
      /// `None` for the standard decoder. Native branch only.
      jtdx: Option<modes::JtdxRequest>,
@@ -545,7 +438,7 @@
      /// This is a full pass whose cost is measured and shown ([`crate::decode_load`]), and what it
      /// runs; `None` for every other pass. Read by nothing that decides anything.
      measure: Option<crate::decode_load::PassSpec>,
-@@ -2730,11 +2767,27 @@
+@@ -2730,11 +2767,27 @@ impl DecodeJob {
  
      /// This full pass was dispatched at the period boundary, not at its own moment (the first
      /// period, or after a busy worker), so the TX decision waits behind it: the "deferred" path.
@@ -574,7 +467,7 @@
          self
      }
  
-@@ -2802,8 +2855,8 @@
+@@ -2802,8 +2855,8 @@ pub struct DecodeResult {
      /// the result, and hands them to the import. A contained panic carries none: what the source
      /// holds stays there for the next decode.
      logged_adif: Vec<String>,
@@ -585,7 +478,7 @@
      jtdx_took: Option<(std::time::Duration, JtdxRan)>,
      /// A measured full pass's cost ([`DecodeJob::measure`]), for the readout; `None` for every
      /// other pass and for a contained panic.
-@@ -2910,7 +2963,7 @@
+@@ -2910,7 +2963,7 @@ impl modes::DecodeSink for JobSink<'_> {
  }
  
  impl DecodeResult {
@@ -594,7 +487,7 @@
      /// test injects a slow decode.
      #[cfg(any(test, feature = "test-util"))]
      pub fn with_jtdx_took(mut self, took: std::time::Duration) -> Self {
-@@ -3179,6 +3232,7 @@
+@@ -3179,6 +3232,7 @@ fn run_decode_job_inner(job: DecodeJob, progress: &mut dyn DecodeProgress) -> De
          activity,
          jtdx,
          jtdx_preset,
@@ -602,7 +495,7 @@
          measure,
          frame_time_ms,
          harq_reset,
-@@ -3277,7 +3331,7 @@
+@@ -3277,7 +3331,7 @@ fn run_decode_job_inner(job: DecodeJob, progress: &mut dyn DecodeProgress) -> De
              src.decode_streaming(&req, pass.a7_final(), &mut sink)
          }
      };
@@ -611,7 +504,7 @@
      let jtdx_preset = jtdx_preset.filter(|_| jtdx.is_some() && pass == DecodePass::Boundary);
      // The readout's measurement, and the screen probes beside it ([`crate::screen_probe`]): they
      // only watch. Native passes only: a companion's decodes arrive over UDP. A full pass opens the
-@@ -4791,15 +4845,14 @@
+@@ -4791,15 +4845,14 @@ pub struct Engine {
      /// (`set_active_radio`) never writes it.
      auto_radio_switch: Option<crate::dto::AutoRadioSwitch>,
      /// The JTDX-style FT8 decoder's last step down this session ([`Engine::apply_decode_result`]),
@@ -633,7 +526,7 @@
      /// What the current FT tier's full passes cost this computer ([`crate::decode_load`]): measured
      /// and shown, never read by any decision.
      decode_load: crate::decode_load::LoadTracker,
-@@ -8388,8 +8441,8 @@
+@@ -8388,8 +8441,8 @@ impl Engine {
              route_target: None,
              auto_radio_switch: None,
              ft8_step_down: None,
@@ -643,7 +536,7 @@
              decode_load: crate::decode_load::LoadTracker::default(),
              dx_box: (String::new(), String::new()),
              last_logged_call: String::new(),
-@@ -8982,11 +9035,10 @@
+@@ -8982,11 +9035,10 @@ impl Engine {
  
      fn apply_settings_inner(&mut self, s: Settings, keep_live_roster: bool) {
          self.remote_readings.invalidate();
@@ -657,7 +550,7 @@
              self.adaptive = None;
          }
          // The station's call before the save ([`Self::note_call_saved`], at the end).
-@@ -23050,9 +23102,12 @@
+@@ -23057,9 +23109,12 @@ Pick the one you operate from on the Contesting tab in Settings.",
          // The decoder's controller keeps its depth (the computer did not change) and counts
          // afresh on the new band or mode.
          if let Some(a) = self.adaptive.as_mut() {
@@ -672,7 +565,7 @@
          // The over owed to a partner the run has already left (#170, #153) is owed on THIS
          // band, in THIS mode. Slot indices from the old context are meaningless for its
          // deadline, and answering a station worked before the switch on the tier or band we
-@@ -37110,7 +37165,7 @@
+@@ -37133,7 +37188,7 @@ contact yourself."
              }
          };
          Some(modes::JtdxRequest {
@@ -681,7 +574,7 @@
              napwid: modes::jtdx::napwid_for_dial((self.settings.dial_mhz * 1e6).max(0.0) as u64),
              hisgrid: hisgrid.to_string(),
              mycall: mycall.to_string(),
-@@ -37142,39 +37197,28 @@
+@@ -37165,39 +37220,28 @@ contact yourself."
      }
  
      /// The preset the JTDX-style decoder runs: the one chosen in Settings, or the one it was
@@ -731,7 +624,7 @@
          Some(Limits {
              cores: crate::decode_load::logical_cores(),
              cores_free: CoresFree::Automatic,
-@@ -37184,166 +37228,193 @@
+@@ -37207,166 +37251,193 @@ contact yourself."
          })
      }
  
@@ -1053,7 +946,7 @@
          });
      }
  
-@@ -37372,7 +37443,7 @@
+@@ -37395,7 +37466,7 @@ contact yourself."
          // (WSJT-X's table for automatic, an explicit count capped at the logical cores).
          let threads = match preset {
              Some(_) if tier == Tier::Ft8 => {
@@ -1062,7 +955,7 @@
              }
              _ => 1,
          };
-@@ -37433,6 +37504,7 @@
+@@ -37456,6 +37527,7 @@ contact yourself."
                  activity: false,
                  jtdx: None,
                  jtdx_preset: None,
@@ -1070,7 +963,7 @@
                  measure: None,
                  frame_time_ms: 0,
                  harq_reset: false,
-@@ -37466,6 +37538,7 @@
+@@ -37489,6 +37561,7 @@ contact yourself."
                  activity: false,
                  jtdx: None,
                  jtdx_preset: None,
@@ -1078,7 +971,7 @@
                  measure: None,
                  frame_time_ms: 0,
                  harq_reset: false,
-@@ -37488,6 +37561,7 @@
+@@ -37511,6 +37584,7 @@ contact yourself."
          // nothing cross-frame-combines (each frame decoded RV0-only).
          let harq_reset = !self.settings.harq_enabled;
          let jtdx = self.jtdx_request();
@@ -1086,7 +979,7 @@
          let measure = self.pass_spec(pass, jtdx.is_some());
          // Monotonic ms timestamp for cross-frame IR-HARQ keying (FT1); only
          // differences (≤ 30 s) and the low 32 bits matter, so a slot-derived
-@@ -37599,15 +37673,14 @@
+@@ -37622,15 +37696,14 @@ contact yourself."
              ap_cq_only: self.settings.ap_cq_only,
              activity: self.special_activity(),
              jtdx,
@@ -1106,7 +999,7 @@
              measure,
              frame_time_ms,
              harq_reset,
-@@ -37640,14 +37713,11 @@
+@@ -37663,14 +37736,11 @@ contact yourself."
      /// flight (epoch moved), preserving exactly the semantics of the synchronous
      /// [`Engine::ingest`] / [`Engine::ingest_early`] for the case that survives.
      pub fn apply_decode_result(&mut self, result: DecodeResult) -> DecodeApplied {
@@ -1124,6 +1017,8 @@
          }
          // The readout records every measured pass, a stale one too, for the same reason.
          if let Some(m) = result.measured {
+diff --git a/src/engine/ft4_jtdx_tests.rs b/src/engine/ft4_jtdx_tests.rs
+index 23b71f6..266583c 100644
 --- a/src/engine/ft4_jtdx_tests.rs
 +++ b/src/engine/ft4_jtdx_tests.rs
 @@ -1,7 +1,7 @@
@@ -1135,7 +1030,7 @@
  
  use super::*;
  use crate::settings::{DecoderStyle, JtdxCustom, JtdxPreset};
-@@ -70,6 +70,6 @@
+@@ -70,6 +70,6 @@ fn ft4_takes_swl_from_the_preset() {
  }
  
  #[test]
@@ -1143,7 +1038,10 @@
 +fn ft4_never_feeds_ft8_s_controller() {
      assert!(job(&station(|_| {})).jtdx_preset.is_none());
  }
---- a/src/engine/jtdx_custom_tests.rs
+diff --git a/src/engine/jtdx_custom_tests.rs b/src/engine/jtdx_custom_tests.rs
+new file mode 100644
+index 0000000..ce3af0b
+--- /dev/null
 +++ b/src/engine/jtdx_custom_tests.rs
 @@ -0,0 +1,97 @@
 +//! What the JTDX-style decoders are asked for under Custom while its full passes run long (#583):
@@ -1243,9 +1141,11 @@
 +    let r = asked(job(&e));
 +    assert_eq!((r.ft4_depth, r.knobs.swl), (3, false));
 +}
+diff --git a/src/settings.rs b/src/settings.rs
+index 98f9dff..c734b71 100644
 --- a/src/settings.rs
 +++ b/src/settings.rs
-@@ -4917,7 +4917,7 @@
+@@ -4917,7 +4917,7 @@ impl Default for JtdxCustom {
  /// multithreaded decoder (`mainwindow.cpp:1911-1955`: 3 cycles, sensitivity 3, RX-frequency
  /// sensitivity 3, wideband DX-call search on, no thinning) on WSJT-X's automatic thread count,
  /// so it finishes inside the budget. EASY is the light rung under it, for a slow computer and
@@ -1254,6 +1154,8 @@
  /// automatic thread count, so a multi-core computer spreads it as it spreads KEEN (#583: on one
  /// thread, Easy could finish after Keen). LUDICROUS is KEEN with JTDX's SWL mode and up to ft8var's ceiling of 12
  /// threads (never more than the computer's logical cores).
+diff --git a/tests/decode_load.rs b/tests/decode_load.rs
+index 67f5eb3..27e36c4 100644
 --- a/tests/decode_load.rs
 +++ b/tests/decode_load.rs
 @@ -1,7 +1,7 @@
@@ -1265,7 +1167,7 @@
  
  use std::sync::Mutex;
  use std::time::Duration;
-@@ -147,13 +147,19 @@
+@@ -147,13 +147,19 @@ fn slow_passes_read_as_running_late_and_the_guard_is_unchanged() {
          &mut e,
          1,
          DecodePass::Boundary,
@@ -1287,7 +1189,7 @@
      assert_eq!(
          r.preset,
          Some(JtdxPreset::Ludicrous),
-@@ -169,7 +175,11 @@
+@@ -169,7 +175,11 @@ fn slow_passes_read_as_running_late_and_the_guard_is_unchanged() {
      let r = e.snapshot().decode_load.expect("shown");
      assert_eq!(r.preset, Some(JtdxPreset::Keen));
      assert!(r.stepped_down);
@@ -1300,6 +1202,8 @@
  }
  
  #[test]
+diff --git a/tests/ft8_cpu_guard.rs b/tests/ft8_cpu_guard.rs
+index 810ae51..139ece9 100644
 --- a/tests/ft8_cpu_guard.rs
 +++ b/tests/ft8_cpu_guard.rs
 @@ -1,15 +1,17 @@
@@ -1327,7 +1231,7 @@
  use tempo_app::settings::{DecoderStyle, JtdxPreset, Settings};
  
  fn station(preset: JtdxPreset) -> Engine {
-@@ -32,7 +34,7 @@
+@@ -32,7 +34,7 @@ fn full_pass(e: &mut Engine, slot: u64, took: Duration) {
      let _ = e.apply_decode_result(result);
  }
  
@@ -1336,14 +1240,15 @@
  const ON_TIME: Duration = Duration::from_millis(400);
  
  #[test]
-@@ -51,16 +53,18 @@
+@@ -50,6 +52,7 @@ fn late_passes_step_down_one_preset_at_a_time_to_easy_and_stop_there() {
+     // The first pass after a start is not counted when late (#583): an on-time one uses it up.
      full_pass(&mut e, 0, ON_TIME);
  
-     full_pass(&mut e, 1, LATE);
 +    full_pass(&mut e, 1, LATE);
+     full_pass(&mut e, 1, LATE);
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Keen);
      let sd = e.snapshot().ft8_step_down.expect("the step is told");
-     assert_eq!(
+@@ -57,9 +60,10 @@ fn late_passes_step_down_one_preset_at_a_time_to_easy_and_stop_there() {
          (sd.from, sd.to),
          (JtdxPreset::Ludicrous, Some(JtdxPreset::Keen))
      );
@@ -1352,15 +1257,15 @@
 +    assert_eq!(sd.decode_ms, 6_500);
 +    assert_eq!(sd.budget_ms, JTDX_STEP_DOWN_LIMIT.as_millis() as u32);
  
-     full_pass(&mut e, 2, LATE);
 +    full_pass(&mut e, 2, LATE);
+     full_pass(&mut e, 2, LATE);
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Easy);
      let sd = e.snapshot().ft8_step_down.expect("told");
-     assert_eq!((sd.from, sd.to), (JtdxPreset::Keen, Some(JtdxPreset::Easy)));
-@@ -89,33 +93,19 @@
+@@ -88,34 +92,20 @@ fn late_passes_step_down_one_preset_at_a_time_to_easy_and_stop_there() {
+     );
  }
  
- #[test]
+-#[test]
 -fn custom_steps_down_to_easy_for_the_session() {
 -    let mut e = station(JtdxPreset::Custom);
 -    full_pass(&mut e, 0, ON_TIME);
@@ -1376,7 +1281,7 @@
 -    );
 -}
 -
--#[test]
+ #[test]
  fn a_late_result_of_a_preset_no_longer_running_steps_nothing() {
      let mut e = station(JtdxPreset::Ludicrous);
      full_pass(&mut e, 0, ON_TIME);
@@ -1394,7 +1299,7 @@
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Keen);
  }
  
-@@ -124,6 +114,7 @@
+@@ -124,6 +114,7 @@ fn choosing_a_preset_in_settings_starts_over() {
      let mut e = station(JtdxPreset::Ludicrous);
      full_pass(&mut e, 0, ON_TIME);
      full_pass(&mut e, 1, LATE);
@@ -1402,7 +1307,7 @@
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Keen);
      let mut st = e.settings().clone();
      st.jtdx_preset = JtdxPreset::Keen;
-@@ -149,9 +140,9 @@
+@@ -149,9 +140,9 @@ fn the_standard_decoder_has_no_guard() {
      assert!(e.snapshot().ft8_step_down.is_none());
  }
  
@@ -1415,7 +1320,7 @@
  #[test]
  fn custom_does_not_count_a_late_first_pass() {
      let mut e = station(JtdxPreset::Custom);
-@@ -159,6 +150,8 @@
+@@ -159,6 +150,8 @@ fn custom_does_not_count_a_late_first_pass() {
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Custom, "after a start");
      assert!(e.snapshot().ft8_step_down.is_none());
      full_pass(&mut e, 2, LATE);
@@ -1424,7 +1329,7 @@
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Easy);
  
      for change in 0..3 {
-@@ -185,6 +178,7 @@
+@@ -185,6 +178,7 @@ fn custom_does_not_count_a_late_first_pass() {
              "change {change}"
          );
          full_pass(&mut e, 3, LATE);
@@ -1432,7 +1337,10 @@
          assert_eq!(e.jtdx_preset_running(), JtdxPreset::Easy, "change {change}");
      }
  }
---- a/tests/ft8_custom_keeps_its_settings.rs
+diff --git a/tests/ft8_custom_keeps_its_settings.rs b/tests/ft8_custom_keeps_its_settings.rs
+new file mode 100644
+index 0000000..9982e09
+--- /dev/null
 +++ b/tests/ft8_custom_keeps_its_settings.rs
 @@ -0,0 +1,278 @@
 +//! The JTDX-style FT8 decoder under Custom keeps the operator's own settings by the rule Easy,
@@ -1713,7 +1621,10 @@
 +        "for the session, across a band change"
 +    );
 +}
---- a/tests/ft8_keeps_the_chosen_preset.rs
+diff --git a/tests/ft8_keeps_the_chosen_preset.rs b/tests/ft8_keeps_the_chosen_preset.rs
+new file mode 100644
+index 0000000..41be29d
+--- /dev/null
 +++ b/tests/ft8_keeps_the_chosen_preset.rs
 @@ -0,0 +1,371 @@
 +//! The JTDX-style FT8 decoder keeps the preset the operator chose (#583), through the engine as
@@ -2087,6 +1998,8 @@
 +        assert_eq!(e.jtdx_preset_running(), JtdxPreset::Ludicrous);
 +    }
 +}
+diff --git a/tests/issue_583.rs b/tests/issue_583.rs
+index f3f0d9c..eb0f2d8 100644
 --- a/tests/issue_583.rs
 +++ b/tests/issue_583.rs
 @@ -1,5 +1,5 @@
@@ -2096,7 +2009,7 @@
  //! session, and Easy must not run on one thread. The slow pass is injected
  //! (`DecodeResult::with_jtdx_took`).
  use std::time::Duration;
-@@ -42,15 +42,16 @@
+@@ -42,15 +42,16 @@ fn full_pass(e: &mut Engine, slot: u64, took: Duration) -> u32 {
  }
  
  #[test]
@@ -2118,7 +2031,7 @@
      );
      for slot in 3..243 {
          full_pass(&mut e, slot, Duration::from_millis(400));
-@@ -58,7 +59,7 @@
+@@ -58,7 +59,7 @@ fn rv583_one_late_pass_then_an_hour_on_time_returns_to_the_chosen_preset() {
      assert_eq!(
          e.jtdx_preset_running(),
          JtdxPreset::Ludicrous,
@@ -2127,7 +2040,7 @@
      );
  }
  
-@@ -103,11 +104,12 @@
+@@ -103,11 +104,12 @@ fn rv583_a_chosen_preset_keeps_its_threads_through_on_time_passes() {
      }
  }
  
@@ -2142,23 +2055,25 @@
  fn first_late_pass_is_forgiven(e: &mut Engine, slot: u64, chosen: JtdxPreset, then: JtdxPreset) {
      full_pass(e, slot, LATE);
      assert_eq!(
-@@ -122,8 +124,14 @@
+@@ -120,10 +122,16 @@ fn first_late_pass_is_forgiven(e: &mut Engine, slot: u64, chosen: JtdxPreset, th
+         "nothing is told about a pass not counted"
+     );
      full_pass(e, slot + 1, LATE);
-     assert_eq!(
-         e.jtdx_preset_running(),
++    assert_eq!(
++        e.jtdx_preset_running(),
 +        chosen,
 +        "the first pass was counted"
 +    );
 +    full_pass(e, slot + 2, LATE);
-+    assert_eq!(
-+        e.jtdx_preset_running(),
+     assert_eq!(
+         e.jtdx_preset_running(),
          then,
 -        "the next late pass steps down"
 +        "the next two late passes step down"
      );
  }
  
-@@ -159,6 +167,7 @@
+@@ -159,6 +167,7 @@ fn rv583_a_late_first_pass_after_a_preset_is_picked_again_keeps_it() {
      let mut e = station(JtdxPreset::Ludicrous);
      full_pass(&mut e, 1, ON_TIME);
      full_pass(&mut e, 2, LATE);
@@ -2166,8 +2081,8 @@
      assert_eq!(e.jtdx_preset_running(), JtdxPreset::Keen);
      for preset in [JtdxPreset::Keen, JtdxPreset::Ludicrous] {
          let mut st = e.settings().clone();
-@@ -206,3 +215,47 @@
-         "a deferred late pass on Easy was not said: {said:?}"
+@@ -218,3 +227,35 @@ fn the_decoders_automatic_count_is_the_ladders() {
+         logical_cores()
      );
  }
 +
@@ -2200,17 +2115,5 @@
 +        full_pass(&mut e, 44, ON_TIME),
 +        own,
 +        "the thread is given back"
-+    );
-+}
-+
-+#[test]
-+fn the_decoders_automatic_count_is_the_ladders() {
-+    // Two places resolve automatic: the decoder for a `0` (Custom, and Easy under Custom), and the
-+    // presets' ladder (`auto_threads`). Run under `taskset -c 0-3` this is the 4-thread case.
-+    assert_eq!(
-+        modes::jtdx::threads_for(0) as u32,
-+        auto_threads(logical_cores()),
-+        "{} logical cores",
-+        logical_cores()
 +    );
 +}

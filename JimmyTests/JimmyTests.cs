@@ -20166,6 +20166,7 @@ static class JimmyTests
         {
             new OtaSpot { Program = "POTA", Reference = "US-1234", Activator = "AF0EC/P", FreqKhz = 14074, Location = "US-ID", SpotTimeUnix = now - 300 },
             new OtaSpot { Program = "POTA", Reference = "US-0001", Activator = "K0TWO", FreqKhz = 14074, Location = "US-ID,US-WY", SpotTimeUnix = now - 300 },
+            new OtaSpot { Program = "POTA", Reference = "US-2001", Activator = "W1AW/9WI", FreqKhz = 7074, Location = "US-WI", SpotTimeUnix = now - 300 },
         };
         try
         {
@@ -20182,6 +20183,9 @@ static class JimmyTests
             Check("spotted on another band -> no suggestion", StationLocation.NewestSpotPark("AF0EC", "40m", DateTime.UtcNow) == null, true);
             Check("spot from over 30 minutes before the contact -> no suggestion",
                 StationLocation.NewestSpotPark("AF0EC", "20m", DateTime.UtcNow.AddMinutes(40)) == null, true);
+            // Nexus's same-station rule (KF4CCG, 2026-12-23): one W1AW/xx's spot is not every W1AW's.
+            CheckStr("the spotted W1AW/9WI -> its park", StationLocation.NewestSpotPark("W1AW/9WI", "40m", DateTime.UtcNow)?.Reference, "US-2001");
+            Check("another W1AW station (W1AW/2NJ) -> no park", StationLocation.NewestSpotPark("W1AW/2NJ", "40m", DateTime.UtcNow) == null, true);
 
             StationLocation.SetForTest(null, spots);
             CheckStr("grid heard before the engine sent its table -> blank, not a guess", StationLocation.ResolveState("MO", "DN43"), null);

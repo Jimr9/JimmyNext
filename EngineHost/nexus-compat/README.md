@@ -624,7 +624,13 @@ Since 2026-11-18 there is a tenth, `tempo-app-cq-none.patch` (below). It touches
 as `tempo-app-engine.patch` but is made against clean Nexus and applies first (patches apply in
 name order), so it can be deleted on its own.
 
-### Nexus 1.27 fixes copied early -- six `*-v127-*` patches (added 2026-12-21, operator's request)
+### Nexus 1.27 fixes copied early -- three `*-v127-*` patches left (added 2026-12-21, operator's request)
+
+**2026-12-23, pin v1.26.4:** `libtempo-v127-ft8var`, `ft8-v127-decoder` and `modes-v127-jtdx` retired (the
+ft8var lock and the automatic thread count are in 1.26.3). `tempo-app-v127-decoder` regenerated on 1.26.4:
+its `auto_threads` hunk and six of its seven `adaptive/tests.rs` hunks are upstream; #583's kept preset,
+Easy's thread step and their tests stay. The W1AW patch `propagation-dxcc-state-suffix.patch` (added
+2026-12-22) is retired too: #742 is fixed in 1.26.4.
 
 Seven upstream commits from the unreleased 1.27 train, applied in order on top of the patched
 v1.26.2 (each applies cleanly there) and saved as one patch per folder. Names sort after each
@@ -640,10 +646,6 @@ start late), `8ac118ec8` + `20736642c` (log why a spawned rigctld exited, one li
 port), with upstream's own tests for the decoder fixes (`33702ad41`, `0994911ca`, crate tests only). Not taken: the split-off fixes (`004189317`, `7c186a80a`, `0a1cfdeac`), which need #698's
 receiver_follow.rs.
 
-- `libtempo-v127-ft8var.patch` (`libtempo`): `ft8var_cabi.f90`, `vendor/wsjtx/lib/ft8var/subtractft8var.f90`.
-  **How to check:** `grep -n "critical" libtempo/vendor/wsjtx/lib/ft8var/subtractft8var.f90`.
-- `ft8-v127-decoder.patch` (`crates/ft8`): `src/var.rs`, `tests/ft8var.rs`.
-- `modes-v127-jtdx.patch` (`crates/modes`): `src/jtdx.rs`.
 - `tempo-app-v127-decoder.patch` (`crates/tempo-app`): `adaptive.rs` (+ tests), `decode_load.rs`,
   `dto.rs`, `engine.rs` (+ `engine/ft4_jtdx_tests.rs`), `settings.rs`, `tests/decode_load.rs`,
   `tests/ft8_cpu_guard.rs`, `tests/issue_583.rs`. Jimmy Next keeps a late pass that steps nothing

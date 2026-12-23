@@ -163,13 +163,9 @@ $PatchTargets = @{
     "tempo-audio-rigctld-test-portability.patch" = "crates\tempo-audio"
     "tempo-fast-sys-build.patch"                 = "crates\tempo-fast-sys"
     # Nexus 1.27 fixes copied onto the pin early (operator, 2026-12-21); retire at 1.27.
-    "libtempo-v127-ft8var.patch"                 = "libtempo"
     "tempo-base-v127-applog.patch"               = "crates\tempo-base"
-    "ft8-v127-decoder.patch"                     = "crates\ft8"
-    "modes-v127-jtdx.patch"                      = "crates\modes"
     "tempo-app-v127-decoder.patch"               = "crates\tempo-app"
     "tempo-audio-v127-cat.patch"                 = "crates\tempo-audio"
-    "propagation-dxcc-state-suffix.patch"        = "crates\propagation"
 }
 
 # patch.exe writes "checking file ..." to stdout but any warning/failure detail to stderr;

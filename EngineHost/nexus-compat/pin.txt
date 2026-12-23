@@ -6,7 +6,14 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# Upgraded 2026-12-17 (operator's request) to STABLE v1.26.2 (2026-12-17, an ANNOTATED tag, object
+# Upgraded 2026-12-23 (operator's request) to STABLE v1.26.4 (2026-12-23, an ANNOTATED tag, object
+# 5f4eddd7, commit b738aecc) from v1.26.2, through 1.26.3: #742 W1AW/5AR-style calls are their US state
+# (our propagation-dxcc-state-suffix.patch retired), the ft8var subtract lock and the automatic
+# thread count on 4 or fewer threads (libtempo-v127-ft8var, ft8-v127-decoder and modes-v127-jtdx
+# retired: all upstream). tempo-app-v127-decoder.patch regenerated: its auto_threads hunk and six
+# of its seven adaptive/tests.rs hunks are upstream; #583's kept preset and Easy's thread step stay.
+# The other eleven patches apply as they were. EQSL_PROGRAM_VERSION 1.26.4. Rollback: commit 2576cb4.
+# Was: upgraded 2026-12-17 (operator's request) to STABLE v1.26.2 (2026-12-17, an ANNOTATED tag, object
 # cb97302d, commit 27fd6040) from v1.26.1: the transmit-safety fix release (a Stop TX pressed while
 # an over is being made keys nothing; Call CQ/Tx no longer wait for a decode; a refused or
 # unconfirmed split is turned off before anything keys; #651 MY_STATE code rule; #663 RST sent).
@@ -124,10 +131,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.2
-NEXUS_COMMIT=27fd604003fe1fa778af0dec63691e6b4dc5f237
+NEXUS_TAG=v1.26.4
+NEXUS_COMMIT=b738aecc686a55fad84c7b7948a5d253ef62d257
 
-# DISPOSITION: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.
+# DISPOSITION: 2026-12-23 -- pinned AT stable v1.26.4 (operator asked), plus the 1.27 backports above.
+# Was: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.
 # Was: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.
 # Was: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-06 -- pinned AT pre-release v1.26.0-beta.6 for a tester build (operator asked), nothing from main.

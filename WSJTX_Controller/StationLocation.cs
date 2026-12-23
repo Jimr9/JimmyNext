@@ -221,12 +221,10 @@ namespace WSJTX_Controller
 
         // The station itself, without a portable marker: AF0EC/P and AF0EC match; KH8/N0CALL keeps
         // its longer side, the call.
-        private static string CallKey(string call)
-        {
-            if (string.IsNullOrWhiteSpace(call)) return "";
-            var parts = call.Trim().ToUpperInvariant().Split('/');
-            return parts.OrderByDescending(p => p.Length).First();
-        }
+        // The same station, Nexus's way (tempo_core::message::same_call): K1ABC/P is K1ABC, but
+        // W1AW/9WI and W1AW/2NJ are two stations, so one W1AW spot names only its own station
+        // (KF4CCG, 2026-12-23: every W1AW/xx took one W1AW's park).
+        private static string CallKey(string call) => ParkChoices.CallKey(call);
 
         private static string SpotBand(OtaSpot s) =>
             s.FreqKhz > 0 ? AdifImporter.NormalizeBand("", (s.FreqKhz / 1000.0).ToString("0.000###", CultureInfo.InvariantCulture)) : "";

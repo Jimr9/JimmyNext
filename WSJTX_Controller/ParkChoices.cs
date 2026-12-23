@@ -24,12 +24,10 @@ namespace WSJTX_Controller
         private static readonly Dictionary<string, Choice> _byCall = new Dictionary<string, Choice>(StringComparer.OrdinalIgnoreCase);
         private static readonly object _lock = new object();
 
-        // The station itself without a portable marker: K5BTM/P and K5BTM are one station.
-        internal static string CallKey(string call)
-        {
-            if (string.IsNullOrWhiteSpace(call)) return "";
-            return call.Trim().ToUpperInvariant().Split('/').OrderByDescending(p => p.Length).First();
-        }
+        // The station itself, Nexus's base call (tempo_core::message::base_call): K5BTM/P and K5BTM
+        // are one station; W1AW/9WI and W1AW/2NJ are two (KF4CCG, 2026-12-23).
+        internal static string CallKey(string call) =>
+            string.IsNullOrWhiteSpace(call) ? "" : OpenSpotting.BaseCall(call);
 
         // A park's location as the POTA directory gives it ("US-ID", or "US-ID,US-WY" for a park in
         // two): the state only when it is exactly one US state.
