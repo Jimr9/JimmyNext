@@ -11,10 +11,10 @@ namespace WSJTX_Controller
     public partial class LogbookWindow
     {
         private Button _editCleanupBtn;
-        private ToolStripMenuItem _historyItem;
 
-        // After the Edit Log footer's other buttons: Clean Up..., a menu. Enter, Space or the
-        // Applications key opens it; the arrow keys move through it, as every menu.
+        // After the Edit Log footer's other buttons: Clean Up..., a menu. Enter or Space opens it;
+        // the arrow keys move through it, as every menu. A standard Windows menu (NativeMenu,
+        // 2026-12-23), which JAWS and NVDA read at once.
         private void AddCleanupButton(Panel footer, Font font, int x, int tabIndex)
         {
             _editCleanupBtn = new Button
@@ -22,18 +22,19 @@ namespace WSJTX_Controller
                 Text = "Clean Up...", AccessibleName = "Clean up the log", Font = font,
                 Location = new Point(x, 4), Size = new Size(90, 23), TabIndex = tabIndex,
             };
-            var menu = new ContextMenuStrip();
-            menu.Items.Add(new ToolStripMenuItem("Find &Duplicates...", null, (s, e) => ShowCleanup(new DuplicatesDlg())));
-            menu.Items.Add(new ToolStripMenuItem("&Check the Log...", null, (s, e) => ShowCleanup(new CheckLogDlg())));
-            _historyItem = new ToolStripMenuItem("&History of Selected Contact...", null, (s, e) => ShowHistory());
-            menu.Items.Add(_historyItem);
-            menu.Items.Add(new ToolStripMenuItem("Update from Call&book...", null, (s, e) => ShowCallbookUpdate()));
-            menu.Items.Add(new ToolStripMenuItem("&Recently Deleted...", null, (s, e) => ShowCleanup(new DeletedDlg())));
-            menu.Items.Add(new ToolStripMenuItem("&Undo a Change...", null, (s, e) => ShowCleanup(new UndoRunsDlg())));
-            menu.Opening += (s, e) => _historyItem.Enabled = _editLv.SelectedItems.Count == 1;
-            _editCleanupBtn.Click += (s, e) => menu.Show(_editCleanupBtn, new Point(0, _editCleanupBtn.Height));
+            _editCleanupBtn.Click += (s, e) => CleanupMenu().Show(_editCleanupBtn, new Point(0, _editCleanupBtn.Height));
             footer.Controls.Add(_editCleanupBtn);
         }
+
+        // Built each time it opens, so History of Selected Contact is unavailable unless exactly
+        // one contact is selected.
+        internal NativeMenu CleanupMenu() => new NativeMenu()
+            .Add("Find &Duplicates...", () => ShowCleanup(new DuplicatesDlg()))
+            .Add("&Check the Log...", () => ShowCleanup(new CheckLogDlg()))
+            .Add("&History of Selected Contact...", ShowHistory, enabled: _editLv.SelectedItems.Count == 1)
+            .Add("Update from Call&book...", ShowCallbookUpdate)
+            .Add("&Recently Deleted...", () => ShowCleanup(new DeletedDlg()))
+            .Add("&Undo a Change...", () => ShowCleanup(new UndoRunsDlg()));
 
         // QSL (2026-11-09): the selected contacts to LoTW now, and Nexus's paper-card queue.
         internal Action<List<int>> UploadToLotw;
@@ -46,21 +47,24 @@ namespace WSJTX_Controller
                 Text = "QSL...", AccessibleName = "QSL for selected contacts", Font = font,
                 Location = new Point(x, 4), Size = new Size(70, 23), TabIndex = tabIndex,
             };
-            var menu = new ContextMenuStrip();
-            var upload = new ToolStripMenuItem("Upload Selected to &LoTW", null, (s, e) => UploadSelectedToLotw());
-            var queue = new ToolStripMenuItem("&Queue Paper Card", null, (s, e) => PaperCard("queue", null));
-            var unqueue = new ToolStripMenuItem("&Remove from Card Queue", null, (s, e) => PaperCard("unqueue", null));
-            var bureau = new ToolStripMenuItem("Mark Card Sent by &Bureau", null, (s, e) => PaperCard("sent", "bureau"));
-            var direct = new ToolStripMenuItem("Mark Card Sent &Direct", null, (s, e) => PaperCard("sent", "direct"));
-            var list = new ToolStripMenuItem("Show &Cards to Send", null, (s, e) => ShowCardsToSend());
-            menu.Items.AddRange(new ToolStripItem[] { upload, new ToolStripSeparator(), queue, unqueue, bureau, direct, new ToolStripSeparator(), list });
-            menu.Opening += (s, e) =>
-            {
-                bool any = _editLv.SelectedItems.Count > 0;
-                foreach (var item in new[] { upload, queue, unqueue, bureau, direct }) item.Enabled = any;
-            };
-            _editQslBtn.Click += (s, e) => menu.Show(_editQslBtn, new Point(0, _editQslBtn.Height));
+            _editQslBtn.Click += (s, e) => QslMenu().Show(_editQslBtn, new Point(0, _editQslBtn.Height));
             footer.Controls.Add(_editQslBtn);
+        }
+
+        // Built each time it opens: the items for selected contacts are unavailable with none
+        // selected. A standard Windows menu (NativeMenu, 2026-12-23).
+        internal NativeMenu QslMenu()
+        {
+            bool any = _editLv.SelectedItems.Count > 0;
+            return new NativeMenu()
+                .Add("Upload Selected to &LoTW", UploadSelectedToLotw, enabled: any)
+                .Separator()
+                .Add("&Queue Paper Card", () => PaperCard("queue", null), enabled: any)
+                .Add("&Remove from Card Queue", () => PaperCard("unqueue", null), enabled: any)
+                .Add("Mark Card Sent by &Bureau", () => PaperCard("sent", "bureau"), enabled: any)
+                .Add("Mark Card Sent &Direct", () => PaperCard("sent", "direct"), enabled: any)
+                .Separator()
+                .Add("Show &Cards to Send", ShowCardsToSend);
         }
 
         private void UploadSelectedToLotw()

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WSJTX_Controller
@@ -48,39 +47,15 @@ namespace WSJTX_Controller
         private static void ShowNow(Control owner, WsjtxClient client)
         {
             if (owner.IsDisposed || !owner.IsHandleCreated) return;
-            string[] labels = Labels;
-            IntPtr menu = CreatePopupMenu();
-            if (menu == IntPtr.Zero) return;
-            try
+            // Opens on the first line, FT8, so it reads from the top; the current one is said as
+            // "checked" (Jim, 2026-12-22).
+            var menu = new NativeMenu();
+            foreach (string label in Labels)
             {
-                for (int i = 0; i < labels.Length; i++)
-                    AppendMenu(menu, MF_STRING | (IsCurrent(labels[i], client) ? MF_CHECKED : 0), (UIntPtr)(uint)(i + 1), labels[i]);
-                var at = owner.PointToScreen(new Point(Math.Max(0, owner.ClientSize.Width / 2 - 60), Math.Max(0, owner.ClientSize.Height / 3)));
-                // Windows needs its owner in front for the menu to close when focus moves away.
-                SetForegroundWindow(owner.Handle);
-                // Opens on the first line, FT8, so it reads from the top; the current one is said
-                // as "checked" (Jim, 2026-12-22). A menu opened from the keyboard starts with no
-                // line chosen; the Down key it finds waiting chooses the first.
-                PostMessage(owner.Handle, WM_KEYDOWN, (IntPtr)VK_DOWN, IntPtr.Zero);
-                int cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, at.X, at.Y, owner.Handle, IntPtr.Zero);
-                PostMessage(owner.Handle, WM_NULL, IntPtr.Zero, IntPtr.Zero);   // as Windows' TrackPopupMenu notes ask
-                if (cmd > 0 && cmd <= labels.Length) Pick(labels[cmd - 1], client);
+                string chosen = label;
+                menu.Add(label, () => Pick(chosen, client), isChecked: IsCurrent(label, client));
             }
-            finally
-            {
-                DestroyMenu(menu);
-            }
+            menu.Show(owner, new Point(Math.Max(0, owner.ClientSize.Width / 2 - 60), Math.Max(0, owner.ClientSize.Height / 3)));
         }
-
-        private const uint MF_STRING = 0x0000, MF_CHECKED = 0x0008;
-        private const uint TPM_LEFTALIGN = 0x0000, TPM_TOPALIGN = 0x0000, TPM_NONOTIFY = 0x0080, TPM_RETURNCMD = 0x0100;
-        private const int WM_NULL = 0x0000, WM_KEYDOWN = 0x0100, VK_DOWN = 0x28;
-
-        [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
-        [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr hMenu);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr hMenu, uint flags, UIntPtr id, string text);
-        [DllImport("user32.dll")] private static extern int TrackPopupMenuEx(IntPtr hMenu, uint flags, int x, int y, IntPtr hWnd, IntPtr tpm);
-        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
-        [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     }
 }
