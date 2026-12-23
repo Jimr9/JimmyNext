@@ -23523,6 +23523,7 @@ static class JimmyTests
     {
         Console.WriteLine("\n── Chat window: modes, frequencies, reading choices, Options pages ──");
         CheckStr("the chat modes, in menu order", string.Join(",", ChatModes.All.Select(m => m.Label)), "RTTY,PSK31,JTTY,JS8,CW");
+        CheckStr("the protocol menu's lines, in order", string.Join(",", ProtocolMenu.Labels), "FT8,FT4,FT2,WSPR,RTTY,PSK31,JTTY,JS8,CW");
         Check("RTTY 20 m is Nexus's 14.083", ChatModes.DialHz(ChatModes.Rtty, 5, k => null) == 14083000, true);
         Check("PSK31 20 m is 14.070", ChatModes.DialHz(ChatModes.Psk, 5, k => null) == 14070000, true);
         Check("JS8 40 m is 7.078", ChatModes.DialHz(ChatModes.Js8, 3, k => null) == 7078000, true);
