@@ -217,6 +217,7 @@ namespace WSJTX_Controller
                 ChatSendingText = r.TryGetProperty("txText", out var tt) && tt.ValueKind == JsonValueKind.String ? tt.GetString() : "";
                 string err = r.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String ? er.GetString() : null;
                 if (!string.IsNullOrEmpty(err) && err != ChatError) DebugOutput($"{Time()} [CHAT] {m.Label}: {err}");
+                bool errChanged = err != ChatError;
                 ChatError = err;
                 ChatWpm = r.TryGetProperty("wpm", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetInt32() : 0;
                 var heard = new List<string>();
@@ -275,7 +276,7 @@ namespace WSJTX_Controller
                 // The window keeps the last 20,000 characters.
                 if (transcript.Length > 24000) transcript.Remove(0, transcript.Length - 20000);
                 if (added) _chatWindow?.RefreshTranscript();
-                if (added || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
+                if (added || errChanged || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
             }
         }
 
@@ -312,6 +313,13 @@ namespace WSJTX_Controller
                 if (resp != null && resp.StartsWith("OK"))
                 {
                     DebugOutput($"{Time()} [CHAT] {CurrentChatMode?.Label} sent: {one}");
+                    // What I send shows in the window too, so it reads like a chat room (Jim, 2026-12-24).
+                    if (CurrentChatMode is ChatMode sm && _chatTranscripts.TryGetValue(sm.Key, out var sb))
+                    {
+                        if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append("\r\n");
+                        sb.Append($"{(string.IsNullOrEmpty(myCall) ? "Me" : myCall)}: {one.Trim()}\r\n");
+                        _chatWindow?.RefreshTranscript();
+                    }
                     done?.Invoke(null);
                 }
                 else
@@ -331,6 +339,15 @@ namespace WSJTX_Controller
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_STOP: {(resp ?? "<no response>")}");
             }, isPriority: true);
+        }
+
+        // Halt in a protocol window (Escape, or the Halt Transmit hotkey): stops a chat send,
+        // a tune carrier and the radio's antenna tuner. Changes nothing in the FT lists.
+        internal void ProtocolHalt()
+        {
+            ChatStop();
+            if (tuning) ToggleTuningProcess();
+            StopAntennaTunerForHalt();
         }
 
         internal void ChatClear()
@@ -397,7 +414,27 @@ namespace WSJTX_Controller
             string what = ChatSending ? "sending" : "receiving";
             string wpm = m == ChatModes.Cw && ChatWpm > 0 ? $", heard at {ChatWpm} words per minute" : "";
             string err = string.IsNullOrEmpty(ChatError) ? "" : $" {ChatError}";
-            return $"{m.Label}, {band}{(mhz.Length > 0 ? ", " + mhz : "")}, {what}{wpm}.{err}";
+            return $"{LinkProblemText()}{m.Label}, {band}{(mhz.Length > 0 ? ", " + mhz : "")}, {what}{wpm}.{err}";
+        }
+
+        // A protocol window's status box starts with a link problem, so it is heard first
+        // (Jim, 2026-12-24). Empty when the engine and the radio are answering.
+        internal string LinkProblemText()
+        {
+            if (!_directConnected) return "Engine not connected. ";
+            if (_lastCatOk == false) return "Radio not answering on CAT. ";
+            return "";
+        }
+
+        // The chat and WSPR status boxes, updated as a link problem starts or clears.
+        private void RefreshProtocolStatus()
+        {
+            if (ctrl == null || ctrl.IsDisposed || !ctrl.IsHandleCreated) return;
+            ctrl.BeginInvoke(new Action(() =>
+            {
+                if (_chatWindow != null && !_chatWindow.IsDisposed) _chatWindow.RefreshStatus();
+                if (_wsprWindow != null && !_wsprWindow.IsDisposed) _wsprWindow.RefreshStatus();
+            }));
         }
 
         internal void ChatSpellLastCall()

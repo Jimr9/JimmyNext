@@ -129,8 +129,8 @@ namespace WSJTX_Controller
         internal string WsprStatusText()
         {
             string band = CurrentBandStr ?? "band unknown";
-            if (!_wsprTxOn) return $"WSPR, {band}, listening only.";
-            return $"WSPR, {band}, transmitting about {WsprTxPercent} percent of periods at {WsprPowerDbm} dBm.";
+            if (!_wsprTxOn) return $"{LinkProblemText()}WSPR, {band}, listening only.";
+            return $"{LinkProblemText()}WSPR, {band}, transmitting about {WsprTxPercent} percent of periods at {WsprPowerDbm} dBm.";
         }
 
         private void DirectSetBeacon(int percent, int dbm)

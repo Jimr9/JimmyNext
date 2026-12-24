@@ -3630,7 +3630,9 @@ namespace WSJTX_Controller
         // WSPR window (2026-12-22): while another protocol runs, its window is the operating
         // window, and these main-window keys work there too. The FT-only keys do not: their
         // lists and calling are not in use.
-        internal bool HandleProtocolWindowKey(Keys keyData, Form protocolWindow)
+        // Chat window (2026-12-24, Jim): the operator's own transmit keys work there too --
+        // halt, tune, the radio's antenna tuner, power/SWR and F11/F12 -- as set in Options.
+        internal bool HandleProtocolWindowKey(ref Message msg, Keys keyData, Form protocolWindow)
         {
             if (!formLoaded || keyData == Keys.None || wsjtxClient == null) return false;
             bool Is(HotkeyAction a) => hotkeyConfig[a] != Keys.None && keyData == hotkeyConfig[a];
@@ -3645,6 +3647,13 @@ namespace WSJTX_Controller
                 else if (Is(HotkeyAction.ToggleMode)) wsjtxClient.ToggleOperatingMode();
                 else if (Is(HotkeyAction.BandUp)) wsjtxClient.BandUp();
                 else if (Is(HotkeyAction.BandDown)) wsjtxClient.BandDown();
+                else if (Is(HotkeyAction.HaltTx)) wsjtxClient.ProtocolHalt();
+                else if (Is(HotkeyAction.TuneMode)) wsjtxClient.ToggleTuningProcess();
+                else if (Is(HotkeyAction.AntennaTuner)) wsjtxClient.ToggleAntennaTuner();
+                else if (Is(HotkeyAction.PowerSwr)) wsjtxClient.ReportPowerSwr();
+                else if (Is(HotkeyAction.AudioUp)) AudioLevelKey(ref msg, true);
+                else if (Is(HotkeyAction.AudioDown)) AudioLevelKey(ref msg, false);
+                else if (Is(HotkeyAction.NotificationHistory)) OpenNotificationHistoryWindow();
                 else handled = false;
             }
             finally { _activeHotkeyOrigin = prev; }

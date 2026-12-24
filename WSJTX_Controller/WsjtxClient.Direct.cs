@@ -949,6 +949,7 @@ namespace WSJTX_Controller
             _sidebandMismatchAnnounced = false;
             _sidebandMismatchStreak = 0;
             _directConnected = true;
+            RefreshProtocolStatus();
             // UDP-to-Direct parity pass, 2026-08-12: a stale bandIdx/lastDialFrequency surviving
             // from a PRIOR connection could make _directStartupBandResolved's own "band still
             // unknown, pick a fallback and retune" check above see a non-null bandIdx and skip
@@ -998,6 +999,7 @@ namespace WSJTX_Controller
         {
             _directPollTimer?.Stop();
             _directConnected = false;
+            RefreshProtocolStatus();
             // S2 (2026-09-08): leave the semantic-envelope coverage tally in the diag log so a
             // support ZIP shows whether the Nexus semantic path was actually feeding Jimmy this
             // session (decodeRowsWithSemantics / decodeRowsSeen should be ~1.0 with a matched host).
@@ -1523,6 +1525,7 @@ namespace WSJTX_Controller
                 NotifyTargetMonitorsNonActionable();
             }
             _lastCatOk = catOk;
+            RefreshProtocolStatus();
         }
 
         // 2026-09-23: applies the hidden per-application Engine Host OUTPUT level (ctrl.

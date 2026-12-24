@@ -118,7 +118,7 @@ namespace WSJTX_Controller
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { Close(); return true; }
-            if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(keyData, this)) return true;
+            if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
 

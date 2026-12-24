@@ -61,7 +61,7 @@ namespace WSJTX_Controller
             Controls.Add(_goTo);
             y += 32;
 
-            _toneLabel = new Label { Text = "Audio &tone, Hz:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ };
+            _toneLabel = new Label { Text = "A&udio tone, Hz:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ };
             Controls.Add(_toneLabel);
             _tone = new NumericUpDown
             {
@@ -103,13 +103,14 @@ namespace WSJTX_Controller
             Controls.Add(_received);
             y += 226;
 
-            _heardLabel = new Label { Text = "&Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            _heardLabel = new Label { Text = "Hear&d:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
             Controls.Add(_heardLabel);
             _heard = new ListBox
             {
                 Location = new Point(8, y + 20), Size = new Size(620, 80), TabIndex = tab++, IntegralHeight = false, AccessibleName = "Heard",
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
             };
+            _heard.KeyDown += Heard_KeyDown;
             Controls.Add(_heard);
             y += 106;
 
@@ -129,8 +130,8 @@ namespace WSJTX_Controller
             _stop.Click += (s, e) => _client.ChatStop();
             _spell = MakeButton("&Spell last call", "Spell last call", 200, by, tab++, 120);
             _spell.Click += (s, e) => _client.ChatSpellLastCall();
-            _clear = MakeButton("Cle&ar", "Clear received text", 328, by, tab++);
-            _clear.Click += (s, e) => _client.ChatClear();
+            _clear = MakeButton("Cle&ar", "Clear received text and message", 328, by, tab++);
+            _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
             _close = MakeButton("C&lose", "Close, back to FT", 538, by, tab++);
             _close.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _close.Click += (s, e) => Close();
@@ -146,8 +147,8 @@ namespace WSJTX_Controller
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.Escape) { _client.ChatStop(); return true; }
-            if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(keyData, this)) return true;
+            if (keyData == Keys.Escape) { _client.ProtocolHalt(); return true; }
+            if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
@@ -223,7 +224,7 @@ namespace WSJTX_Controller
                 int keep = key == null ? -1 : heard.FindIndex(h => h.Split(',')[0] == key);
                 if (keep >= 0) _heard.SelectedIndex = keep;
                 _heard.EndUpdate();
-                _heardLabel.Text = heard.Count == 0 ? "&Heard: none yet" : $"&Heard: {heard.Count}";
+                _heardLabel.Text = heard.Count == 0 ? "Hear&d: none yet" : $"Hear&d: {heard.Count}";
             }
             int? idx = _client.CurrentBandIndex;
             if (_chosenBand.HasValue && (idx == _chosenBand || DateTime.UtcNow - _chosenAt > TimeSpan.FromSeconds(15)))
@@ -284,6 +285,24 @@ namespace WSJTX_Controller
                 e.SuppressKeyPress = true;
                 Send();
             }
+        }
+
+        // Enter on a heard call: the call goes at the start of the message, and the cursor
+        // to its end, ready to type the rest (Jim, 2026-12-24).
+        private void Heard_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode != Keys.Enter || e.Modifiers != Keys.None) return;
+            if (!(_heard.SelectedItem is string item)) return;
+            e.SuppressKeyPress = true;
+            string call = item.Split(',')[0].Trim();
+            if (call.Length == 0) return;
+            string rest = _compose.Text.TrimStart();
+            if (!rest.StartsWith(call + " ", StringComparison.OrdinalIgnoreCase) && !rest.Equals(call, StringComparison.OrdinalIgnoreCase))
+                _compose.Text = rest.Length == 0 ? call + " " : call + " " + rest;
+            else if (!_compose.Text.EndsWith(" ")) _compose.Text += " ";
+            _compose.Focus();
+            _compose.SelectionStart = _compose.Text.Length;
+            _compose.SelectionLength = 0;
         }
 
         private void GoTo_KeyDown(object sender, KeyEventArgs e)
