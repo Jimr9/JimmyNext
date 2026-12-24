@@ -126,10 +126,11 @@ namespace WSJTX_Controller
             };
             Controls.Add(_received);
 
-            _activityLabel = L("All activity:");
-            _activity = List("All activity");
+            // Watch first: it sits beside the switches, All activity under them (Jim, 2026-12-24).
             _watchLabel = L("Watch:");
             _watch = List("Watch");
+            _activityLabel = L("All activity:");
+            _activity = List("All activity");
             _cqLabel = L("CQ:");
             _cqList = List("CQ");
             _heardLabel = L("Heard:");
@@ -176,8 +177,8 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
                 (HotkeyAction.ChatFocusSwitches, _switches, "JS8 switches"),
                 (HotkeyAction.ChatFocusReceived, _received, "Received text"),
-                (HotkeyAction.ChatFocusReceived, _activity, "All activity"),
                 (HotkeyAction.ChatFocusWatch, _watch, "Watch"),
+                (HotkeyAction.ChatFocusReceived, _activity, "All activity"),
                 (HotkeyAction.ChatFocusCq, _cqList, "CQ"),
                 (HotkeyAction.ChatFocusHeard, _heard, "Heard"),
                 (HotkeyAction.ChatFocusConversation, _conversation, "Conversation"),
@@ -204,10 +205,19 @@ namespace WSJTX_Controller
         }
 
         // Each control's name with its key after it when Prompts is on (Options > Hotkeys keys).
+        // In JS8, Clear empties the lists, and an empty list says so (Jim, 2026-12-24).
         internal void ApplyKeyNames()
         {
             if (_keyTargets == null || _client.ctrl == null) return;
-            foreach (var t in _keyTargets) t.Target.AccessibleName = _client.ctrl.ProtocolKeyName(t.Name, t.Action);
+            bool js8 = _client.CurrentChatMode == ChatModes.Js8;
+            foreach (var t in _keyTargets)
+            {
+                string name = t.Name;
+                if (t.Target == _clear && js8) name = "Clear lists and message";
+                else if (t.Target is ListBox lb && lb.Items.Count == 0) name += ", none yet";
+                string full = _client.ctrl.ProtocolKeyName(name, t.Action);
+                if (t.Target.AccessibleName != full) t.Target.AccessibleName = full;
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -323,6 +333,7 @@ namespace WSJTX_Controller
             }
             _updatingBand = false;
             LayoutFor(m);
+            ApplyKeyNames();
             if (m == ChatModes.Cw)
                 _tone.Value = ChatModes.Int(read, ChatModes.CwPitchKey, 300, 1200, 600);
             if (m == ChatModes.Js8)
@@ -369,6 +380,7 @@ namespace WSJTX_Controller
                 if (keep >= 0) _heard.SelectedIndex = keep;
                 _heard.EndUpdate();
                 _heardLabel.Text = heard.Count == 0 ? "Heard: none yet" : $"Heard: {heard.Count}";
+                ApplyKeyNames();
             }
             if (_switches.Visible) RefreshSwitches();
             int? idx = _client.CurrentBandIndex;
@@ -418,6 +430,7 @@ namespace WSJTX_Controller
             _watchLabel.Text = $"Watch: {_client.Js8Watch.Count}";
             _cqLabel.Text = $"CQ: {_client.Js8Cq.Count}";
             _convLabel.Text = $"Conversation: {_client.Js8Conversation.Count}";
+            ApplyKeyNames();
         }
 
         private static void Sync(ListBox lb, List<Js8Line> items)
