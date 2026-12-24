@@ -121,6 +121,16 @@ namespace WSJTX_Controller
         // Called from OnOperatingModeApplied (WSPR's) for every confirmed mode change.
         private void OnChatModeApplied(string previousMode, string newMode)
         {
+            // The engine sets the radio's mode itself on a mode change into or out of a chat mode
+            // (RTTY LSB, FT8 and WSPR USB): the CAT mode check expects that one from now on, not
+            // the one Jimmy Next last asked for (Jim, 2026-12-23: RTTY to WSPR warned "commanded LSB").
+            if (ExpectedSidebandAfterModeChange(previousMode, newMode, bandToSideband(bandIdx)) is string sb)
+            {
+                _lastCommandedSideband = sb;
+                _lastCommandedSidebandChangedUtc = DateTime.UtcNow;
+                _sidebandMismatchStreak = 0;
+                _sidebandMismatchAnnounced = false;
+            }
             var now = ChatModes.ByLabel(newMode);
             if (now != null)
             {
@@ -154,6 +164,15 @@ namespace WSJTX_Controller
         // The rig mode the engine is told with a chat dial; the section decides the rest
         // (Nexus's rig_mode: RTTY LSB, the keyboard modes USB, CW by its band rule).
         internal static string ChatSideband(ChatMode m) => m == ChatModes.Rtty ? "LSB" : "USB";
+
+        // The sideband the radio is in after a mode change, when a chat mode is on either side:
+        // the chat mode's own, or the new mode's band sideband when leaving chat; null otherwise.
+        internal static string ExpectedSidebandAfterModeChange(string previousMode, string newMode, string newBandSideband)
+        {
+            var now = ChatModes.ByLabel(newMode);
+            if (now != null) return ChatSideband(now);
+            return ChatModes.IsChat(previousMode) ? newBandSideband : null;
+        }
 
         private void StartChatPoll()
         {

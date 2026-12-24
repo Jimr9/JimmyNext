@@ -23533,6 +23533,9 @@ static class JimmyTests
         Check("entering CW already on 7.040 keeps the operator's frequency", ChatModes.RetuneOnEntry(ChatModes.Cw, 7040000, 7030000), false);
         Check("entering RTTY on the engine's own 7.0821 dial does not retune", ChatModes.RetuneOnEntry(ChatModes.Rtty, 7082100, 7082125), false);
         Check("entering RTTY from 7.080 retunes to 7.082125", ChatModes.RetuneOnEntry(ChatModes.Rtty, 7080000, 7082125), true);
+        CheckStr("leaving RTTY for WSPR expects USB, not RTTY's LSB", WsjtxClient.ExpectedSidebandAfterModeChange("RTTY", "WSPR", "USB"), "USB");
+        CheckStr("entering RTTY expects LSB", WsjtxClient.ExpectedSidebandAfterModeChange("FT8", "RTTY", "USB"), "LSB");
+        Check("FT8 to FT4 leaves the expected mode alone", WsjtxClient.ExpectedSidebandAfterModeChange("FT8", "FT4", "USB") == null, true);
         Check("PSK31 20 m is 14.070", ChatModes.DialHz(ChatModes.Psk, 5, k => null) == 14070000, true);
         Check("JS8 40 m is 7.078", ChatModes.DialHz(ChatModes.Js8, 3, k => null) == 7078000, true);
         Check("an Options frequency wins over Nexus's", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "14085000" : null) == 14085000, true);

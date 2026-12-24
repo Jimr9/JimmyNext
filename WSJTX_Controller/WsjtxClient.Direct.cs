@@ -1883,7 +1883,7 @@ namespace WSJTX_Controller
                     string reconciledSideband = rigReportsLsb ? "LSB" : "USB";
                     DebugOutput($"{Time()} [DIRECT] CAT mode mismatch persisted {_sidebandMismatchStreak} polls past the transition grace window -- reconciling commanded sideband from '{_lastCommandedSideband}' to the rig's own reported '{reconciledSideband}'");
                     Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "Radio CAT mode reconciled",
-                        $"the rig has been reporting {reconciledSideband} instead of the commanded {_lastCommandedSideband} -- Jimmy now treats {reconciledSideband} as current; use Options > Frequencies if this isn't what you intended"));
+                        $"the rig has been reporting {reconciledSideband} instead of the commanded {_lastCommandedSideband} -- Jimmy now treats {reconciledSideband} as current; use Options > FT Frequencies if this isn't what you intended"));
                     _lastCommandedSideband = reconciledSideband;
                     _lastCommandedSidebandChangedUtc = DateTime.UtcNow;
                     _sidebandMismatchStreak = 0;
