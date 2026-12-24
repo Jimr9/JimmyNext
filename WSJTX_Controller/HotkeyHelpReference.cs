@@ -163,9 +163,21 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatSpellCall,     "Spell the last call heard."),
                 new Item(HotkeyAction.ChatClear,         "Clear the received text and the message."),
                 new Item(HotkeyAction.ChatClose,         "Close the chat window, back to FT."),
+                new Item(HotkeyAction.ChatFocusSpeed, "Go to the JS8 Speed list."),
+                new Item(HotkeyAction.ChatFocusSwitches, "Go to the JS8 switches: heartbeat, CQ repeat, auto-reply and relay. Space turns one on or off."),
+                new Item(HotkeyAction.ChatFocusWatch, "Go to the JS8 Watch list: messages with your call, a group or a watch word."),
+                new Item(HotkeyAction.ChatFocusCq, "Go to the JS8 CQ list. Enter on a call starts your message with it."),
+                new Item(HotkeyAction.ChatFocusConversation, "Go to the JS8 Conversation: what you sent and what came back."),
+                new Item(HotkeyAction.ChatCallCq, "Send your JS8 CQ."),
+                new Item(HotkeyAction.ChatHeartbeat, "Send a JS8 heartbeat now."),
+                new Item(HotkeyAction.ChatInbox, "Open the JS8 inbox: messages held for you and for others."),
+                new Item(HotkeyAction.ChatSavedMessages, "Pick a saved message to put in the message box."),
+                new Item(HotkeyAction.ChatReplyYes, "Send the JS8 automatic reply that is waiting for your yes."),
+                new Item(HotkeyAction.ChatReplyNo, "Drop the JS8 automatic reply that is waiting."),
             }, new[]
             {
                 "Escape key: Stop sending, a tune and the antenna tuner.",
+                "Applications key or Shift+F10 on a call in a JS8 list: the JS8 commands, such as SNR? or GRID?, to put in the message box.",
             }),
 
             new Section(WsprTitle, new[]

@@ -6049,6 +6049,10 @@ namespace WSJTX_Controller
             };
             foreach (var ev in eventDefs)
                 _soundsListBox.Items.Add(new SoundListItem { Key = ev.Key, Label = ev.Label, FilePath = ev.File ?? "" }, ev.Enabled);
+            // JS8's sounds, Nexus's (2026-12-24). A JS8 message to me plays Calling me above.
+            foreach (var js in Js8.Sounds)
+                _soundsListBox.Items.Add(new SoundListItem { Key = js.Key, Label = "JS8: " + js.Name, FilePath = ctrl.SettingsIni?.Read(js.Key) ?? "" },
+                    ChatModes.Flag(k => ctrl.SettingsIni?.Read(k), js.Key + "On", false));
             soundsPanel.Controls.Add(_soundsListBox);
 
             var fileLabel = new System.Windows.Forms.Label
@@ -6300,6 +6304,14 @@ namespace WSJTX_Controller
                     case "SmartListFull":
                         ctrl.soundEnabled_SmartListFull = enabled;
                         ctrl.soundFile_SmartListFull = file;
+                        break;
+                    default:
+                        // JS8's sounds (2026-12-24), kept in the profile like the chat settings.
+                        if (item.Key.StartsWith("chatJs8Sound") && ctrl.SettingsIni != null)
+                        {
+                            ctrl.SettingsIni.Write(item.Key, file);
+                            ctrl.SettingsIni.Write(item.Key + "On", enabled ? "1" : "0");
+                        }
                         break;
                 }
             }
@@ -6836,6 +6848,10 @@ namespace WSJTX_Controller
             HotkeyAction.ChatFocusReading, HotkeyAction.ChatFocusSpeak, HotkeyAction.ChatFocusReceived,
             HotkeyAction.ChatFocusHeard, HotkeyAction.ChatFocusMessage, HotkeyAction.ChatSend,
             HotkeyAction.ChatStopSend, HotkeyAction.ChatSpellCall, HotkeyAction.ChatClear, HotkeyAction.ChatClose,
+            HotkeyAction.ChatFocusSpeed, HotkeyAction.ChatFocusSwitches, HotkeyAction.ChatFocusWatch,
+            HotkeyAction.ChatFocusCq, HotkeyAction.ChatFocusConversation, HotkeyAction.ChatCallCq,
+            HotkeyAction.ChatHeartbeat, HotkeyAction.ChatInbox, HotkeyAction.ChatSavedMessages,
+            HotkeyAction.ChatReplyYes, HotkeyAction.ChatReplyNo,
         };
 
         internal static readonly HotkeyAction[] HotkeysTabWsprActions =

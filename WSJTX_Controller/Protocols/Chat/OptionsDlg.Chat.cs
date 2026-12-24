@@ -24,6 +24,16 @@ namespace WSJTX_Controller
         private ComboBox _chatRttyBaud, _chatRttyShift, _chatPskMode, _chatJttyStyle, _chatJs8Speed, _chatCwKeyer, _chatCwDecoder;
         private CheckBox _chatRttyReverse, _chatJttyWholeBand, _chatJs8Heartbeats, _chatJs8Cq, _chatJs8Others, _chatJs8LowConf;
         private NumericUpDown _chatCwWpm, _chatCwPitch;
+        // Heard list fields and last-message length, JTTY and JS8 (2026-12-24).
+        private readonly Dictionary<ChatMode, CheckedListBox> _chatHeardFields = new Dictionary<ChatMode, CheckedListBox>();
+        private readonly Dictionary<ChatMode, NumericUpDown> _chatHeardLength = new Dictionary<ChatMode, NumericUpDown>();
+
+        // JS8's other settings, Nexus's (2026-12-24): texts, numbers and check boxes by settings key.
+        private readonly Dictionary<string, TextBox> _js8Texts = new Dictionary<string, TextBox>();
+        private readonly Dictionary<string, NumericUpDown> _js8Numbers = new Dictionary<string, NumericUpDown>();
+        private readonly Dictionary<string, CheckBox> _js8Checks = new Dictionary<string, CheckBox>();
+        private TextBox _js8Saved;
+        private CheckedListBox _js8RxSpeeds;
 
         private string ChatRead(string key) => ctrl.SettingsIni?.Read(key);
 
@@ -121,9 +131,11 @@ namespace WSJTX_Controller
                 "Settings for each chat mode: pick the protocol, then its settings show below. " +
                 "Reading is how received text is spoken: by word is usual; the text stays in the chat window to review with the arrow keys. " +
                 "Speak picks what is spoken: everything, only text with your call in it, or nothing. " +
-                "For JS8, the Show boxes choose which messages appear at all; messages to you always do.",
-                font, y, tab++, 80));
-            y += 88;
+                "For JS8, the Show boxes choose which messages appear at all; messages to you always do. " +
+                "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order. " +
+                "JS8 has more below: watch words, groups, CQ and reply texts, saved messages, repeats, auto-reply lists and the receive filter.",
+                font, y, tab++, 96));
+            y += 104;
             p.Controls.Add(new Label { Text = "Protocol:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
             _chatSetMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(200, y), Width = 120, TabIndex = tab++, Font = font, AccessibleName = "Protocol" };
             _chatSetMode.Items.AddRange(ChatModes.All);
@@ -153,7 +165,7 @@ namespace WSJTX_Controller
             int gy = y;
             Panel Group(ChatMode m)
             {
-                var g = new Panel { Location = new Point(0, gy), Size = new Size(580, 200), TabIndex = tab++, AccessibleName = $"{m.Label} settings" };
+                var g = new Panel { Location = new Point(0, gy), Size = new Size(580, 480), TabIndex = tab++, AccessibleName = $"{m.Label} settings" };
                 _chatModeGroups[m] = g;
                 p.Controls.Add(g);
                 return g;
@@ -198,6 +210,55 @@ namespace WSJTX_Controller
             _chatJs8Cq = Check(js8, "Show CQs", ChatModes.Js8CqKey, true, 2);
             _chatJs8Others = Check(js8, "Show messages between other stations", ChatModes.Js8OthersKey, true, 3);
             _chatJs8LowConf = Check(js8, "Show weak, uncertain decodes", ChatModes.Js8LowConfKey, false, 4);
+            // The Heard list: which fields each row has, in order, and how much of the last message.
+            void HeardFields(Panel g, ChatMode m, int row)
+            {
+                int top = row * 32;
+                g.Controls.Add(new Label { Text = "Heard list fields, checked are shown, in this order:", Location = new Point(8, top + 3), AutoSize = true, Font = font });
+                var list = new CheckedListBox
+                {
+                    Location = new Point(8, top + 24), Size = new Size(260, 170), Font = font, CheckOnClick = true, IntegralHeight = false,
+                    AccessibleName = $"{m.Label} Heard list fields", TabIndex = row,
+                    AccessibleDescription = "Space shows or hides a field. Ctrl+Up and Ctrl+Down, or the Move buttons, change the order. The call sign is always first.",
+                };
+                foreach (var (f, on) in ChatHeardFields.Load(m, ChatRead)) list.Items.Add(f, on);
+                if (list.Items.Count > 0) list.SelectedIndex = 0;
+                void Move(int by)
+                {
+                    int i = list.SelectedIndex, j = i + by;
+                    if (i < 0 || j < 0 || j >= list.Items.Count) return;
+                    object item = list.Items[i];
+                    bool on = list.GetItemChecked(i);
+                    list.Items.RemoveAt(i);
+                    list.Items.Insert(j, item);
+                    list.SetItemChecked(j, on);
+                    list.SelectedIndex = j;
+                }
+                list.KeyDown += (s, e) =>
+                {
+                    if (e.Control && (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)) { Move(e.KeyCode == Keys.Up ? -1 : 1); e.Handled = e.SuppressKeyPress = true; }
+                };
+                g.Controls.Add(list);
+                var up = new Button { Text = "Move up", AccessibleName = "Move up", Location = new Point(280, top + 24), Width = 100, Font = font, TabIndex = row + 1 };
+                up.Click += (s, e) => { Move(-1); list.Focus(); };
+                g.Controls.Add(up);
+                var down = new Button { Text = "Move down", AccessibleName = "Move down", Location = new Point(280, top + 56), Width = 100, Font = font, TabIndex = row + 2 };
+                down.Click += (s, e) => { Move(1); list.Focus(); };
+                g.Controls.Add(down);
+                g.Controls.Add(new Label { Text = "Last message length, characters, 0 is the whole message:", Location = new Point(8, top + 204), AutoSize = true, Font = font });
+                var len = new NumericUpDown
+                {
+                    Minimum = 0, Maximum = 1000, Value = ChatHeardFields.MessageLength(m, ChatRead), Location = new Point(400, top + 201), Width = 80, Font = font,
+                    AccessibleName = "Last message length, characters, 0 is the whole message", TabIndex = row + 3,
+                };
+                g.Controls.Add(len);
+                _chatHeardFields[m] = list;
+                _chatHeardLength[m] = len;
+            }
+            HeardFields(jtty, ChatModes.Jtty, 2);
+            HeardFields(js8, ChatModes.Js8, 5);
+            Js8Settings(js8, font, 400, 20);
+
             var cw = Group(ChatModes.Cw);
             _chatCwKeyer = Combo(cw, "Keyer:", "CW keyer", ChatModes.CwKeyers, ChatModes.CwKeyerKey, 0, 0);
             _chatCwWpm = Number(cw, "Sending speed, words per minute:", "CW speed, words per minute", 5, 50, ChatModes.Int(ChatRead, ChatModes.CwWpmKey, 5, 50, 20), 1);
@@ -258,7 +319,87 @@ namespace WSJTX_Controller
             ctrl.SettingsIni.Write(ChatModes.CwKeyerKey, _chatCwKeyer.SelectedItem as string ?? ChatModes.CwKeyers[0]);
             ctrl.SettingsIni.Write(ChatModes.CwWpmKey, ((int)_chatCwWpm.Value).ToString());
             ctrl.SettingsIni.Write(ChatModes.CwPitchKey, ((int)_chatCwPitch.Value).ToString());
+            foreach (var kv in _chatHeardFields)
+            {
+                var fields = Enumerable.Range(0, kv.Value.Items.Count).Select(i => ((HeardField)kv.Value.Items[i], kv.Value.GetItemChecked(i)));
+                ctrl.SettingsIni.Write(ChatHeardFields.FieldsKey(kv.Key), ChatHeardFields.Save(fields));
+            }
+            foreach (var kv in _chatHeardLength)
+                ctrl.SettingsIni.Write(ChatHeardFields.LengthKey(kv.Key), ((int)kv.Value.Value).ToString());
+            foreach (var kv in _js8Texts) ctrl.SettingsIni.Write(kv.Key, kv.Value.Text.Trim());
+            foreach (var kv in _js8Numbers) ctrl.SettingsIni.Write(kv.Key, ((int)kv.Value.Value).ToString());
+            foreach (var kv in _js8Checks) ctrl.SettingsIni.Write(kv.Key, kv.Value.Checked ? "1" : "0");
+            if (_js8Saved != null)
+                ctrl.SettingsIni.Write(Js8.SavedKey, string.Join("|", _js8Saved.Lines.Select(l => l.Replace("|", " ").Trim()).Where(l => l.Length > 0)));
+            if (_js8RxSpeeds != null)
+            {
+                int mask = 0;
+                for (int i = 0; i < _js8RxSpeeds.Items.Count; i++) if (_js8RxSpeeds.GetItemChecked(i)) mask |= 1 << i;
+                ctrl.SettingsIni.Write(Js8.RxSpeedsKey, (mask == 0 ? 31 : mask).ToString());
+            }
             ctrl.wsjtxClient?.ApplyChatSettings();
+        }
+
+        // JS8's settings beyond speed and Show (2026-12-24), each Nexus's own with Nexus's default.
+        private void Js8Settings(Panel g, Font font, int y, int tab)
+        {
+            void Label(string text) => g.Controls.Add(new Label { Text = text, Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            void Text(string label, string name, string key, string fallback)
+            {
+                Label(label);
+                var t = new TextBox { Location = new Point(250, y), Width = 320, Font = font, AccessibleName = name, TabIndex = tab++,
+                    CharacterCasing = CharacterCasing.Upper, Text = Js8.Text(ChatRead, key, fallback) };
+                g.Controls.Add(t);
+                _js8Texts[key] = t;
+                y += 32;
+            }
+            void Number(string label, string name, string key, int min, int max, int fallback)
+            {
+                Label(label);
+                var n = new NumericUpDown { Location = new Point(250, y), Width = 80, Font = font, AccessibleName = name, TabIndex = tab++,
+                    Minimum = min, Maximum = max, Value = ChatModes.Int(ChatRead, key, min, max, fallback) };
+                g.Controls.Add(n);
+                _js8Numbers[key] = n;
+                y += 32;
+            }
+            void Check(string text, string key, bool fallback)
+            {
+                var c = new CheckBox { Text = text, AccessibleName = text, Location = new Point(8, y), AutoSize = true, Font = font, TabIndex = tab++,
+                    Checked = ChatModes.Flag(ChatRead, key, fallback) };
+                g.Controls.Add(c);
+                _js8Checks[key] = c;
+                y += 32;
+            }
+            Text("Watch words and calls:", "Watch words and calls, separated by spaces", Js8.WatchKey, "");
+            Text("Groups you join, such as @ARES:", "Groups you join, separated by spaces", Js8.GroupsKey, "");
+            Check("Do not take part in @ALLCALL", Js8.AvoidAllcallKey, false);
+            Text("CQ text:", "CQ text", Js8.CqTextKey, Js8.DefaultCqText);
+            Text("Reply text:", "Reply text", Js8.ReplyTextKey, Js8.DefaultReplyText);
+            Label("Saved messages, one per line:");
+            _js8Saved = new TextBox { Location = new Point(250, y), Size = new Size(320, 80), Multiline = true, ScrollBars = ScrollBars.Vertical,
+                AcceptsReturn = true, Font = font, AccessibleName = "Saved messages, one per line", TabIndex = tab++, CharacterCasing = CharacterCasing.Upper,
+                Text = string.Join(Environment.NewLine, Js8.SavedMessages(ChatRead)) };
+            g.Controls.Add(_js8Saved);
+            y += 88;
+            Text("Info, sent when asked INFO?:", "Info, sent when asked INFO?", Js8.InfoKey, "");
+            Text("Status, sent when asked STATUS?:", "Status, sent when asked STATUS?", Js8.StatusKey, "");
+            Number("Heartbeat repeat, minutes:", "Heartbeat repeat, minutes", Js8.HbMinKey, 0, 1440, 0);
+            Number("CQ repeat, minutes:", "CQ repeat, minutes", Js8.CqMinKey, 0, 1440, 0);
+            Number("Idle watchdog, minutes, 0 is off:", "Idle watchdog, minutes, 0 is off", Js8.IdleMinKey, 0, 1440, 60);
+            Text("Auto-reply only to these calls:", "Auto-reply only to these calls, empty is everyone", Js8.AllowKey, "");
+            Text("Never auto-reply to these calls:", "Never auto-reply to these calls", Js8.DenyKey, "");
+            Text("Blocked stations, hidden:", "Blocked stations, hidden", Js8.BlockKey, "");
+            Label("Receive speeds:");
+            _js8RxSpeeds = new CheckedListBox { Location = new Point(250, y), Size = new Size(160, 90), Font = font, CheckOnClick = true,
+                IntegralHeight = false, AccessibleName = "Receive speeds", TabIndex = tab++ };
+            int mask = ChatModes.Int(ChatRead, Js8.RxSpeedsKey, 1, 31, 31);
+            for (int i = 0; i < ChatModes.Js8Speeds.Length; i++) _js8RxSpeeds.Items.Add(ChatModes.Js8Speeds[i], (mask & (1 << i)) != 0);
+            g.Controls.Add(_js8RxSpeeds);
+            y += 98;
+            Check("Receive filter on", Js8.FilterOnKey, true);
+            Number("Filter centre, Hz:", "Filter centre, Hz", Js8.FilterCenterKey, 120, 4880, 1500);
+            Number("Filter width, Hz:", "Filter width, Hz", Js8.FilterWidthKey, 120, 5000, 2000);
+            g.Height = y + 16;
         }
     }
 }

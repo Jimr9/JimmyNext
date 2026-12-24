@@ -194,7 +194,7 @@ namespace WSJTX_Controller
         internal static readonly string[] RttyShifts = { "170", "200", "425", "850" };
         internal static readonly string[] PskModes = { "PSK31", "QPSK31" };
         internal static readonly string[] JttyStyles = { "Contest", "FT8" };
-        internal static readonly string[] Js8Speeds = { "Slow", "Normal", "Fast", "Turbo" };
+        internal static readonly string[] Js8Speeds = { "Slow", "Normal", "Fast", "Turbo", "Ultra" };
         internal static readonly string[] CwKeyers = { "Radio's keyer, through CAT", "Sound card tone, radio in USB" };
 
         internal static string Pick(Func<string, string> read, string key, string[] choices, int fallback)
@@ -239,6 +239,26 @@ namespace WSJTX_Controller
             var hits = CallRe.Matches(text.ToUpperInvariant()).Cast<System.Text.RegularExpressions.Match>()
                 .Select(x => x.Value).Where(v => v != mine && v.Any(char.IsDigit) && v.Count(char.IsLetter) >= 2).ToList();
             return hits.Count > 0 ? hits[hits.Count - 1] : null;
+        }
+
+        // A whole word that is a call sign, by the same rule as LastCall.
+        internal static bool IsCallToken(string word)
+        {
+            if (string.IsNullOrEmpty(word)) return false;
+            string w = word.ToUpperInvariant();
+            var x = CallRe.Match(w);
+            return x.Success && x.Value == w && w.Any(char.IsDigit) && w.Count(char.IsLetter) >= 2;
+        }
+
+        // Who sent a JTTY message, as Nexus names a heard station: the call after CQ, DE or QRZ,
+        // else the second of "<to> <from>". Null when the message names no sender.
+        internal static string JttySender(string text)
+        {
+            var w = (text ?? "").ToUpperInvariant().Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (w.Length < 2) return null;
+            if (w[0] == "CQ" || w[0] == "DE" || w[0] == "QRZ")
+                return w.Skip(1).FirstOrDefault(IsCallToken);
+            return IsCallToken(w[0]) && IsCallToken(w[1]) ? w[1] : null;
         }
 
         // "W1AW/7" -> "W 1 A W stroke 7"

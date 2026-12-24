@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -10,145 +11,186 @@ namespace WSJTX_Controller
     // is spoken (everything, only text with my call, or nothing), the received text (review it with the arrows), the stations heard (JTTY and JS8), the box to
     // type in (Enter sends), and the buttons. Escape stops sending at once; Close goes back to FT.
     // Its keys are set in Options > Hotkeys (Chat Window group, 2026-12-24), as the main window's are.
+    // JS8 (2026-12-24, Jerry's ideas): Speed and the JS8 switches after Band, and lists in place of
+    // the received text: All activity, Watch, CQ, Heard and Conversation, newest first. Enter on a
+    // call starts the message with it; the Applications key on a call gives the JS8 commands.
     internal sealed class ChatWindow : Form
     {
         private readonly WsjtxClient _client;
         private readonly TextBox _status, _goTo, _received, _compose;
-        private readonly ComboBox _band, _reading, _speak;
+        private readonly ComboBox _band, _reading, _speak, _speed;
         private readonly NumericUpDown _tone;
-        private readonly Label _toneLabel, _heardLabel;
-        private readonly ListBox _heard;
-        private readonly Button _send, _stop, _spell, _clear, _close;
-        private bool _leaving, _updatingBand, _updatingReading, _updatingSpeak;
+        private readonly Label _bandLabel, _goToLabel, _toneLabel, _readingLabel, _speakLabel, _speedLabel, _switchesLabel,
+            _receivedLabel, _activityLabel, _watchLabel, _cqLabel, _heardLabel, _convLabel, _composeLabel;
+        private readonly ListBox _heard, _activity, _watch, _cqList, _conversation;
+        private readonly CheckedListBox _switches;
+        private readonly Button _send, _stop, _spell, _clear, _close, _callCq, _heartbeat, _saved, _inbox;
+        private bool _leaving, _updatingBand, _updatingReading, _updatingSpeak, _updatingSpeed, _updatingSwitches;
         private readonly Timer _bandSettle = new Timer { Interval = 1000 };
         private int? _chosenBand;
         private DateTime _chosenAt;
         private string _shownMode;
+        private int _shownJs8Revision = -1;
+        private readonly Dictionary<int, DateTime> _switchHeld = new Dictionary<int, DateTime>();
         private (HotkeyAction Action, Control Target, string Name)[] _keyTargets;
 
         public ChatWindow(WsjtxClient client)
         {
             _client = client;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(640, 634);
-            MinimumSize = new Size(500, 514);
             KeyPreview = true;
             ShowInTaskbar = false;   // the operating window while a chat mode runs (as WSPR's)
             Font = new Font("Microsoft Sans Serif", 9F);
-            int tab = 0, y = 8;
+            int tab = 0;
+            Label L(string text) { var l = new Label { Text = text, AutoSize = true, TabIndex = tab++ }; Controls.Add(l); return l; }
+            ListBox List(string name)
+            {
+                var lb = new ListBox { TabIndex = tab++, IntegralHeight = false, AccessibleName = name, HorizontalScrollbar = true };
+                Controls.Add(lb);
+                return lb;
+            }
 
             _status = new TextBox
             {
-                ReadOnly = true, Multiline = true, TabIndex = tab++, Location = new Point(8, y), Size = new Size(620, 36),
-                AccessibleName = "Status", BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                ReadOnly = true, Multiline = true, TabIndex = tab++, AccessibleName = "Status",
+                BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
             };
             Controls.Add(_status);
-            y += 42;
 
-            Controls.Add(new Label { Text = "Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
-            _band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(70, y), Width = 170, TabIndex = tab++, AccessibleName = "Band" };
+            _bandLabel = L("Band:");
+            _band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, TabIndex = tab++, AccessibleName = "Band" };
             _band.SelectedIndexChanged += (s, e) => { if (!_updatingBand) { _bandSettle.Stop(); _bandSettle.Start(); } };
             _bandSettle.Tick += Band_Changed;
             Controls.Add(_band);
 
-            Controls.Add(new Label { Text = "Go to frequency:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
+            _speedLabel = L("Speed:");
+            _speed = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100, TabIndex = tab++, AccessibleName = "Speed" };
+            _speed.Items.AddRange(ChatModes.Js8Speeds);
+            _speed.SelectedIndexChanged += (s, e) =>
+            {
+                if (_updatingSpeed || !(_speed.SelectedItem is string sp) || _client.ctrl?.SettingsIni == null) return;
+                _client.ctrl.SettingsIni.Write(ChatModes.Js8SpeedKey, sp);
+                _client.ApplyChatSettings();
+            };
+            Controls.Add(_speed);
+
+            _goToLabel = L("Go to frequency:");
             _goTo = new TextBox
             {
-                Location = new Point(370, y), Width = 110, TabIndex = tab++, AccessibleName = "Go to frequency",
+                Width = 110, TabIndex = tab++, AccessibleName = "Go to frequency",
                 AccessibleDescription = "Type a frequency such as 14.083 and press Enter.",
             };
             _goTo.KeyDown += GoTo_KeyDown;
             Controls.Add(_goTo);
-            y += 32;
 
-            _toneLabel = new Label { Text = "Audio tone, Hz:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ };
-            Controls.Add(_toneLabel);
+            _toneLabel = L("Audio tone, Hz:");
             _tone = new NumericUpDown
             {
-                Minimum = 200, Maximum = 3000, Increment = 10, Value = 1500, Location = new Point(110, y), Width = 80, TabIndex = tab++,
+                Minimum = 200, Maximum = 3000, Increment = 10, Value = 1500, Width = 80, TabIndex = tab++,
                 AccessibleName = "Audio tone, Hz",
                 AccessibleDescription = "The tone the decoder listens on. Type it and press Enter.",
             };
             _tone.KeyDown += Tone_KeyDown;
             Controls.Add(_tone);
 
-            Controls.Add(new Label { Text = "Reading:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
-            _reading = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(330, y), Width = 150, TabIndex = tab++, AccessibleName = "Reading" };
+            _readingLabel = L("Reading:");
+            _reading = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, TabIndex = tab++, AccessibleName = "Reading" };
             _reading.Items.AddRange(ChatModes.ReadingNames);
             _reading.SelectedIndexChanged += (s, e) =>
             {
                 if (!_updatingReading && _reading.SelectedIndex >= 0) _client.SetChatReading((ChatReading)_reading.SelectedIndex);
             };
             Controls.Add(_reading);
-            y += 32;
 
-            Controls.Add(new Label { Text = "Speak what:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
-            _speak = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(110, y), Width = 220, TabIndex = tab++, AccessibleName = "Speak what" };
+            _speakLabel = L("Speak what:");
+            _speak = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, TabIndex = tab++, AccessibleName = "Speak what" };
             _speak.Items.AddRange(ChatModes.SpeakNames);
             _speak.SelectedIndexChanged += (s, e) =>
             {
                 if (!_updatingSpeak && _speak.SelectedIndex >= 0) _client.SetChatSpeak((ChatSpeak)_speak.SelectedIndex);
             };
             Controls.Add(_speak);
-            y += 34;
 
-            Controls.Add(new Label { Text = "Received:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ });
-            y += 20;
+            _switchesLabel = L("JS8 switches:");
+            _switches = new CheckedListBox
+            {
+                TabIndex = tab++, IntegralHeight = false, CheckOnClick = true, AccessibleName = "JS8 switches",
+                AccessibleDescription = "Space turns a switch on or off.",
+            };
+            _switches.Items.AddRange(Js8.Switches);
+            _switches.ItemCheck += Switches_ItemCheck;
+            Controls.Add(_switches);
+
+            _receivedLabel = L("Received:");
             _received = new TextBox
             {
                 ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, TabIndex = tab++,
-                Location = new Point(8, y), Size = new Size(620, 220), AccessibleName = "Received text", BackColor = SystemColors.Window,
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AccessibleName = "Received text", BackColor = SystemColors.Window,
             };
             Controls.Add(_received);
-            y += 226;
 
-            _heardLabel = new Label { Text = "Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
-            Controls.Add(_heardLabel);
-            _heard = new ListBox
+            _activityLabel = L("All activity:");
+            _activity = List("All activity");
+            _watchLabel = L("Watch:");
+            _watch = List("Watch");
+            _cqLabel = L("CQ:");
+            _cqList = List("CQ");
+            _heardLabel = L("Heard:");
+            _heard = List("Heard");
+            _convLabel = L("Conversation:");
+            _conversation = List("Conversation");
+            foreach (var lb in new[] { _activity, _watch, _cqList, _heard, _conversation })
             {
-                Location = new Point(8, y + 20), Size = new Size(620, 80), TabIndex = tab++, IntegralHeight = false, AccessibleName = "Heard",
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-            };
-            _heard.KeyDown += Heard_KeyDown;
-            Controls.Add(_heard);
-            y += 106;
+                lb.KeyDown += CallList_KeyDown;
+                lb.MouseUp += CallList_MouseUp;
+            }
 
-            Controls.Add(new Label { Text = "Type a message, Enter sends:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left });
-            _compose = new TextBox
-            {
-                Location = new Point(8, y + 20), Width = 620, TabIndex = tab++, AccessibleName = "Message",
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-            };
+            _composeLabel = L("Type a message, Enter sends:");
+            _compose = new TextBox { TabIndex = tab++, AccessibleName = "Message" };
             _compose.KeyDown += Compose_KeyDown;
             Controls.Add(_compose);
 
-            int by = ClientSize.Height - 34;
-            _send = MakeButton("Send", "Send", 8, by, tab++);
+            _send = MakeButton("Send", "Send", tab++);
             _send.Click += (s, e) => Send();
-            _stop = MakeButton("Stop", "Stop sending", 104, by, tab++);
+            _stop = MakeButton("Stop", "Stop sending", tab++);
             _stop.Click += (s, e) => _client.ChatStop();
-            _spell = MakeButton("Spell last call", "Spell last call", 200, by, tab++, 120);
+            _callCq = MakeButton("Call CQ", "Call CQ", tab++);
+            _callCq.Click += (s, e) => _client.Js8CallCq();
+            _heartbeat = MakeButton("Heartbeat", "Heartbeat", tab++);
+            _heartbeat.Click += (s, e) => _client.Js8HeartbeatNow();
+            _saved = MakeButton("Saved", "Saved messages", tab++);
+            _saved.Click += (s, e) => ShowSavedMessages();
+            _inbox = MakeButton("Inbox", "Inbox", tab++);
+            _inbox.Click += (s, e) => { using (var d = new Js8InboxDlg(_client)) d.ShowDialog(this); };
+            _spell = MakeButton("Spell last call", "Spell last call", tab++);
             _spell.Click += (s, e) => _client.ChatSpellLastCall();
-            _clear = MakeButton("Clear", "Clear received text and message", 328, by, tab++);
+            _clear = MakeButton("Clear", "Clear received text and message", tab++);
             _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
-            _close = MakeButton("Close", "Close, back to FT", 538, by, tab++);
-            _close.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            _close = MakeButton("Close", "Close, back to FT", tab++);
             _close.Click += (s, e) => Close();
             _keyTargets = new (HotkeyAction, Control, string)[]
             {
                 (HotkeyAction.NavStatus, _status, "Status"),
                 (HotkeyAction.ChatFocusBand, _band, "Band"),
+                (HotkeyAction.ChatFocusSpeed, _speed, "Speed"),
                 (HotkeyAction.ChatFocusGoTo, _goTo, "Go to frequency"),
                 (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
                 (HotkeyAction.ChatFocusReading, _reading, "Reading"),
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
+                (HotkeyAction.ChatFocusSwitches, _switches, "JS8 switches"),
                 (HotkeyAction.ChatFocusReceived, _received, "Received text"),
+                (HotkeyAction.ChatFocusReceived, _activity, "All activity"),
+                (HotkeyAction.ChatFocusWatch, _watch, "Watch"),
+                (HotkeyAction.ChatFocusCq, _cqList, "CQ"),
                 (HotkeyAction.ChatFocusHeard, _heard, "Heard"),
+                (HotkeyAction.ChatFocusConversation, _conversation, "Conversation"),
                 (HotkeyAction.ChatFocusMessage, _compose, "Message"),
                 (HotkeyAction.ChatSend, _send, "Send"),
                 (HotkeyAction.ChatStopSend, _stop, "Stop sending"),
+                (HotkeyAction.ChatCallCq, _callCq, "Call CQ"),
+                (HotkeyAction.ChatHeartbeat, _heartbeat, "Heartbeat"),
+                (HotkeyAction.ChatSavedMessages, _saved, "Saved messages"),
+                (HotkeyAction.ChatInbox, _inbox, "Inbox"),
                 (HotkeyAction.ChatSpellCall, _spell, "Spell last call"),
                 (HotkeyAction.ChatClear, _clear, "Clear received text and message"),
                 (HotkeyAction.ChatClose, _close, "Close, back to FT"),
@@ -157,9 +199,9 @@ namespace WSJTX_Controller
             ModeChanged();
         }
 
-        private Button MakeButton(string text, string name, int x, int y, int tab, int width = 90)
+        private Button MakeButton(string text, string name, int tab)
         {
-            var b = new Button { Text = text, AccessibleName = name, Location = new Point(x, y), Width = width, TabIndex = tab, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            var b = new Button { Text = text, AccessibleName = name, TabIndex = tab };
             Controls.Add(b);
             return b;
         }
@@ -174,6 +216,12 @@ namespace WSJTX_Controller
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { _client.ProtocolHalt(); return true; }
+            var hk = _client.ctrl?.hotkeyConfig;
+            if (hk != null && _client.CurrentChatMode == ChatModes.Js8 && keyData != Keys.None)
+            {
+                if (keyData == hk[HotkeyAction.ChatReplyYes]) { _client.Js8AnswerReply(true); return true; }
+                if (keyData == hk[HotkeyAction.ChatReplyNo]) { _client.Js8AnswerReply(false); return true; }
+            }
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
@@ -191,6 +239,71 @@ namespace WSJTX_Controller
         {
             _leaving = true;
             Close();
+        }
+
+        // ── Layout: JS8 has its own; the other modes keep the received text.
+        private static void Place(Control c, int x, int y, int w = -1, int h = -1)
+        {
+            c.Location = new Point(x, y);
+            if (w > 0 && h > 0) c.Size = new Size(w, h);
+            else if (w > 0) c.Width = w;
+        }
+
+        private void LayoutFor(ChatMode m)
+        {
+            bool js8 = m == ChatModes.Js8;
+            SuspendLayout();
+            foreach (var c in new Control[] { _speedLabel, _speed, _switchesLabel, _switches, _activityLabel, _activity, _watchLabel, _watch,
+                _cqLabel, _cqList, _convLabel, _conversation, _callCq, _heartbeat, _saved, _inbox })
+                c.Visible = js8;
+            _receivedLabel.Visible = _received.Visible = !js8;
+            _toneLabel.Visible = _tone.Visible = !js8;
+            _heardLabel.Visible = _heard.Visible = m.HasHeardList;
+            if (js8)
+            {
+                MinimumSize = Size.Empty;
+                ClientSize = new Size(780, 744);
+                Place(_status, 8, 8, 764, 36);
+                Place(_bandLabel, 8, 53); Place(_band, 60, 50, 170);
+                Place(_speedLabel, 250, 53); Place(_speed, 300, 50, 100);
+                Place(_goToLabel, 420, 53); Place(_goTo, 530, 50, 110);
+                Place(_readingLabel, 8, 85); Place(_reading, 80, 82, 150);
+                Place(_speakLabel, 250, 85); Place(_speak, 340, 82, 220);
+                Place(_switchesLabel, 8, 114); Place(_switches, 8, 134, 300, 110);
+                Place(_watchLabel, 320, 114); Place(_watch, 320, 134, 452, 110);
+                Place(_activityLabel, 8, 250); Place(_activity, 8, 270, 764, 150);
+                Place(_cqLabel, 8, 426); Place(_cqList, 8, 446, 378, 90);
+                Place(_heardLabel, 394, 426); Place(_heard, 394, 446, 378, 90);
+                Place(_convLabel, 8, 542); Place(_conversation, 8, 562, 764, 90);
+                Place(_composeLabel, 8, 658); Place(_compose, 8, 678, 764);
+                int x = 8;
+                foreach (var b in new[] { _send, _stop, _callCq, _heartbeat, _saved, _inbox, _spell, _clear, _close })
+                {
+                    Place(b, x, 710, b == _spell ? 100 : 76);
+                    x += b.Width + 8;
+                }
+                MinimumSize = Size;
+            }
+            else
+            {
+                MinimumSize = Size.Empty;
+                ClientSize = new Size(640, 634);
+                Place(_status, 8, 8, 620, 36);
+                Place(_bandLabel, 8, 53); Place(_band, 70, 50, 170);
+                Place(_goToLabel, 260, 53); Place(_goTo, 370, 50, 110);
+                Place(_toneLabel, 8, 85); Place(_tone, 110, 82, 80);
+                Place(_readingLabel, 260, 85); Place(_reading, 330, 82, 150);
+                Place(_speakLabel, 8, 117); Place(_speak, 110, 114, 220);
+                Place(_receivedLabel, 8, 148);
+                Place(_heardLabel, 8, 394); Place(_heard, 8, 414, 620, 80);
+                int bottom = m.HasHeardList ? 388 : 488;
+                Place(_received, 8, 168, 620, bottom - 168);
+                Place(_composeLabel, 8, 500); Place(_compose, 8, 520, 620);
+                Place(_send, 8, 600, 90); Place(_stop, 104, 600, 90); Place(_spell, 200, 600, 120);
+                Place(_clear, 328, 600, 90); Place(_close, 538, 600, 90);
+                MinimumSize = Size;
+            }
+            ResumeLayout();
         }
 
         // A different chat mode in the same window: its title, bands, tone, reading and lists.
@@ -212,12 +325,17 @@ namespace WSJTX_Controller
                 _band.Items.Add(new BandItem(i, label));
             }
             _updatingBand = false;
-            bool tone = m != ChatModes.Js8;
-            _toneLabel.Visible = _tone.Visible = tone;
+            LayoutFor(m);
             if (m == ChatModes.Cw)
                 _tone.Value = ChatModes.Int(read, ChatModes.CwPitchKey, 300, 1200, 600);
-            _heardLabel.Visible = _heard.Visible = m.HasHeardList;
-            _received.Height = (m.HasHeardList ? _heardLabel.Top : _heardLabel.Top + 100) - 6 - _received.Top;
+            if (m == ChatModes.Js8)
+            {
+                _updatingSpeed = true;
+                _speed.SelectedItem = ChatModes.Pick(read, ChatModes.Js8SpeedKey, ChatModes.Js8Speeds, 1);
+                _updatingSpeed = false;
+                _shownJs8Revision = -1;
+                RefreshJs8Lists();
+            }
             _updatingReading = true;
             _reading.SelectedIndex = (int)_client.ChatReadingFor(m);
             _updatingReading = false;
@@ -232,6 +350,7 @@ namespace WSJTX_Controller
         {
             ModeChanged();
             RefreshTranscript();
+            RefreshJs8Lists();
             RefreshStatus();
         }
 
@@ -253,6 +372,7 @@ namespace WSJTX_Controller
                 _heard.EndUpdate();
                 _heardLabel.Text = heard.Count == 0 ? "Heard: none yet" : $"Heard: {heard.Count}";
             }
+            if (_switches.Visible) RefreshSwitches();
             int? idx = _client.CurrentBandIndex;
             if (_chosenBand.HasValue && (idx == _chosenBand || DateTime.UtcNow - _chosenAt > TimeSpan.FromSeconds(15)))
                 _chosenBand = null;
@@ -261,6 +381,69 @@ namespace WSJTX_Controller
             for (int i = 0; i < _band.Items.Count; i++)
                 if (((BandItem)_band.Items[i]).Index == idx && _band.SelectedIndex != i) { _band.SelectedIndex = i; break; }
             _updatingBand = false;
+        }
+
+        // The switches follow what the engine says, except one the operator just changed, which
+        // waits a moment for the engine to catch up (or to refuse it).
+        private void RefreshSwitches()
+        {
+            var states = _client.Js8SwitchStates;
+            if (states == null || states.Count == 0) return;
+            _updatingSwitches = true;
+            for (int i = 0; i < _switches.Items.Count; i++)
+            {
+                if (_switchHeld.TryGetValue(i, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(3)) continue;
+                var sw = (Js8.Switch)_switches.Items[i];
+                if (states.TryGetValue(sw.Wire, out bool on) && _switches.GetItemChecked(i) != on) _switches.SetItemChecked(i, on);
+            }
+            _updatingSwitches = false;
+        }
+
+        private void Switches_ItemCheck(object sender, ItemCheckEventArgs e)
+        {
+            if (_updatingSwitches) return;
+            _switchHeld[e.Index] = DateTime.UtcNow;
+            _client.Js8SetSwitch((Js8.Switch)_switches.Items[e.Index], e.NewValue == CheckState.Checked);
+        }
+
+        // JS8's lists: new lines go in at the top without moving the operator's place.
+        internal void RefreshJs8Lists()
+        {
+            if (IsDisposed || _client.CurrentChatMode != ChatModes.Js8) return;
+            if (_shownJs8Revision == _client.Js8ListsRevision) return;
+            _shownJs8Revision = _client.Js8ListsRevision;
+            Sync(_activity, _client.Js8Activity);
+            Sync(_watch, _client.Js8Watch);
+            Sync(_cqList, _client.Js8Cq);
+            Sync(_conversation, _client.Js8Conversation);
+            _activityLabel.Text = $"All activity: {_client.Js8Activity.Count}";
+            _watchLabel.Text = $"Watch: {_client.Js8Watch.Count}";
+            _cqLabel.Text = $"CQ: {_client.Js8Cq.Count}";
+            _convLabel.Text = $"Conversation: {_client.Js8Conversation.Count}";
+        }
+
+        private static void Sync(ListBox lb, List<Js8Line> items)
+        {
+            var want = new HashSet<Js8Line>(items);
+            var have = lb.Items.Cast<object>().OfType<Js8Line>().ToList();
+            lb.BeginUpdate();
+            // Lines no longer in the list (trimmed, or a station's older CQ).
+            for (int i = lb.Items.Count - 1; i >= 0; i--)
+                if (!(lb.Items[i] is Js8Line l) || !want.Contains(l)) lb.Items.RemoveAt(i);
+            // New lines are the ones before the first line already shown.
+            var shown = new HashSet<Js8Line>(lb.Items.Cast<Js8Line>());
+            int firstShown = items.FindIndex(shown.Contains);
+            int newCount = firstShown < 0 ? items.Count : firstShown;
+            for (int i = newCount - 1; i >= 0; i--) lb.Items.Insert(0, items[i]);
+            // Anything still out of order (after Clear): show the list as it is.
+            if (!lb.Items.Cast<Js8Line>().SequenceEqual(items))
+            {
+                object sel = lb.SelectedItem;
+                lb.Items.Clear();
+                foreach (var l in items) lb.Items.Add(l);
+                if (sel != null && lb.Items.Contains(sel)) lb.SelectedItem = sel;
+            }
+            lb.EndUpdate();
         }
 
         private string _displayed = "";
@@ -314,22 +497,94 @@ namespace WSJTX_Controller
             }
         }
 
-        // Enter on a heard call: the call goes at the start of the message, and the cursor
-        // to its end, ready to type the rest (Jim, 2026-12-24).
-        private void Heard_KeyDown(object sender, KeyEventArgs e)
+        // Enter on a call in a list: the call goes at the start of the message, and the cursor
+        // to its end, ready to type the rest (Jim, 2026-12-24). The Applications key (or Shift+F10)
+        // in a JS8 list gives the JS8 commands for that call.
+        private void CallList_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode != Keys.Enter || e.Modifiers != Keys.None) return;
-            if (!(_heard.SelectedItem is string item)) return;
-            e.SuppressKeyPress = true;
-            string call = item.Split(',')[0].Trim();
-            if (call.Length == 0) return;
+            var lb = (ListBox)sender;
+            if (e.KeyCode == Keys.Enter && e.Modifiers == Keys.None)
+            {
+                string call = Js8.CallOf(lb.SelectedItem);
+                if (call == null) return;
+                e.SuppressKeyPress = true;
+                PutCallInMessage(call);
+                return;
+            }
+            if (_client.CurrentChatMode == ChatModes.Js8 && (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift)))
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                var r = lb.SelectedIndex >= 0 ? lb.GetItemRectangle(lb.SelectedIndex) : new Rectangle(0, 0, 0, 0);
+                ShowCommands(lb, new Point(r.Left + 20, r.Bottom));
+            }
+        }
+
+        private void CallList_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Right || _client.CurrentChatMode != ChatModes.Js8) return;
+            var lb = (ListBox)sender;
+            int i = lb.IndexFromPoint(e.Location);
+            if (i >= 0) lb.SelectedIndex = i;
+            ShowCommands(lb, e.Location);
+        }
+
+        private void PutCallInMessage(string call)
+        {
             string rest = _compose.Text.TrimStart();
             if (!rest.StartsWith(call + " ", StringComparison.OrdinalIgnoreCase) && !rest.Equals(call, StringComparison.OrdinalIgnoreCase))
                 _compose.Text = rest.Length == 0 ? call + " " : call + " " + rest;
             else if (!_compose.Text.EndsWith(" ")) _compose.Text += " ";
+            if (_client.CurrentChatMode == ChatModes.Js8) _client.Js8Select(call);
+            FocusMessageEnd();
+        }
+
+        private void FocusMessageEnd()
+        {
             _compose.Focus();
             _compose.SelectionStart = _compose.Text.Length;
             _compose.SelectionLength = 0;
+        }
+
+        // The JS8 commands for the call picked: the call and the command go in the message box,
+        // to hear and change before Enter sends it (Jerry, 2026-12-24).
+        private void ShowCommands(ListBox lb, Point at)
+        {
+            string call = Js8.CallOf(lb.SelectedItem);
+            var menu = new NativeMenu();
+            if (call == null)
+            {
+                menu.Add("No call here", null, enabled: false);
+                menu.Show(lb, at);
+                return;
+            }
+            void Add((string Name, string Text) c) => menu.Add($"{call} {c.Name}", () =>
+            {
+                _compose.Text = Js8.CommandText(call, c.Text);
+                _client.Js8Select(call);
+                FocusMessageEnd();
+            });
+            foreach (var c in Js8.CommonCommands) Add(c);
+            menu.Separator();
+            foreach (var c in Js8.OtherCommands) Add(c);
+            menu.Show(lb, at);
+        }
+
+        // Saved messages (Options > Chat Modes, JS8): the one picked goes in the message box,
+        // after a call already there.
+        private void ShowSavedMessages()
+        {
+            Func<string, string> read = k => _client.ctrl?.SettingsIni?.Read(k);
+            var saved = Js8.SavedMessages(read);
+            var menu = new NativeMenu();
+            if (saved.Count == 0) menu.Add("No saved messages. Add them in Options, Chat Modes, JS8.", null, enabled: false);
+            foreach (var t in saved)
+                menu.Add(t, () =>
+                {
+                    string now = _compose.Text.TrimEnd();
+                    _compose.Text = now.Length == 0 ? t : now + " " + t;
+                    FocusMessageEnd();
+                });
+            menu.Show(_saved, new Point(0, _saved.Height));
         }
 
         private void GoTo_KeyDown(object sender, KeyEventArgs e)

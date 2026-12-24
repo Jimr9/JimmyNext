@@ -1,0 +1,171 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace WSJTX_Controller
+{
+    // One line in a JS8 list: who it is from (for Enter and the commands menu) and what it says.
+    internal sealed class Js8Line
+    {
+        internal readonly string Call;
+        internal readonly string Text;
+        internal readonly DateTime AtUtc;
+        internal Js8Line(string call, string text, DateTime atUtc) { Call = call ?? ""; Text = text ?? ""; AtUtc = atUtc; }
+        public override string ToString() => Text;
+    }
+
+    // JS8 the Nexus way, made easy to reach (2026-12-24, Jerry's ideas and Jim's "have what Nexus
+    // has"): the settings Options > Chat Modes keeps for JS8, the commands menu, and which of the
+    // window's lists a message goes in. Every setting is Nexus's own (tempo-app settings.rs), with
+    // Nexus's default; EngineHost chat_host.rs passes them on with CHAT_JS8.
+    internal static class Js8
+    {
+        internal const string WatchKey = "chatJs8Watch", CqTextKey = "chatJs8CqText", ReplyTextKey = "chatJs8ReplyText",
+            SavedKey = "chatJs8Saved", InfoKey = "chatJs8Info", StatusKey = "chatJs8Status",
+            HbMinKey = "chatJs8HbMin", CqMinKey = "chatJs8CqMin", IdleMinKey = "chatJs8IdleMin",
+            ConfirmKey = "chatJs8Confirm", AllowKey = "chatJs8Allow", DenyKey = "chatJs8Deny",
+            GroupsKey = "chatJs8Groups", AvoidAllcallKey = "chatJs8AvoidAllcall", BlockKey = "chatJs8Block",
+            RxSpeedsKey = "chatJs8RxSpeeds", FilterOnKey = "chatJs8FilterOn", FilterCenterKey = "chatJs8FilterCenter",
+            FilterWidthKey = "chatJs8FilterWidth",
+            AutoreplyKey = "chatJs8Autoreply", RelayKey = "chatJs8Relay", HbAckKey = "chatJs8HbAck", HbNetKey = "chatJs8HbNet";
+
+        // Nexus's defaults (settings.rs): JS8Call's.
+        internal const string DefaultCqText = "CQ CQ CQ <MYGRID4>", DefaultReplyText = "HW CPY?", DefaultSaved = "TNX 73 GL";
+
+        // The sounds Nexus has for JS8, besides a message to me (which plays the calling-me sound).
+        internal static readonly (string Key, string Name)[] Sounds =
+        {
+            ("chatJs8SoundCq", "A CQ is heard"),
+            ("chatJs8SoundHb", "A heartbeat is heard"),
+            ("chatJs8SoundAck", "An acknowledgement to me"),
+            ("chatJs8SoundInbox", "A message is held for me"),
+            ("chatJs8SoundNew", "A new station is heard"),
+        };
+
+        // Saved messages are kept one per line in Options, joined by | in the settings file.
+        internal static List<string> SavedMessages(Func<string, string> read)
+        {
+            string v = read?.Invoke(SavedKey);
+            if (v == null) v = DefaultSaved;
+            return v.Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        }
+
+        internal static string Text(Func<string, string> read, string key, string fallback) => read?.Invoke(key) ?? fallback;
+
+        // Calls, groups or words separated by spaces or commas, upper-cased, no repeats.
+        internal static List<string> Words(string text) =>
+            (text ?? "").ToUpperInvariant().Split(new[] { ' ', ',', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+                .Distinct().ToList();
+
+        private static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        private static string List(IEnumerable<string> items) => "[" + string.Join(",", items.Select(i => $"\"{Esc(i)}\"")) + "]";
+
+        // CHAT_JS8 SET's JSON, from the saved settings: all of them at once.
+        internal static string SettingsJson(Func<string, string> read)
+        {
+            int mask = ChatModes.Int(read, RxSpeedsKey, 1, 31, 31);
+            return "{" + string.Join(",",
+                $"\"cqText\":\"{Esc(Text(read, CqTextKey, DefaultCqText))}\"",
+                $"\"replyText\":\"{Esc(Text(read, ReplyTextKey, DefaultReplyText))}\"",
+                $"\"info\":\"{Esc(Text(read, InfoKey, ""))}\"",
+                $"\"status\":\"{Esc(Text(read, StatusKey, ""))}\"",
+                $"\"hbIntervalMin\":{ChatModes.Int(read, HbMinKey, 0, 1440, 0)}",
+                $"\"cqIntervalMin\":{ChatModes.Int(read, CqMinKey, 0, 1440, 0)}",
+                $"\"idleMin\":{ChatModes.Int(read, IdleMinKey, 0, 1440, 60)}",
+                $"\"confirm\":{(ChatModes.Flag(read, ConfirmKey, true) ? "true" : "false")}",
+                $"\"allow\":{List(Words(read?.Invoke(AllowKey)))}",
+                $"\"deny\":{List(Words(read?.Invoke(DenyKey)))}",
+                $"\"groups\":{List(Groups(read))}",
+                $"\"avoidAllcall\":{(ChatModes.Flag(read, AvoidAllcallKey, false) ? "true" : "false")}",
+                $"\"blocklist\":{List(Words(read?.Invoke(BlockKey)))}",
+                $"\"rxSpeeds\":{mask}",
+                $"\"filterOn\":{(ChatModes.Flag(read, FilterOnKey, true) ? "true" : "false")}",
+                $"\"filterCenter\":{ChatModes.Int(read, FilterCenterKey, 120, 4880, 1500)}",
+                $"\"filterWidth\":{ChatModes.Int(read, FilterWidthKey, 120, 5000, 2000)}") + "}";
+        }
+
+        // Joined groups, each starting with one @.
+        internal static List<string> Groups(Func<string, string> read) =>
+            Words(read?.Invoke(GroupsKey)).Select(g => "@" + g.TrimStart('@')).Where(g => g.Length > 1).Distinct().ToList();
+
+        // ── The switches in the window. Persisted ones keep Nexus's defaults; the heartbeat and
+        // CQ repeats are for this session only, as in Nexus, so Jimmy Next never starts up beaconing.
+        internal sealed class Switch
+        {
+            internal readonly string Wire, Name, Key;   // Key null: this session only
+            internal readonly bool Default;
+            internal Switch(string wire, string name, string key, bool fallback) { Wire = wire; Name = name; Key = key; Default = fallback; }
+            public override string ToString() => Name;
+        }
+
+        internal static readonly Switch[] Switches =
+        {
+            new Switch("hbnet", "Heartbeat networking", HbNetKey, false),
+            new Switch("hb", "Heartbeat repeat", null, false),
+            new Switch("hback", "Answer heartbeats", HbAckKey, false),
+            new Switch("autoreply", "Auto-reply", AutoreplyKey, true),
+            new Switch("confirm", "Ask before auto-reply", ConfirmKey, true),
+            new Switch("relay", "Relay for other stations", RelayKey, true),
+            new Switch("cq", "CQ repeat", null, false),
+        };
+
+        // ── The commands menu (Applications key on a call), JS8Call's 32, the usual ones first.
+        // Text is what goes after the call in the message box (Nexus's Command::text).
+        internal static readonly (string Name, string Text)[] CommonCommands =
+        {
+            ("SNR?", " SNR?"), ("GRID?", " GRID?"), ("INFO?", " INFO?"), ("STATUS?", " STATUS?"),
+            ("HEARING?", " HEARING?"), ("QUERY MSGS", " QUERY MSGS"), ("73", " 73"),
+        };
+
+        internal static readonly (string Name, string Text)[] OtherCommands =
+        {
+            ("ACK", " ACK"), ("AGN?", " AGN?"), ("CMD", " CMD "), ("DIT DIT", " DIT DIT"), ("FB", " FB"),
+            ("GRID", " GRID "), ("HEARING", " HEARING "), ("HEARTBEAT SNR", " HEARTBEAT SNR"), ("HW CPY?", " HW CPY?"),
+            ("INFO", " INFO "), ("MSG, a message to hold", " MSG "), ("MSG TO:, a message for another station", " MSG TO:"),
+            ("NACK", " NACK"), ("NO", " NO"), ("QSL", " QSL"), ("QSL?", " QSL?"), ("QUERY", " QUERY "),
+            ("QUERY CALL", " QUERY CALL "), ("RR", " RR"), ("SK", " SK"), ("SNR", " SNR "), ("STATUS", " STATUS "),
+            ("YES", " YES"), ("Relay, > then the station to relay to", ">"), ("Free text", " "),
+        };
+
+        // What the message box holds after a command is picked for a call.
+        internal static string CommandText(string call, string commandText) =>
+            string.IsNullOrWhiteSpace(call) ? "" : call.Trim().ToUpperInvariant() + commandText;
+
+        // ── Which lists a message goes in.
+        internal static bool IsCq(string text) => ChatModes.KindOf(text, false) == Js8Kind.Cq;
+
+        // My call, a joined group, or a watch word, as a whole word.
+        internal static bool IsWatched(string text, bool toMe, string myCall, IEnumerable<string> words)
+        {
+            if (toMe || ChatModes.HasCall(text, myCall)) return true;
+            string up = " " + (text ?? "").ToUpperInvariant().Replace(':', ' ') + " ";
+            foreach (var w in words ?? Enumerable.Empty<string>())
+                if (w.Length > 0 && System.Text.RegularExpressions.Regex.IsMatch(up,
+                        $@"(?<![A-Z0-9@]){System.Text.RegularExpressions.Regex.Escape(w)}(?![A-Z0-9])"))
+                    return true;
+            return false;
+        }
+
+        // To me, or from a station I have sent to.
+        internal static bool IsConversation(string from, string text, bool toMe, string myCall, ICollection<string> workedCalls) =>
+            toMe || ChatModes.HasCall(text, myCall) || (!string.IsNullOrEmpty(from) && workedCalls != null && workedCalls.Contains(from.ToUpperInvariant()));
+
+        // The call a message I send is to: its first word when that is a call or a group.
+        internal static string AddressOf(string text)
+        {
+            string first = (text ?? "").Trim().Split(new[] { ' ', '>' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.ToUpperInvariant();
+            if (first == null) return null;
+            return ChatModes.IsCallToken(first) || (first.StartsWith("@") && first.Length > 1) ? first : null;
+        }
+
+        // The call a list line is about: a Js8Line's, or the first field of a Heard row.
+        internal static string CallOf(object item)
+        {
+            if (item is Js8Line l) return string.IsNullOrEmpty(l.Call) ? null : l.Call;
+            string s = item as string;
+            if (string.IsNullOrEmpty(s)) return null;
+            string c = s.Split(',')[0].Trim();
+            return c.Length == 0 ? null : c;
+        }
+    }
+}

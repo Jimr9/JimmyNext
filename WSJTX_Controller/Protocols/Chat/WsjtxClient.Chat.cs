@@ -27,8 +27,24 @@ namespace WSJTX_Controller
         // "Only text with my call": received text gathered by line, each line spoken if it has
         // my call in it.
         private ChatReader _chatCallReader;
+        // Received text by line, for the calling-me sound in every mode (2026-12-24).
+        private ChatReader _chatSoundReader;
         private bool _chatFocusHooked;
         private long _chatJttyLastId = -1;
+        // Each station's last message, by mode then call, for the Heard list (2026-12-24).
+        private readonly Dictionary<string, Dictionary<string, string>> _chatLastMessage = new Dictionary<string, Dictionary<string, string>>();
+        // JTTY's messages come in pieces, by id; the whole message so far, to find who sent it.
+        private readonly Dictionary<long, string> _chatJttyLines = new Dictionary<long, string>();
+
+        private void KeepLastMessage(ChatMode m, string call, string text)
+        {
+            if (string.IsNullOrEmpty(call) || string.IsNullOrWhiteSpace(text)) return;
+            if (!_chatLastMessage.TryGetValue(m.Key, out var byCall)) _chatLastMessage[m.Key] = byCall = new Dictionary<string, string>();
+            byCall[call.ToUpperInvariant()] = text.Trim();
+        }
+
+        private string LastMessageOf(ChatMode m, string call) =>
+            call != null && _chatLastMessage.TryGetValue(m.Key, out var byCall) && byCall.TryGetValue(call.ToUpperInvariant(), out var t) ? t : null;
 
         // What the window shows, kept here so it survives the window being closed and reopened
         // in the same session (each mode its own).
@@ -136,6 +152,7 @@ namespace WSJTX_Controller
             {
                 _chatReader = new ChatReader(ChatReadingFor(now));
                 _chatCallReader = new ChatReader(ChatReading.Line);
+                _chatSoundReader = new ChatReader(ChatReading.Line);
                 ChatHeard = new List<string>();
                 ChatSending = false;
                 ChatError = null;
@@ -146,6 +163,7 @@ namespace WSJTX_Controller
                 if (bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
                     && ChatModes.RetuneOnEntry(now, (long)dialFrequency, hz))
                     RetuneBand(b, (uint)hz, "ChatEnter", ChatSideband(now));
+                if (now == ChatModes.Js8) Js8OnEnter();
                 ShowChatWindow();
                 StartChatPoll();
             }
@@ -192,6 +210,7 @@ namespace WSJTX_Controller
             // A partial word or line that has waited long enough is said now.
             if (_chatReader?.FlushIfIdle(DateTime.UtcNow) is string idle) SpeakChat(idle);
             if (_chatCallReader?.FlushIfIdle(DateTime.UtcNow) is string line) SpeakIfMine(line);
+            if (_chatSoundReader?.FlushIfIdle(DateTime.UtcNow) is string heardLine && ChatModes.HasCall(heardLine, myCall)) PlayCallingMe();
             if (_chatPollInFlight) return;
             _chatPollInFlight = true;
             EnqueueDirectCommand("CHAT_STATE", resp =>
@@ -220,18 +239,15 @@ namespace WSJTX_Controller
                 bool errChanged = err != ChatError;
                 ChatError = err;
                 ChatWpm = r.TryGetProperty("wpm", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetInt32() : 0;
-                var heard = new List<string>();
-                if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
-                    foreach (var h in hl.EnumerateArray())
-                    {
-                        string call = h.TryGetProperty("call", out var c) ? c.GetString() : null;
-                        if (string.IsNullOrEmpty(call)) continue;
-                        int? snr = h.TryGetProperty("snr", out var sn) && sn.ValueKind == JsonValueKind.Number ? (int?)sn.GetInt32() : null;
-                        heard.Add(snr.HasValue ? $"{call}, {snr.Value}" : call);
-                    }
-                ChatHeard = heard;
                 var transcript = _chatTranscripts[m.Key];
-                bool added = false;
+                bool added = false, js8Changed = false;
+                if (m == ChatModes.Js8 && string.IsNullOrEmpty(err) && r.TryGetProperty("js8", out var j8e)
+                    && j8e.ValueKind == JsonValueKind.Object && j8e.TryGetProperty("lastError", out var le) && le.ValueKind == JsonValueKind.String)
+                {
+                    err = le.GetString();
+                    errChanged = err != ChatError;
+                    ChatError = err;
+                }
                 if (r.TryGetProperty("new", out var nl) && nl.ValueKind == JsonValueKind.Array)
                     foreach (var n in nl.EnumerateArray())
                     {
@@ -240,19 +256,14 @@ namespace WSJTX_Controller
                         string from = n.TryGetProperty("from", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : "";
                         if (m == ChatModes.Js8)
                         {
-                            // The Show choices (heartbeats, CQs, other stations, weak decodes).
                             bool toMe = n.TryGetProperty("toMe", out var tm) && tm.ValueKind == JsonValueKind.True;
                             bool lowConf = n.TryGetProperty("lowConf", out var lc0) && lc0.ValueKind == JsonValueKind.True;
-                            if (!ChatModes.Js8Shown(text, toMe, lowConf, ReadSetting)) continue;
-                            added = true;
-                            // JS8 comes as whole messages: one line each in the window.
-                            string line = string.IsNullOrEmpty(from) || text.StartsWith(from) ? text : $"{from}: {text}";
-                            if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
-                            transcript.Append(line.TrimEnd()).Append("\r\n");
-                            var speak = ChatSpeakFor(m);
-                            if (speak == ChatSpeak.Everything) SpeakChat(_chatReader.Add(text + "\n", DateTime.UtcNow));
-                            else if (speak == ChatSpeak.MyCall && (toMe || ChatModes.HasCall(text, myCall))) SpeakChat(line);
-                            if (!string.IsNullOrEmpty(from)) ChatLastCall = from;
+                            // Kept for the Heard list whether shown or not; a heartbeat does not replace a message.
+                            if (!string.IsNullOrEmpty(from) && ChatModes.KindOf(text, false) != Js8Kind.Heartbeat)
+                                KeepLastMessage(m, from, text.StartsWith(from + ":") ? text.Substring(from.Length + 1) : text);
+                            // JS8 comes as whole messages, each to its lists (WsjtxClient.Js8.cs).
+                            if (Js8Message(m, from, text, toMe, lowConf)) js8Changed = true;
+                            continue;
                         }
                         else
                         {
@@ -263,6 +274,14 @@ namespace WSJTX_Controller
                             added = true;
                             // JTTY's messages grow as they are heard: a new message starts a new line.
                             long id = n.TryGetProperty("id", out var idv) && idv.ValueKind == JsonValueKind.Number ? idv.GetInt64() : -1;
+                            if (m == ChatModes.Jtty && id >= 0)
+                            {
+                                _chatJttyLines.TryGetValue(id, out var sofar);
+                                sofar = (sofar ?? "") + text;
+                                _chatJttyLines[id] = sofar;
+                                if (_chatJttyLines.Count > 200) _chatJttyLines.Remove(System.Linq.Enumerable.Min(_chatJttyLines.Keys));
+                                KeepLastMessage(m, ChatModes.JttySender(sofar), sofar.Replace("\r", " ").Replace("\n", " "));
+                            }
                             if (m == ChatModes.Jtty && id != _chatJttyLastId)
                             {
                                 if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
@@ -270,13 +289,29 @@ namespace WSJTX_Controller
                             }
                             transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
                             SpeakReceived(text);
+                            if (_chatSoundReader?.Add(text, DateTime.UtcNow) is string soundLine && ChatModes.HasCall(soundLine, myCall)) PlayCallingMe();
                         }
                         if (ChatModes.LastCall(text, myCall) is string lc) ChatLastCall = lc;
                     }
+                // The Heard list, built after this poll's messages so each row has its newest one:
+                // the call, then the fields chosen on Options > Chat Modes.
+                var heard = new List<string>();
+                var nowUtc = DateTime.UtcNow;
+                if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
+                    foreach (var h in hl.EnumerateArray())
+                    {
+                        string call = h.TryGetProperty("call", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+                        string row = ChatHeardFields.Row(m, h, LastMessageOf(m, call), ReadSetting, nowUtc);
+                        if (row != null) heard.Add(row);
+                    }
+                ChatHeard = heard;
+                bool js8StateChanged = m == ChatModes.Js8 && r.TryGetProperty("js8", out var j8) && j8.ValueKind == JsonValueKind.Object
+                    && Js8State(j8, r.TryGetProperty("heard", out var hl2) ? hl2 : default);
+                if (js8Changed) _chatWindow?.RefreshJs8Lists();
                 // The window keeps the last 20,000 characters.
                 if (transcript.Length > 24000) transcript.Remove(0, transcript.Length - 20000);
                 if (added) _chatWindow?.RefreshTranscript();
-                if (added || errChanged || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
+                if (added || js8Changed || js8StateChanged || errChanged || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
             }
         }
 
@@ -314,7 +349,8 @@ namespace WSJTX_Controller
                 {
                     DebugOutput($"{Time()} [CHAT] {CurrentChatMode?.Label} sent: {one}");
                     // What I send shows in the window too, so it reads like a chat room (Jim, 2026-12-24).
-                    if (CurrentChatMode is ChatMode sm && _chatTranscripts.TryGetValue(sm.Key, out var sb))
+                    if (CurrentChatMode == ChatModes.Js8) { Js8Sent(one); _chatWindow?.RefreshJs8Lists(); }
+                    else if (CurrentChatMode is ChatMode sm && _chatTranscripts.TryGetValue(sm.Key, out var sb))
                     {
                         if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append("\r\n");
                         sb.Append($"{(string.IsNullOrEmpty(myCall) ? "Me" : myCall)}: {one.Trim()}\r\n");
@@ -354,6 +390,7 @@ namespace WSJTX_Controller
         {
             if (!(CurrentChatMode is ChatMode m)) return;
             _chatTranscripts[m.Key].Clear();
+            if (m == ChatModes.Js8) { Js8Clear(); _chatWindow?.RefreshJs8Lists(); }
             _chatReader?.Clear();
             _chatCallReader?.Clear();
             EnqueueDirectCommand("CHAT_CLEAR", null);
@@ -374,6 +411,10 @@ namespace WSJTX_Controller
             if (_directConnected) EnqueueDirectCommand($"CHAT_SET {ChatModes.SettingsJson(ReadSetting)}", resp =>
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");
+            });
+            if (_directConnected && CurrentChatMode == ChatModes.Js8) EnqueueDirectCommand($"CHAT_JS8 SET {Js8.SettingsJson(ReadSetting)}", resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_JS8 SET: {(resp ?? "<no response>")}");
             });
             _chatWindow?.RefreshStatus();
         }
@@ -414,7 +455,8 @@ namespace WSJTX_Controller
             string what = ChatSending ? "sending" : "receiving";
             string wpm = m == ChatModes.Cw && ChatWpm > 0 ? $", heard at {ChatWpm} words per minute" : "";
             string err = string.IsNullOrEmpty(ChatError) ? "" : $" {ChatError}";
-            return $"{LinkProblemText()}{m.Label}, {band}{(mhz.Length > 0 ? ", " + mhz : "")}, {what}{wpm}.{err}";
+            string js8 = m == ChatModes.Js8 ? Js8StatusExtra() : "";
+            return $"{LinkProblemText()}{m.Label}, {band}{(mhz.Length > 0 ? ", " + mhz : "")}, {what}{wpm}.{err}{js8}";
         }
 
         // A protocol window's status box starts with a link problem, so it is heard first

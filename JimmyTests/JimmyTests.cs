@@ -23535,6 +23535,42 @@ static class JimmyTests
     static void ChatTests()
     {
         Console.WriteLine("\n── Chat window: modes, frequencies, reading choices, Options pages ──");
+        {
+            // Heard list rows (2026-12-24): the call, then the chosen fields in order.
+            var js8Row = System.Text.Json.JsonDocument.Parse("{\"call\":\"KD0RQU\",\"snr\":-7,\"grid\":\"EN34\",\"offsetHz\":1500,\"ackMs\":1}").RootElement;
+            CheckStr("JS8 Heard row by default: call, report, grid, hearing you, last message",
+                ChatHeardFields.Row(ChatModes.Js8, js8Row, "KC7FAT HEY GLEN", k => null, DateTime.UtcNow), "KD0RQU, -7, EN34, hearing you, KC7FAT HEY GLEN");
+            var saved = new Dictionary<string, string> { ["chatHeardFields.js8"] = "msg:1,report:1,grid:0", ["chatHeardMsgLen.js8"] = "6" };
+            CheckStr("JS8 Heard row in the operator's order, grid off, message cut to 6 characters",
+                ChatHeardFields.Row(ChatModes.Js8, js8Row, "KC7FAT HEY GLEN", k => saved.TryGetValue(k, out var v) ? v : null, DateTime.UtcNow), "KD0RQU, KC7FAT, -7, hearing you");
+            CheckStr("Heard fields saved in order", ChatHeardFields.Save(ChatHeardFields.Load(ChatModes.Jtty, k => null)), "report:1,grid:1,freq:0,band:0,time:0,msg:1");
+            CheckStr("JTTY sender after CQ", ChatModes.JttySender("CQ K1ABC FN42"), "K1ABC");
+            CheckStr("JTTY sender of <to> <from>", ChatModes.JttySender("W9XYZ K1ABC hello"), "K1ABC");
+            Check("JTTY text naming no sender gives none", ChatModes.JttySender("hello there") == null, true);
+        }
+        {
+            // JS8 lists, commands and settings (2026-12-24).
+            var words = new List<string> { "@ARES", "NET" };
+            Check("JS8 Watch: my call", Js8.IsWatched("W1ABC: KB0UZT HELLO", false, "KB0UZT", words), true);
+            Check("JS8 Watch: a joined group", Js8.IsWatched("W1ABC: @ARES CHECK IN", false, "KB0UZT", words), true);
+            Check("JS8 Watch: a watch word", Js8.IsWatched("W1ABC: NET TONIGHT", false, "KB0UZT", words), true);
+            Check("JS8 Watch: a word inside another word does not count", Js8.IsWatched("W1ABC: NETWORK DOWN", false, "KB0UZT", words), false);
+            Check("JS8 CQ list takes a CQ", Js8.IsCq("W1ABC: @ALLCALL CQ CQ FN42"), true);
+            Check("JS8 Conversation: a station I sent to", Js8.IsConversation("W1ABC", "W1ABC: K9XYZ HI", false, "KB0UZT", new HashSet<string> { "W1ABC" }), true);
+            Check("JS8 Conversation: others are not in it", Js8.IsConversation("W2DEF", "W2DEF: K9XYZ HI", false, "KB0UZT", new HashSet<string> { "W1ABC" }), false);
+            CheckStr("JS8 command for a call goes in the message box", Js8.CommandText("w1abc", " SNR?"), "W1ABC SNR?");
+            CheckStr("what I send is to its first call", Js8.AddressOf("w1abc hello there"), "W1ABC");
+            CheckStr("or to a group", Js8.AddressOf("@ARES CHECK IN"), "@ARES");
+            Check("plain text is to no one", Js8.AddressOf("HELLO ALL") == null, true);
+            CheckStr("a list line's call", Js8.CallOf(new Js8Line("W1ABC", "W1ABC: CQ", DateTime.UtcNow)), "W1ABC");
+            var js8Saved = new Dictionary<string, string> { [Js8.GroupsKey] = "ares @NET", [Js8.SavedKey] = "TNX 73|GL" };
+            string js8Json = Js8.SettingsJson(k => js8Saved.TryGetValue(k, out var v) ? v : null);
+            Check("JS8 settings: groups each with one @", js8Json.Contains("\"groups\":[\"@ARES\",\"@NET\"]"), true);
+            Check("JS8 settings: Nexus's CQ text by default", js8Json.Contains("\"cqText\":\"CQ CQ CQ <MYGRID4>\""), true);
+            Check("JS8 settings: idle watchdog 60 minutes by default", js8Json.Contains("\"idleMin\":60"), true);
+            CheckStr("JS8 saved messages, one each", string.Join(",", Js8.SavedMessages(k => js8Saved.TryGetValue(k, out var v) ? v : null)), "TNX 73,GL");
+            CheckStr("JS8 speeds include Ultra", string.Join(",", ChatModes.Js8Speeds), "Slow,Normal,Fast,Turbo,Ultra");
+        }
         CheckStr("the chat modes, in menu order", string.Join(",", ChatModes.All.Select(m => m.Label)), "RTTY,PSK31,JTTY,JS8,CW");
         CheckStr("the protocol menu's lines, in order", string.Join(",", ProtocolMenu.Labels), "FT8,FT4,FT2,WSPR,RTTY,PSK31,JTTY,JS8,CW");
         CheckStr("a standard menu reads its lines without the & and keeps its dividers",

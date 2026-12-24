@@ -12,7 +12,9 @@
 //!                                           goes back to the Digital section. Jimmy then sends
 //!                                           SET_TIER for the FT mode it came from. "OK".
 //!   CHAT_STATE                            -- JSON: {mode, sending, txText, error, wpm, new:[{from,
-//!                                           text, freqHz, snr}], heard:[{call, band, snr}]}.
+//!                                           text, freqHz, snr}], heard:[{call, band, snr, grid, atMs,
+//!                                           JTTY freqHz; JS8 offsetHz, speed, lastHb, lastCq, stored,
+//!                                           cqMs, ackMs}]}.
 //!                                           `new` holds only what arrived since the last call.
 //!   CHAT_SEND <text>                      -- an operator send (Enter in the compose box). TX is
 //!                                           turned on first if it is off: Enter is the act.
@@ -237,6 +239,12 @@ pub fn handle(line: &str, engine: &Arc<Mutex<Engine>>) -> Option<String> {
             Err(e) => format!("ERR {e}"),
         });
     }
+    if let Some(rest) = line.strip_prefix("CHAT_JS8 ") {
+        return Some(match js8_command(rest, engine) {
+            Ok(()) => "OK".into(),
+            Err(e) => format!("ERR {}", e.replace('\n', " ")),
+        });
+    }
     if let Some(m) = line.strip_prefix("CHAT_BANDPLAN ") {
         let plan = match m.trim() {
             "rtty" => tempo_app::bandplan::rtty_band_plan(),
@@ -320,6 +328,7 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
     let mut new: Vec<serde_json::Value> = Vec::new();
     let mut heard: Vec<serde_json::Value> = Vec::new();
     let (mut sending, mut tx_text, mut error, mut wpm) = (false, String::new(), None::<String>, 0u32);
+    let mut js8: Option<serde_json::Value> = None;
     let stream_new = |c: &mut Cursor, now: Vec<(char, bool)>| -> String {
         let from = new_from(&c.stream, &now);
         let text: String = now[from..].iter().filter(|(_, ours)| !ours).map(|(ch, _)| *ch).collect();
@@ -377,7 +386,9 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                 c.jtty.insert(l.id, chars.len());
             }
             for h in &s.heard {
-                heard.push(serde_json::json!({ "call": h.call, "band": h.band, "snr": h.snr }));
+                // Heard list fields the operator can choose (2026-12-24).
+                heard.push(serde_json::json!({ "call": h.call, "band": h.band, "snr": h.snr,
+                    "freqHz": h.freq_hz, "grid": h.grid, "atMs": h.at_utc_ms }));
             }
         }
         "js8" => {
@@ -403,8 +414,26 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                 new.push(serde_json::json!({ "from": l.from, "text": text, "freqHz": l.hz,
                     "toMe": l.to_me, "lowConf": l.low_conf }));
             }
+            // The switches, a reply waiting for the operator's yes, the inbox and a refusal
+            // (2026-12-24): what the JS8 window shows besides the messages.
+            js8 = Some(serde_json::json!({
+                "hbOn": s.hb_on, "cqOn": s.cq_on, "autoreply": s.autoreply, "relay": s.relay,
+                "hbAck": s.hb_ack,
+                "hbNet": s.presence.as_ref().map(|p| p.hb_networking).unwrap_or(false),
+                "confirm": eng.settings().js8_autoreply_confirmation,
+                "idleTripped": s.idle_tripped,
+                "pending": s.pending_reply.as_ref().map(|p| serde_json::json!({
+                    "to": p.to, "display": p.display, "firesAtMs": p.fires_at_ms })),
+                "inbox": s.inbox.iter().map(|e| serde_json::json!({
+                    "id": e.id, "from": e.from, "to": e.to, "text": e.text,
+                    "state": format!("{:?}", e.state), "atMs": e.at_ms })).collect::<Vec<_>>(),
+                "lastError": s.last_error,
+            }));
             for h in &s.stations {
-                heard.push(serde_json::json!({ "call": h.call, "band": "", "snr": h.snr_db }));
+                heard.push(serde_json::json!({ "call": h.call, "band": "", "snr": h.snr_db,
+                    "offsetHz": h.freq_hz.round() as i64, "grid": h.grid, "speed": format!("{:?}", h.speed),
+                    "atMs": h.last_ms, "lastHb": h.last_hb, "lastCq": h.last_cq, "stored": h.stored_msgs,
+                    "cqMs": h.cq_ms, "ackMs": h.ack_ms }));
             }
         }
         _ => {}
@@ -417,7 +446,117 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
         "wpm": wpm,
         "new": new,
         "heard": heard,
+        "js8": js8,
     })
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Js8Settings {
+    cq_text: Option<String>,
+    reply_text: Option<String>,
+    info: Option<String>,
+    status: Option<String>,
+    hb_interval_min: Option<u16>,
+    cq_interval_min: Option<u16>,
+    idle_min: Option<u16>,
+    confirm: Option<bool>,
+    allow: Option<Vec<String>>,
+    deny: Option<Vec<String>>,
+    groups: Option<Vec<String>>,
+    avoid_allcall: Option<bool>,
+    blocklist: Option<Vec<String>>,
+    rx_speeds: Option<u8>,
+    filter_on: Option<bool>,
+    filter_center: Option<u16>,
+    filter_width: Option<u16>,
+}
+
+/// The JS8 verbs the window and Options use (2026-12-24), each Nexus's own:
+/// SET {json}, ARM <autoreply|relay|hback|hbnet|hb|cq> <0|1>, CQ, HB, SELECT [call],
+/// REPLY <yes|no> <firesAtMs> <display>, STORE <to> <text>, READ <id>, DELETE <id>.
+fn js8_command(rest: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
+    use tempo_app::engine::js8::Js8Switch;
+    let (verb, arg) = rest.split_once(' ').unwrap_or((rest, ""));
+    let mut eng = lock(engine);
+    match verb {
+        "SET" => {
+            let a: Js8Settings = serde_json::from_str(arg).map_err(|e| format!("bad JS8 settings: {e}"))?;
+            let mut s = eng.settings().clone();
+            if let Some(v) = a.cq_text { s.js8_cq_text = v; }
+            if let Some(v) = a.reply_text { s.js8_reply_text = v; }
+            if let Some(v) = a.info { s.js8_info = v; }
+            if let Some(v) = a.status { s.js8_status = v; }
+            if let Some(v) = a.hb_interval_min { s.js8_hb_interval_min = v; }
+            if let Some(v) = a.cq_interval_min { s.js8_cq_interval_min = v; }
+            if let Some(v) = a.idle_min { s.js8_idle_watchdog_min = v; }
+            if let Some(v) = a.confirm { s.js8_autoreply_confirmation = v; }
+            if let Some(v) = a.allow { s.js8_autoreply_allow = v; }
+            if let Some(v) = a.deny { s.js8_autoreply_deny = v; }
+            eng.apply_settings(s);
+            if let Some(g) = a.groups { eng.js8_set_groups(g)?; }
+            if let Some(v) = a.avoid_allcall { eng.js8_set_avoid_allcall(v); }
+            if let Some(b) = a.blocklist { eng.js8_set_rx_blocklist(b); }
+            if let Some(m) = a.rx_speeds { eng.js8_set_rx_speeds(m)?; }
+            if a.filter_on.is_some() || a.filter_center.is_some() || a.filter_width.is_some() {
+                let mut f = eng.settings().js8_filter;
+                if let Some(v) = a.filter_on { f.enabled = v; }
+                if let Some(v) = a.filter_center { f.center_hz = v.clamp(120, 4880); }
+                if let Some(v) = a.filter_width { f.width_hz = v.clamp(120, 5000); }
+                eng.js8_set_filter(f);
+            }
+            Ok(())
+        }
+        "ARM" => {
+            let (which, on) = arg.split_once(' ').ok_or("ARM needs a switch and 0 or 1")?;
+            let on = on.trim() == "1";
+            let sw = match which {
+                "autoreply" => Js8Switch::Autoreply,
+                "relay" => Js8Switch::Relay,
+                "hback" => Js8Switch::HbAck,
+                "hbnet" => Js8Switch::HbNet,
+                "hb" => Js8Switch::Hb,
+                "cq" => return eng.js8_set_cq_repeat(on),
+                other => return Err(format!("unknown JS8 switch: {other}")),
+            };
+            eng.js8_arm(sw, on)
+        }
+        "CQ" | "HB" => {
+            // A CQ or heartbeat is the operator's own act, as a send is.
+            if !eng.tx_enabled() {
+                eng.set_tx_enabled_by_operator(true);
+            }
+            if verb == "CQ" { eng.js8_call_cq() } else { eng.js8_heartbeat_now() }
+        }
+        "SELECT" => {
+            let c = arg.trim();
+            eng.js8_select_call((!c.is_empty()).then(|| c.to_string()));
+            Ok(())
+        }
+        "REPLY" => {
+            let mut p = arg.splitn(3, ' ');
+            let yes = p.next() == Some("yes");
+            let at: u64 = p.next().and_then(|v| v.parse().ok()).ok_or("REPLY needs its time")?;
+            let display = p.next().unwrap_or("").to_string();
+            if yes && !eng.tx_enabled() {
+                eng.set_tx_enabled_by_operator(true);
+            }
+            eng.js8_answer_reply(yes, display, at)
+        }
+        "STORE" => {
+            let (to, text) = arg.split_once(' ').ok_or("STORE needs a call and a message")?;
+            eng.js8_store_message(to.trim().to_string(), text.trim().to_string())
+        }
+        "READ" | "DELETE" => {
+            let id: u32 = arg.trim().parse().map_err(|_| format!("bad inbox id: {arg}"))?;
+            if verb == "READ" {
+                eng.js8_inbox_mark(id, tempo_app::dto::Js8InboxState::Read)
+            } else {
+                eng.js8_inbox_delete(id)
+            }
+        }
+        other => Err(format!("unknown JS8 command: {other}")),
+    }
 }
 
 fn send(text: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
