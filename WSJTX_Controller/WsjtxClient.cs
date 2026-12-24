@@ -5014,6 +5014,26 @@ namespace WSJTX_Controller
             return SpaceEveryChar(grid);
         }
 
+        // The chat and WSPR windows' lines and speech (Jim, 2026-12-24): every call-shaped and
+        // grid-shaped word in a line follows "Space callsigns and grids", as the main window does.
+        // Display and speech only: what is typed, sent or picked with Enter stays compact.
+        internal static string SpaceCallsAndGrids(string text, bool spaced)
+        {
+            if (!spaced || string.IsNullOrEmpty(text)) return text ?? "";
+            return WordRe.Replace(text, m =>
+            {
+                string w = m.Value;
+                if (w != "RR73" && GridWordRe.IsMatch(w)) return DisplayGrid(w, true);
+                if (ChatModes.IsCallToken(w)) return DisplayCallsign(w, true);
+                return w;
+            });
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex WordRe =
+            new System.Text.RegularExpressions.Regex(@"(?<![A-Za-z0-9/])[A-Z0-9/]+(?![A-Za-z0-9/])", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static readonly System.Text.RegularExpressions.Regex GridWordRe =
+            new System.Text.RegularExpressions.Regex(@"^[A-R]{2}[0-9]{2}([A-X]{2})?$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
         private static string SpaceEveryChar(string s)
         {
             var sb = new StringBuilder();

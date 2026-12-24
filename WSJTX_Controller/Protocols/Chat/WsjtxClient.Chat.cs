@@ -302,9 +302,10 @@ namespace WSJTX_Controller
                     {
                         string call = h.TryGetProperty("call", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
                         string row = ChatHeardFields.Row(m, h, LastMessageOf(m, call), ReadSetting, nowUtc);
-                        if (row != null) heard.Add(row);
+                        if (row != null) heard.Add(SpaceCallsAndGrids(row, ctrl?.spaceCallsignsAndGrids ?? true));
                     }
                 ChatHeard = heard;
+                Js8Line.Spaced = ctrl?.spaceCallsignsAndGrids ?? true;
                 bool js8StateChanged = m == ChatModes.Js8 && r.TryGetProperty("js8", out var j8) && j8.ValueKind == JsonValueKind.Object
                     && Js8State(j8, r.TryGetProperty("heard", out var hl2) ? hl2 : default);
                 if (js8Changed) _chatWindow?.RefreshJs8Lists();
@@ -334,7 +335,7 @@ namespace WSJTX_Controller
         private void SpeakChat(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            Notify?.Publish(new ChatTextEvent(text, CurrentChatMode?.Label ?? ""));
+            Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids(text, ctrl?.spaceCallsignsAndGrids ?? true), CurrentChatMode?.Label ?? ""));
         }
 
         // The window's Send (Enter in the compose box). Null on success, else why not.
@@ -489,12 +490,6 @@ namespace WSJTX_Controller
                 if (_chatWindow != null && !_chatWindow.IsDisposed) _chatWindow.RefreshStatus();
                 if (_wsprWindow != null && !_wsprWindow.IsDisposed) _wsprWindow.RefreshStatus();
             }));
-        }
-
-        internal void ChatSpellLastCall()
-        {
-            string call = ChatLastCall;
-            Notify?.Publish(new ChatTextEvent(string.IsNullOrEmpty(call) ? "No call heard yet." : ChatModes.Spell(call), CurrentChatMode?.Label ?? ""));
         }
 
         private void ShowChatWindow()

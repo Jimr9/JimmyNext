@@ -266,9 +266,6 @@ namespace WSJTX_Controller
             return IsCallToken(w[0]) && IsCallToken(w[1]) ? w[1] : null;
         }
 
-        // "W1AW/7" -> "W 1 A W stroke 7"
-        internal static string Spell(string call) =>
-            string.Join(" ", (call ?? "").Select(c => c == '/' ? "stroke" : c.ToString()));
     }
 
     // Turns received text into what is spoken, by the reading choice. Text comes in pieces as it

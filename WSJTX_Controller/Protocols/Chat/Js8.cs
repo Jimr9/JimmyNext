@@ -11,7 +11,9 @@ namespace WSJTX_Controller
         internal readonly string Text;
         internal readonly DateTime AtUtc;
         internal Js8Line(string call, string text, DateTime atUtc) { Call = call ?? ""; Text = text ?? ""; AtUtc = atUtc; }
-        public override string ToString() => Text;
+        // Shown with "Space callsigns and grids" (Options > General); Call and Text stay compact.
+        internal static bool Spaced = true;
+        public override string ToString() => WsjtxClient.SpaceCallsAndGrids(Text, Spaced);
     }
 
     // JS8 the Nexus way, made easy to reach (2026-12-24, Jerry's ideas and Jim's "have what Nexus
@@ -164,7 +166,8 @@ namespace WSJTX_Controller
             if (item is Js8Line l) return string.IsNullOrEmpty(l.Call) ? null : l.Call;
             string s = item as string;
             if (string.IsNullOrEmpty(s)) return null;
-            string c = s.Split(',')[0].Trim();
+            // A Heard row may show the call spaced ("K D 0 L S E"); a call never has a space.
+            string c = s.Split(',')[0].Replace(" ", "");
             return c.Length == 0 ? null : c;
         }
     }

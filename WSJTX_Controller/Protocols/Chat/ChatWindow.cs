@@ -24,7 +24,7 @@ namespace WSJTX_Controller
             _receivedLabel, _activityLabel, _watchLabel, _cqLabel, _heardLabel, _convLabel, _composeLabel;
         private readonly ListBox _heard, _activity, _watch, _cqList, _conversation;
         private readonly CheckedListBox _switches;
-        private readonly Button _send, _stop, _spell, _clear, _close, _callCq, _heartbeat, _saved, _inbox;
+        private readonly Button _send, _stop, _clear, _close, _callCq, _heartbeat, _saved, _inbox;
         private bool _leaving, _updatingBand, _updatingReading, _updatingSpeak, _updatingSpeed, _updatingSwitches;
         private readonly Timer _bandSettle = new Timer { Interval = 1000 };
         private int? _chosenBand;
@@ -160,8 +160,6 @@ namespace WSJTX_Controller
             _saved.Click += (s, e) => ShowSavedMessages();
             _inbox = MakeButton("Inbox", "Inbox", tab++);
             _inbox.Click += (s, e) => { using (var d = new Js8InboxDlg(_client)) d.ShowDialog(this); };
-            _spell = MakeButton("Spell last call", "Spell last call", tab++);
-            _spell.Click += (s, e) => _client.ChatSpellLastCall();
             _clear = MakeButton("Clear", "Clear received text and message", tab++);
             _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
             _close = MakeButton("Close", "Close, back to FT", tab++);
@@ -189,7 +187,6 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatHeartbeat, _heartbeat, "Heartbeat"),
                 (HotkeyAction.ChatSavedMessages, _saved, "Saved messages"),
                 (HotkeyAction.ChatInbox, _inbox, "Inbox"),
-                (HotkeyAction.ChatSpellCall, _spell, "Spell last call"),
                 (HotkeyAction.ChatClear, _clear, "Clear received text and message"),
                 (HotkeyAction.ChatClose, _close, "Close, back to FT"),
             };
@@ -285,9 +282,9 @@ namespace WSJTX_Controller
                 Place(_convLabel, 8, 542); Place(_conversation, 8, 562, 764, 90);
                 Place(_composeLabel, 8, 658); Place(_compose, 8, 678, 764);
                 int x = 8;
-                foreach (var b in new[] { _send, _stop, _callCq, _heartbeat, _saved, _inbox, _spell, _clear, _close })
+                foreach (var b in new[] { _send, _stop, _callCq, _heartbeat, _saved, _inbox, _clear, _close })
                 {
-                    Place(b, x, 710, b == _spell ? 100 : 76);
+                    Place(b, x, 710, 76);
                     x += b.Width + 8;
                 }
                 MinimumSize = Size;
@@ -307,8 +304,8 @@ namespace WSJTX_Controller
                 int bottom = m.HasHeardList ? 388 : 488;
                 Place(_received, 8, 168, 620, bottom - 168);
                 Place(_composeLabel, 8, 500); Place(_compose, 8, 520, 620);
-                Place(_send, 8, 600, 90); Place(_stop, 104, 600, 90); Place(_spell, 200, 600, 120);
-                Place(_clear, 328, 600, 90); Place(_close, 538, 600, 90);
+                Place(_send, 8, 600, 90); Place(_stop, 104, 600, 90);
+                Place(_clear, 200, 600, 90); Place(_close, 538, 600, 90);
                 MinimumSize = Size;
             }
             ResumeLayout();

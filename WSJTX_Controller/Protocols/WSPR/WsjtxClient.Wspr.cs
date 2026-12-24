@@ -173,7 +173,7 @@ namespace WSJTX_Controller
                 if (WsprHeard.Add(call, row.Grid, row.Snr, band, heardAt))
                 {
                     string dist = WsprHeardList.SpokenDistance(myGrid, row.Grid);
-                    Notify?.Publish(new WsprHeardEvent(call, dist.Length > 0 ? dist : "distance unknown", row.Snr, band));
+                    Notify?.Publish(new WsprHeardEvent(SC(call), dist.Length > 0 ? dist : "distance unknown", row.Snr, band));
                 }
             }
             if (changed) _wsprWindow?.RefreshHeard();

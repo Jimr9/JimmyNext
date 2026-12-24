@@ -23614,7 +23614,9 @@ static class JimmyTests
 
         CheckStr("the last call in received text", ChatModes.LastCall("CQ CQ DE W1AW W1AW K", "KB0UZT"), "W1AW");
         CheckStr("my own call is not the last call", ChatModes.LastCall("W1AW DE KB0UZT K", "KB0UZT"), "W1AW");
-        CheckStr("spelling a call", ChatModes.Spell("W1AW/7"), "W 1 A W stroke 7");
+        CheckStr("chat line spaced", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17 SNR? RR73 73", true), "K D 0 L S E: E M 17 SNR? RR73 73");
+        CheckStr("chat line compact when off", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17", false), "KD0LSE: EM17");
+        CheckStr("spaced Heard row still gives the call", Js8.CallOf("K D 0 L S E, -2, E M 17"), "KD0LSE");
         string json = ChatModes.SettingsJson(k => null);
         Check("the engine gets RTTY 45.45 baud, 170 Hz and CW 20 words per minute by default",
             json.Contains("\"rttyBaud\":45.45") && json.Contains("\"rttyShift\":170") && json.Contains("\"cwWpm\":20") && json.Contains("\"cwKeyer\":\"cat\""), true);

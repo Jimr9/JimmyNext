@@ -163,7 +163,7 @@ namespace WSJTX_Controller
                 {
                     string yes = ctrl?.hotkeyConfig != null ? HotkeyConfig.FormatKeysForHelp(ctrl.hotkeyConfig[HotkeyAction.ChatReplyYes]) : "";
                     string no = ctrl?.hotkeyConfig != null ? HotkeyConfig.FormatKeysForHelp(ctrl.hotkeyConfig[HotkeyAction.ChatReplyNo]) : "";
-                    Notify?.Publish(new ChatTextEvent($"Auto-reply to {pending.Value.Item1} waiting: {pending.Value.Item2}." +
+                    Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids($"Auto-reply to {pending.Value.Item1} waiting: {pending.Value.Item2}.", ctrl?.spaceCallsignsAndGrids ?? true) +
                         (yes.Length > 0 ? $" {yes} sends" : "") + (no.Length > 0 ? $", {no} drops." : ""), "JS8"));
                 }
             }

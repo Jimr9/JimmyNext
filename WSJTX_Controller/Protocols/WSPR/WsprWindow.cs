@@ -201,7 +201,7 @@ namespace WSJTX_Controller
         internal void RefreshHeard()
         {
             if (IsDisposed) return;
-            var rows = _client.WsprHeard.Newest().Select(s => WsprHeardList.RowText(s, _client.myGrid)).ToList();
+            var rows = _client.WsprHeard.Newest().Select(s => WsjtxClient.SpaceCallsAndGrids(WsprHeardList.RowText(s, _client.myGrid), _client.ctrl?.spaceCallsignsAndGrids ?? true)).ToList();
             FillKeepingPlace(_heard, rows);
             _heardLabel.Text = rows.Count == 0 ? "Heard: none yet" : $"Heard: {rows.Count}";
             _heardName = rows.Count == 0 ? "Heard, none yet" : "Heard";
@@ -213,7 +213,7 @@ namespace WSJTX_Controller
         {
             if (IsDisposed) return;
             if (_heardMeStatus.Text != _client.WsprHeardMeStatus) _heardMeStatus.Text = _client.WsprHeardMeStatus;
-            FillKeepingPlace(_heardMe, _client.WsprHeardMeRows);
+            FillKeepingPlace(_heardMe, _client.WsprHeardMeRows.Select(r => WsjtxClient.SpaceCallsAndGrids(r, _client.ctrl?.spaceCallsignsAndGrids ?? true)).ToList());
         }
 
         private static void FillKeepingPlace(ListBox box, System.Collections.Generic.List<string> rows)

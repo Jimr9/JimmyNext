@@ -160,7 +160,6 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatFocusMessage,  "Go to the message box. Type, then Enter sends."),
                 new Item(HotkeyAction.ChatSend,          "Send the message."),
                 new Item(HotkeyAction.ChatStopSend,      "Stop sending."),
-                new Item(HotkeyAction.ChatSpellCall,     "Spell the last call heard."),
                 new Item(HotkeyAction.ChatClear,         "Clear the received text and the message."),
                 new Item(HotkeyAction.ChatClose,         "Close the chat window, back to FT."),
                 new Item(HotkeyAction.ChatFocusSpeed, "Go to the JS8 Speed list."),
