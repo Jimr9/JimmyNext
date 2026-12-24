@@ -145,11 +145,14 @@ namespace WSJTX_Controller
                 t.Target.AccessibleName = _client.ctrl.ProtocolKeyName(t.Target == _heard ? _heardName : t.Name, t.Action);
         }
 
+        internal string FocusedListCall() => ProtocolWindowKeys.FocusedListCall(ActiveControl);
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             // Escape in a changed Frequency box puts it back; otherwise it closes the window.
             if (keyData == Keys.Escape) { if (!_freq.Restore()) Close(); return true; }
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
+            if (ProtocolWindowKeys.CopyCall(ActiveControl, keyData)) return true;
             // WSPR band keys (Options > WSPR): the same as picking the band.
             int b = ProtocolBandKeys.BandFor(keyData, WsprBandPlan.BandIndexes(), ProtocolBandKeys.WsprKey, k => _client.ctrl?.SettingsIni?.Read(k));
             if (b >= 0) { _client.WsprSelectBand(b); return true; }

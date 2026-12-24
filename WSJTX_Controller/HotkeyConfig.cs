@@ -452,6 +452,7 @@ namespace WSJTX_Controller
             HotkeyAction.BandUp, HotkeyAction.BandDown, HotkeyAction.HaltTx, HotkeyAction.TuneMode,
             HotkeyAction.AntennaTuner, HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown,
             HotkeyAction.NotificationHistory, HotkeyAction.NavStatus, HotkeyAction.Prompts, HotkeyAction.ClockStatus,
+            HotkeyAction.LookupStation,
         };
 
         public static bool WorksIn(HotkeyAction a, HotkeyWindow w) =>

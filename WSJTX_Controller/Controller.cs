@@ -3662,6 +3662,8 @@ namespace WSJTX_Controller
                 else if (Is(HotkeyAction.AudioDown)) AudioLevelKey(ref msg, false);
                 else if (Is(HotkeyAction.NotificationHistory)) OpenNotificationHistoryWindow();
                 else if (Is(HotkeyAction.ClockStatus)) wsjtxClient.ReportClockStatus();
+                else if (Is(HotkeyAction.LookupStation))
+                    LookupCall(protocolWindow is ChatWindow cw ? cw.FocusedListCall() : protocolWindow is WsprWindow ww ? ww.FocusedListCall() : null, protocolWindow);
                 else if (Is(HotkeyAction.Prompts))
                 {
                     // The same on/off as the main window; said once, as the main window's status says it.
@@ -5169,13 +5171,16 @@ namespace WSJTX_Controller
             return call;
         }
 
-        public void LookupFocusedCall()
+        public void LookupFocusedCall() => LookupCall(ResolveFocusedOrSelectedCall(), this);
+
+        // Look up one call, the dialog owned by the window it was asked from (the main window, or
+        // a chat or WSPR window's list -- Jim, 2026-12-24).
+        internal void LookupCall(string call, IWin32Window owner)
         {
-            string call = ResolveFocusedOrSelectedCall();
             if (string.IsNullOrEmpty(call)) return;
             using (var dlg = new LookupInfoDlg(call, lookupManager))
             {
-                dlg.ShowDialog(this);
+                dlg.ShowDialog(owner);
                 if (dlg.PrimaryLookupOccurred)
                     wsjtxClient?.DebugChanged();
             }

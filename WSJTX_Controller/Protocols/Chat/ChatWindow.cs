@@ -233,6 +233,8 @@ namespace WSJTX_Controller
             }
         }
 
+        internal string FocusedListCall() => ProtocolWindowKeys.FocusedListCall(ActiveControl);
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { _freq.Restore(); _client.ProtocolHalt(); return true; }
@@ -242,6 +244,7 @@ namespace WSJTX_Controller
                 if (keyData == hk[HotkeyAction.ChatReplyYes]) { _client.Js8AnswerReply(true); return true; }
                 if (keyData == hk[HotkeyAction.ChatReplyNo]) { _client.Js8AnswerReply(false); return true; }
             }
+            if (ProtocolWindowKeys.CopyCall(ActiveControl, keyData)) return true;
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
             // This protocol's band keys (Options > Chat Frequencies): the same as picking the band.
             if (_client.CurrentChatMode is ChatMode bm)
