@@ -265,6 +265,8 @@ namespace WSJTX_Controller
                 c.Visible = js8;
             _receivedLabel.Visible = _received.Visible = !js8;
             _toneLabel.Visible = _tone.Visible = !js8;
+            // JS8 messages arrive whole, so Reading has nothing to gather there (Jim, 2026-12-24).
+            _readingLabel.Visible = _reading.Visible = !js8;
             _heardLabel.Visible = _heard.Visible = m.HasHeardList;
             if (js8)
             {
@@ -274,8 +276,7 @@ namespace WSJTX_Controller
                 Place(_bandLabel, 8, 53); Place(_band, 60, 50, 170);
                 Place(_speedLabel, 250, 53); Place(_speed, 300, 50, 100);
                 Place(_goToLabel, 420, 53); Place(_goTo, 530, 50, 110);
-                Place(_readingLabel, 8, 85); Place(_reading, 80, 82, 150);
-                Place(_speakLabel, 250, 85); Place(_speak, 340, 82, 220);
+                Place(_speakLabel, 8, 85); Place(_speak, 100, 82, 220);
                 Place(_switchesLabel, 8, 114); Place(_switches, 8, 134, 300, 110);
                 Place(_watchLabel, 320, 114); Place(_watch, 320, 134, 452, 110);
                 Place(_activityLabel, 8, 250); Place(_activity, 8, 270, 764, 150);

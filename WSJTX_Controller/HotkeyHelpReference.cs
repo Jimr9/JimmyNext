@@ -153,7 +153,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatFocusBand,     "Go to the Band list."),
                 new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Frequency box: where the radio is. Type a frequency in MHz and press Enter; Up and Down step it."),
                 new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box. Type a tone and press Enter."),
-                new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken."),
+                new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken. Not in JS8."),
                 new Item(HotkeyAction.ChatFocusSpeak,    "Go to Speak what: everything, only text with my call, or nothing."),
                 new Item(HotkeyAction.ChatFocusReceived, "Go to the Received text: what was heard and what you sent."),
                 new Item(HotkeyAction.ChatFocusHeard,    "Go to the Heard list. Enter on a call starts your message with it."),
