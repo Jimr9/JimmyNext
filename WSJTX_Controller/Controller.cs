@@ -3485,6 +3485,9 @@ namespace WSJTX_Controller
                 otaSpotsButton.AccessibleName = WithHotkeySuffix("POTA, SOTA, and DX spots", HotkeyAction.OpenOtaSpots, showHotkeys);
             if (callCqOptionsButton != null)
                 callCqOptionsButton.AccessibleName = WithHotkeySuffix("Call CQ options", HotkeyAction.CallCqOptions, showHotkeys);
+            // The lists too, each with its own key (Jim, 2026-12-24).
+            logListBox.AccessibleName = WithHotkeySuffix("Auto-logged calls", HotkeyAction.NavLoggedList, showHotkeys);
+            wsjtxClient?.UpdateCallListAccessibleName(true);
             wsjtxClient?.RefreshProtocolKeyNames();
         }
 
@@ -5358,7 +5361,8 @@ namespace WSJTX_Controller
             // empty, the on-screen label still says "Status:". Assigned only on a real change.
             string label = string.IsNullOrEmpty(headingText) ? "Status:" : headingText;
             if (statusHeadingLabel.Text != label) statusHeadingLabel.Text = label;
-            if (this.statusText.AccessibleName != (headingText ?? "")) this.statusText.AccessibleName = headingText ?? "";
+            string statusName = string.IsNullOrEmpty(headingText) ? "" : ProtocolKeyName(headingText, HotkeyAction.NavStatus);
+            if (this.statusText.AccessibleName != statusName) this.statusText.AccessibleName = statusName;
 
             if (WsjtxClient.HasSpeakableContent(statusText))
             {

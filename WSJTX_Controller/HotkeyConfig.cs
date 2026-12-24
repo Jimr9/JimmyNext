@@ -773,6 +773,15 @@ namespace WSJTX_Controller
             return string.Join(separator ?? ", ", parts);
         }
 
+        // The number keys: Windows names them D0 to D9 ("D" for digit) and NumPad0 to NumPad9.
+        // Shown and spoken as the number itself, "Ctrl+1", "Ctrl, 1" (Jim, 2026-12-24).
+        private static string DigitName(Keys keyCode)
+        {
+            if (keyCode >= Keys.D0 && keyCode <= Keys.D9) return ((int)(keyCode - Keys.D0)).ToString();
+            if (keyCode >= Keys.NumPad0 && keyCode <= Keys.NumPad9) return "NumPad " + ((int)(keyCode - Keys.NumPad0)).ToString();
+            return null;
+        }
+
         private static string GetKeyName(Keys keyCode)
         {
             switch ((int)keyCode)
@@ -792,7 +801,7 @@ namespace WSJTX_Controller
                 case (int)Keys.Home:    return "Home";
                 case (int)Keys.End:     return "End";
                 case (int)Keys.Tab:     return "Tab";
-                default:                return keyCode.ToString();
+                default:                return DigitName(keyCode) ?? keyCode.ToString();
             }
         }
 
@@ -816,6 +825,7 @@ namespace WSJTX_Controller
                 case (int)Keys.End:     return "End";
                 case (int)Keys.Tab:     return "Tab";
                 default:
+                    if (DigitName(keyCode) is string digit) return digit;
                     string s = keyCode.ToString();
                     // "F12" → "F 12" for screen readers
                     if (s.Length > 1 && s[0] == 'F' && char.IsDigit(s[1]))

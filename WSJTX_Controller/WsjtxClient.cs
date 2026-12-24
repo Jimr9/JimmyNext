@@ -1944,9 +1944,10 @@ namespace WSJTX_Controller
             // and only list with RX-side terminology that has no counterpart on screen was
             // actively confusing, not just redundant -- matches the "Focus Available Stations
             // List" hotkey's own plain DisplayName (HotkeyConfig.cs).
-            ctrl.callListBox.AccessibleName = ctrl.advancedCallLayout
+            // With Prompts on, each list's name ends with its key, as the buttons' do (Jim, 2026-12-24).
+            ctrl.callListBox.AccessibleName = ctrl.ProtocolKeyName(ctrl.advancedCallLayout
                 ? $"{(txFirst ? "RX2" : "RX1")} Stations Available"
-                : "Stations Available";
+                : "Stations Available", HotkeyAction.NavCallList);
 
             // Update advanced list labels to reflect the active transmit side.
             // txFirst=true  → user transmits on TX1 (even); TX2 is the receive side → label TX2 as RX2.
@@ -1956,20 +1957,21 @@ namespace WSJTX_Controller
             string side1 = Wording.Get(txFirst ? "Side.TX1" : "Side.RX1");
             string side2 = Wording.Get(txFirst ? "Side.RX2" : "Side.TX2");
             ctrl.advTx1Label.Text             = Wording.Fill("List.Title", ("Side", side1)) + ":";
-            ctrl.advTx1ListBox.AccessibleName = Wording.Fill("List.TitleSpoken", ("Side", side1), ("Count", _tx1SnapshotRows.Count.ToString()));
+            ctrl.advTx1ListBox.AccessibleName = ctrl.ProtocolKeyName(Wording.Fill("List.TitleSpoken", ("Side", side1), ("Count", _tx1SnapshotRows.Count.ToString())), HotkeyAction.NavAdvTx1);
             ctrl.advTx2Label.Text             = Wording.Fill("List.Title", ("Side", side2)) + ":";
-            ctrl.advTx2ListBox.AccessibleName = Wording.Fill("List.TitleSpoken", ("Side", side2), ("Count", _tx2SnapshotRows.Count.ToString()));
+            ctrl.advTx2ListBox.AccessibleName = ctrl.ProtocolKeyName(Wording.Fill("List.TitleSpoken", ("Side", side2), ("Count", _tx2SnapshotRows.Count.ToString())), HotkeyAction.NavAdvTx2);
             // Raw Decodes and Spot Watch: one entry each, the label and the spoken name alike.
             string raw = Wording.Get("List.RawTitle"), spot = Wording.Get("List.SpotWatchTitle");
-            if (ctrl.advRawListBox.AccessibleName != raw)
+            string rawName = ctrl.ProtocolKeyName(raw, HotkeyAction.NavAdvRaw), spotName = ctrl.ProtocolKeyName(spot, HotkeyAction.NavSpotWatch);
+            if (ctrl.advRawListBox.AccessibleName != rawName)
             {
                 ctrl.advRawLabel.Text = raw + ":";
-                ctrl.advRawListBox.AccessibleName = raw;
+                ctrl.advRawListBox.AccessibleName = rawName;
             }
-            if (ctrl.spotWatchListBox.AccessibleName != spot)
+            if (ctrl.spotWatchListBox.AccessibleName != spotName)
             {
                 ctrl.spotWatchLabel.Text = spot + ":";
-                ctrl.spotWatchListBox.AccessibleName = spot;
+                ctrl.spotWatchListBox.AccessibleName = spotName;
             }
         }
 

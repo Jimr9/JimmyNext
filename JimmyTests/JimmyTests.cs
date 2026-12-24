@@ -9074,7 +9074,7 @@ static class JimmyTests
         ctrl.advancedCallLayout = false;
         wc.UpdateCallListAccessibleName(force: true);
         CheckStr("Beginner mode: callListBox's name is plain, no RX1/RX2 side label",
-            ctrl.callListBox.AccessibleName, "Stations Available");
+            ctrl.callListBox.AccessibleName, ctrl.ProtocolKeyName("Stations Available", HotkeyAction.NavCallList));
 
         ctrl.advancedCallLayout = true;
         wc.UpdateCallListAccessibleName(force: true);
@@ -14529,7 +14529,7 @@ static class JimmyTests
             Check("normal render: fore colour set", ctrl.statusText.ForeColor.ToArgb() == green.ToArgb(), true);
             Check("normal render: back colour set", ctrl.statusText.BackColor.ToArgb() == yellow.ToArgb(), true);
             CheckStr("normal render: heading set", ctrl.statusHeadingLabel.Text, "20m FT8");
-            CheckStr("normal render: accessible name set", ctrl.statusText.AccessibleName, "20m FT8");
+            CheckStr("normal render: accessible name set", ctrl.statusText.AccessibleName, ctrl.ProtocolKeyName("20m FT8", HotkeyAction.NavStatus));
 
             // 2. A wordless render ("" -- every routine clause disabled) leaves the last real text
             //    AND its colours in place, but still updates the band/mode heading + accessible name.
@@ -14538,7 +14538,7 @@ static class JimmyTests
             Check("empty render: fore colour is retained", ctrl.statusText.ForeColor.ToArgb() == green.ToArgb(), true);
             Check("empty render: back colour is retained", ctrl.statusText.BackColor.ToArgb() == yellow.ToArgb(), true);
             CheckStr("empty render: heading still tracks band/mode", ctrl.statusHeadingLabel.Text, "17m FT8");
-            CheckStr("empty render: accessible name still tracks band/mode", ctrl.statusText.AccessibleName, "17m FT8");
+            CheckStr("empty render: accessible name still tracks band/mode", ctrl.statusText.AccessibleName, ctrl.ProtocolKeyName("17m FT8", HotkeyAction.NavStatus));
 
             // 3. A punctuation/space-only remnant (the ". " / ", ." shape a collapsed line can
             //    take) is also wordless -- retained, not shown. This is why the guard uses
@@ -20005,7 +20005,7 @@ static class JimmyTests
             CheckStr("...and announces 'Tx first selected, halted'",
                 ctrl.statusText.Text, "Tx first selected, halted");
             CheckStr("...and updates the Advanced UI's call-list accessible name to match (RX2, since TX1 is now the transmit side)",
-                ctrl.callListBox.AccessibleName, "RX2 Stations Available");
+                ctrl.callListBox.AccessibleName, ctrl.ProtocolKeyName("RX2 Stations Available", HotkeyAction.NavCallList));
 
             wc.ToggleTxFirst();
             Check("THE FIX: the SECOND press flips it back -- proving this isn't just a one-shot fluke",
@@ -20013,7 +20013,7 @@ static class JimmyTests
             CheckStr("...and announces 'Tx second selected, halted' -- THE bug the operator actually reported (only ever heard 'first')",
                 ctrl.statusText.Text, "Tx second selected, halted");
             CheckStr("...and the call-list accessible name reverts too (RX1)",
-                ctrl.callListBox.AccessibleName, "RX1 Stations Available");
+                ctrl.callListBox.AccessibleName, ctrl.ProtocolKeyName("RX1 Stations Available", HotkeyAction.NavCallList));
         }
         catch (Exception ex)
         {
@@ -21570,9 +21570,9 @@ static class JimmyTests
                     Wording.SetForTest(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                         { ["List.RawTitle"] = "Naked decodes", ["List.SpotWatchTitle"] = "Stocker List" });
                     wc.UpdateCallListAccessibleName(force: true);
-                    CheckStr("titles: Raw Decodes spoken name", ctrl.advRawListBox.AccessibleName, "Naked decodes");
+                    CheckStr("titles: Raw Decodes spoken name", ctrl.advRawListBox.AccessibleName, ctrl.ProtocolKeyName("Naked decodes", HotkeyAction.NavAdvRaw));
                     CheckStr("titles: Raw Decodes label", ctrl.advRawLabel.Text, "Naked decodes:");
-                    CheckStr("titles: Spot Watch spoken name", ctrl.spotWatchListBox.AccessibleName, "Stocker List");
+                    CheckStr("titles: Spot Watch spoken name", ctrl.spotWatchListBox.AccessibleName, ctrl.ProtocolKeyName("Stocker List", HotkeyAction.NavSpotWatch));
                 }
                 finally
                 {
@@ -23617,6 +23617,8 @@ static class JimmyTests
         CheckStr("chat line spaced", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17 SNR? RR73 73", true), "K D 0 L S E: E M 17 SNR? RR73 73");
         CheckStr("chat line compact when off", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17", false), "KD0LSE: EM17");
         CheckStr("spaced Heard row still gives the call", Js8.CallOf("K D 0 L S E, -2, E M 17"), "KD0LSE");
+        CheckStr("number key spoken as the number", HotkeyConfig.FormatKeysForHelp(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.D1), "Ctrl, 1");
+        CheckStr("number key shown as the number", HotkeyConfig.FormatKeys(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D4), "Alt+4");
         {
             var bk = new HotkeyConfig();
             var alt1 = System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D1;
