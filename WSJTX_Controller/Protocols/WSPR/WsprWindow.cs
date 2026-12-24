@@ -150,6 +150,9 @@ namespace WSJTX_Controller
             // Escape in a changed Frequency box puts it back; otherwise it closes the window.
             if (keyData == Keys.Escape) { if (!_freq.Restore()) Close(); return true; }
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
+            // WSPR band keys (Options > WSPR): the same as picking the band.
+            int b = ProtocolBandKeys.BandFor(keyData, WsprBandPlan.BandIndexes(), ProtocolBandKeys.WsprKey, k => _client.ctrl?.SettingsIni?.Read(k));
+            if (b >= 0) { _client.WsprSelectBand(b); return true; }
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }

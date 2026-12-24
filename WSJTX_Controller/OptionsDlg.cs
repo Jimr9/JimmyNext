@@ -4490,7 +4490,9 @@ namespace WSJTX_Controller
                 {
                     foreach (var kv in _pendingKeys)
                     {
-                        if (kv.Value != keys) continue;
+                        // Only keys that work in the main window, where FT band keys work: a chat or
+                        // WSPR window key may share it (2026-12-24).
+                        if (kv.Value != keys || !HotkeyConfig.WorksIn(kv.Key, HotkeyWindow.Main)) continue;
                         MessageBox.Show($"{keyStr} is already assigned to {HotkeyConfig.DisplayNames[kv.Key]}.",
                             ctrl.friendlyName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         _freqHotkeyCaptureBox.SetValue(entry.Hotkey);
@@ -7025,6 +7027,13 @@ namespace WSJTX_Controller
                     return;
                 }
             }
+            // A chat or WSPR band key on Chat Frequencies or the WSPR page, in a window this key works in.
+            foreach (var w in new[] { HotkeyWindow.Chat, HotkeyWindow.Wspr })
+                if (HotkeyConfig.WorksIn(action.Value, w) && ProtocolBandKeyUsing(keys, w) is string used)
+                {
+                    MessageBox.Show($"{keyStr} is already {used}.", ctrl.friendlyName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
             _pendingKeys[action.Value] = keys;
             box.SetValue(keys);

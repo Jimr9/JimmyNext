@@ -243,6 +243,13 @@ namespace WSJTX_Controller
                 if (keyData == hk[HotkeyAction.ChatReplyNo]) { _client.Js8AnswerReply(false); return true; }
             }
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
+            // This protocol's band keys (Options > Chat Frequencies): the same as picking the band.
+            if (_client.CurrentChatMode is ChatMode bm)
+            {
+                Func<string, string> read = k => _client.ctrl?.SettingsIni?.Read(k);
+                int b = ProtocolBandKeys.BandFor(keyData, ChatModes.BandIndexes(bm, read), i => ProtocolBandKeys.ChatKey(bm, i), read);
+                if (b >= 0) { _client.ChatSelectBand(b); return true; }
+            }
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }

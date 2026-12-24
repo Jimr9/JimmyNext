@@ -10,6 +10,28 @@ namespace WSJTX_Controller
     public partial class OptionsDlg
     {
         private NumericUpDown _wsprPercent, _wsprPower, _wsprFreqStep;
+        private readonly Dictionary<int, HotkeyCaptureBox> _wsprBandKeyBoxes = new Dictionary<int, HotkeyCaptureBox>();
+        private readonly Dictionary<int, Keys> _wsprBandKeyEdits = new Dictionary<int, Keys>();
+
+        private Keys WsprBandKeyValue(int band) =>
+            _wsprBandKeyEdits.TryGetValue(band, out var k) ? k : ProtocolBandKeys.Read(x => ctrl.SettingsIni?.Read(x), ProtocolBandKeys.WsprKey(band));
+
+        private void WsprBandKey_Captured(int band, Keys keys)
+        {
+            if (keys == Keys.Delete || keys == Keys.Back) keys = Keys.None;
+            var others = new List<(string, Keys)>();
+            foreach (int i in WsprBandPlan.BandIndexes())
+                if (i != band) others.Add(($"WSPR {WsjtxClient.BandMeters[i]}m", WsprBandKeyValue(i)));
+            string problem = ProtocolBandKeys.Problem(keys, HotkeyWindow.Wspr, PendingHotkey, others);
+            if (problem != null)
+            {
+                MessageBox.Show(problem, ctrl.friendlyName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _wsprBandKeyBoxes[band].SetValue(WsprBandKeyValue(band));
+                return;
+            }
+            _wsprBandKeyEdits[band] = keys;
+            _wsprBandKeyBoxes[band].SetValue(keys);
+        }
 
         private void AddWsprCategory(List<Control> panels)
         {
@@ -70,6 +92,23 @@ namespace WSJTX_Controller
                 AccessibleDescription = "How far Up and Down move the frequency in the WSPR window's Frequency box.",
             };
             p.Controls.Add(_wsprFreqStep);
+            y += 36;
+
+            // A hotkey on each band: press it in the WSPR window to go there (Jim, 2026-12-24).
+            p.Controls.Add(new Label { Text = "Band hotkeys, in the WSPR window. Delete clears one.", Location = new Point(8, y), AutoSize = true, Font = font });
+            y += 26;
+            foreach (int i in WsprBandPlan.BandIndexes())
+            {
+                string band = $"{WsjtxClient.BandMeters[i]}m";
+                p.Controls.Add(new Label { Text = band + " hotkey:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+                var box = new HotkeyCaptureBox { Location = new Point(300, y), Width = 150, TabIndex = tab++, Font = font, AccessibleName = $"WSPR {band} hotkey" };
+                box.SetValue(WsprBandKeyValue(i));
+                int bandIdx = i;
+                box.KeyCaptured += (s, e) => WsprBandKey_Captured(bandIdx, e.Keys);
+                _wsprBandKeyBoxes[i] = box;
+                p.Controls.Add(box);
+                y += 28;
+            }
 
             // Right after FT Frequencies, in both the page list and the panels.
             int at = panels.IndexOf(frequenciesPanel) + 1;
@@ -84,6 +123,9 @@ namespace WSJTX_Controller
             ctrl.SettingsIni.Write(WsjtxClient.WsprPercentKey, ((int)_wsprPercent.Value).ToString());
             ctrl.SettingsIni.Write(WsjtxClient.WsprPowerKey, ((int)_wsprPower.Value).ToString());
             ctrl.SettingsIni.Write(WsjtxClient.WsprFreqStepKey, ((int)_wsprFreqStep.Value).ToString());
+            foreach (var kv in _wsprBandKeyEdits)
+                ctrl.SettingsIni.Write(ProtocolBandKeys.WsprKey(kv.Key), kv.Value == Keys.None ? "" : ((int)kv.Value).ToString());
+            _wsprBandKeyEdits.Clear();
             ctrl.wsjtxClient?.ApplyWsprSettings();
         }
     }

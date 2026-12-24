@@ -177,6 +177,7 @@ namespace WSJTX_Controller
             {
                 "Escape key: Stop sending, a tune and the antenna tuner.",
                 "Applications key or Shift+F10 on a call in a JS8 list: the JS8 commands, such as SNR? or GRID?, to put in the message box.",
+                "Band hotkeys you set on Options, Chat Frequencies: go straight to that band, for the protocol showing.",
             }),
 
             new Section(WsprTitle, new[]
@@ -191,6 +192,7 @@ namespace WSJTX_Controller
             }, new[]
             {
                 "Escape key: Close the WSPR window, back to FT. In a changed Frequency box, it puts the frequency back first.",
+                "Band hotkeys you set on Options, WSPR: go straight to that band.",
             }),
         };
 

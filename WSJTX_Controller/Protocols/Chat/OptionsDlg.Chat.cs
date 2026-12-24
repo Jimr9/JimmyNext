@@ -17,6 +17,8 @@ namespace WSJTX_Controller
         private readonly TextBox[] _chatFreqBoxes = new TextBox[11];
         // Edits not yet saved, by settings key (a page switch keeps them until OK).
         private readonly Dictionary<string, string> _chatFreqEdits = new Dictionary<string, string>();
+        private readonly HotkeyCaptureBox[] _chatBandKeyBoxes = new HotkeyCaptureBox[11];
+        private readonly Dictionary<string, Keys> _chatBandKeyEdits = new Dictionary<string, Keys>();
         private readonly Dictionary<string, int> _chatReadingEdits = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _chatSpeakEdits = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _chatStepEdits = new Dictionary<string, int>();
@@ -66,8 +68,10 @@ namespace WSJTX_Controller
             p.Controls.Add(ChatAbout("About chat frequencies",
                 "Each chat mode's frequency on each band, in MHz, from Nexus's lists. Change one and press OK. " +
                 "Empty puts Nexus's frequency back; 0 means no frequency on that band. " +
-                "CW has no list: tune the radio yourself, or use Go to frequency in the chat window.", font, y, tab++, 62));
-            y += 70;
+                "CW has no list: tune the radio yourself, or use Go to frequency in the chat window. " +
+                "Each band can have a hotkey: press it in the chat window to go to that band. It works only for that protocol, " +
+                "so the same keys can be used in FT and WSPR too. Delete clears a hotkey.", font, y, tab++, 96));
+            y += 104;
             p.Controls.Add(new Label { Text = "Protocol:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
             _chatFreqMode = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(120, y), Width = 120, TabIndex = tab++, Font = font, AccessibleName = "Protocol" };
             _chatFreqMode.Items.AddRange(ChatListModes);
@@ -82,6 +86,10 @@ namespace WSJTX_Controller
                 box.Leave += (s, e) => ChatFreqBox_Leave(bandIdx);
                 _chatFreqBoxes[i] = box;
                 p.Controls.Add(box);
+                var keyBox = new HotkeyCaptureBox { Location = new Point(260, y), Width = 150, TabIndex = tab++, Font = font, AccessibleName = band + " hotkey" };
+                keyBox.KeyCaptured += (s, e) => ChatBandKey_Captured(bandIdx, e.Keys);
+                _chatBandKeyBoxes[i] = keyBox;
+                p.Controls.Add(keyBox);
                 y += 28;
             }
             _chatFreqMode.SelectedIndexChanged += (s, e) => ShowChatFrequencies(_chatFreqMode.SelectedItem as ChatMode);
@@ -106,7 +114,52 @@ namespace WSJTX_Controller
                 _chatFreqBoxes[i].Text = ChatFreqText(m, i);
                 string band = $"{WsjtxClient.BandMeters[i]}m";
                 _chatFreqBoxes[i].AccessibleName = $"{m.Label} {band}";
+                _chatBandKeyBoxes[i].SetValue(ChatBandKeyValue(m, i));
+                _chatBandKeyBoxes[i].AccessibleName = $"{m.Label} {band} hotkey";
             }
+        }
+
+        private Keys ChatBandKeyValue(ChatMode m, int band)
+        {
+            string key = ProtocolBandKeys.ChatKey(m, band);
+            return _chatBandKeyEdits.TryGetValue(key, out var k) ? k : ProtocolBandKeys.Read(ChatRead, key);
+        }
+
+        // A key the Hotkeys page has (unsaved changes first).
+        private Keys PendingHotkey(HotkeyAction a) =>
+            _pendingKeys != null && _pendingKeys.TryGetValue(a, out var k) ? k : ctrl.hotkeyConfig?[a] ?? Keys.None;
+
+        private void ChatBandKey_Captured(int band, Keys keys)
+        {
+            var m = _chatFreqShown;
+            if (m == null) return;
+            if (keys == Keys.Delete || keys == Keys.Back) keys = Keys.None;
+            var others = new List<(string, Keys)>();
+            for (int i = 0; i < _chatBandKeyBoxes.Length; i++)
+                if (i != band) others.Add(($"{m.Label} {WsjtxClient.BandMeters[i]}m", ChatBandKeyValue(m, i)));
+            string problem = ProtocolBandKeys.Problem(keys, HotkeyWindow.Chat, PendingHotkey, others);
+            if (problem != null)
+            {
+                MessageBox.Show(problem, ctrl.friendlyName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _chatBandKeyBoxes[band].SetValue(ChatBandKeyValue(m, band));
+                return;
+            }
+            _chatBandKeyEdits[ProtocolBandKeys.ChatKey(m, band)] = keys;
+            _chatBandKeyBoxes[band].SetValue(keys);
+        }
+
+        // A chat or WSPR band key already on this key, for the Hotkeys page's check.
+        internal string ProtocolBandKeyUsing(Keys keys, HotkeyWindow window)
+        {
+            if (keys == Keys.None) return null;
+            if (window == HotkeyWindow.Chat)
+                foreach (var m in ChatListModes)
+                    for (int i = 0; i < _chatBandKeyBoxes.Length; i++)
+                        if (ChatBandKeyValue(m, i) == keys) return $"the {m.Label} {WsjtxClient.BandMeters[i]}m band key";
+            if (window == HotkeyWindow.Wspr)
+                foreach (int i in WsprBandPlan.BandIndexes())
+                    if (WsprBandKeyValue(i) == keys) return $"the WSPR {WsjtxClient.BandMeters[i]}m band key";
+            return null;
         }
 
         private void ChatFreqBox_Leave(int band)
@@ -316,6 +369,8 @@ namespace WSJTX_Controller
                 ctrl.SettingsIni.Write(kv.Key, value);
             }
             _chatFreqEdits.Clear();
+            foreach (var kv in _chatBandKeyEdits) ctrl.SettingsIni.Write(kv.Key, kv.Value == Keys.None ? "" : ((int)kv.Value).ToString());
+            _chatBandKeyEdits.Clear();
             foreach (var kv in _chatReadingEdits) ctrl.SettingsIni.Write(kv.Key, kv.Value.ToString());
             _chatReadingEdits.Clear();
             foreach (var kv in _chatSpeakEdits) ctrl.SettingsIni.Write(kv.Key, kv.Value.ToString());

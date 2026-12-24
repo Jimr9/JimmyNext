@@ -23617,6 +23617,22 @@ static class JimmyTests
         CheckStr("chat line spaced", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17 SNR? RR73 73", true), "K D 0 L S E: E M 17 SNR? RR73 73");
         CheckStr("chat line compact when off", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17", false), "KD0LSE: EM17");
         CheckStr("spaced Heard row still gives the call", Js8.CallOf("K D 0 L S E, -2, E M 17"), "KD0LSE");
+        {
+            var bk = new HotkeyConfig();
+            var alt1 = System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D1;
+            var none = new List<(string, System.Windows.Forms.Keys)>();
+            Check("band key Alt+1 is free in the chat window", ProtocolBandKeys.Problem(alt1, HotkeyWindow.Chat, a => bk[a], none) == null, true);
+            Check("band key on Tune's key is refused in the chat window",
+                ProtocolBandKeys.Problem(bk[HotkeyAction.TuneMode], HotkeyWindow.Chat, a => bk[a], none) != null, true);
+            Check("band key may share an FT-only key (Alt+D, Delete all stations) in the WSPR window",
+                ProtocolBandKeys.Problem(bk[HotkeyAction.DeleteAllCalls], HotkeyWindow.Wspr, a => bk[a], none) == null, true);
+            Check("band key already on another band is refused",
+                ProtocolBandKeys.Problem(alt1, HotkeyWindow.Chat, a => bk[a], new List<(string, System.Windows.Forms.Keys)> { ("JS8 20m", alt1) }) != null, true);
+            var store = new Dictionary<string, string> { [ProtocolBandKeys.ChatKey(ChatModes.Js8, 5)] = ((int)alt1).ToString() };
+            Func<string, string> rd = k => store.TryGetValue(k, out var v) ? v : null;
+            Check("band key finds its band", ProtocolBandKeys.BandFor(alt1, new[] { 3, 5, 7 }, i => ProtocolBandKeys.ChatKey(ChatModes.Js8, i), rd) == 5, true);
+            Check("band key of another protocol does nothing here", ProtocolBandKeys.BandFor(alt1, new[] { 3, 5, 7 }, i => ProtocolBandKeys.ChatKey(ChatModes.Rtty, i), rd) == -1, true);
+        }
         string json = ChatModes.SettingsJson(k => null);
         Check("the engine gets RTTY 45.45 baud, 170 Hz and CW 20 words per minute by default",
             json.Contains("\"rttyBaud\":45.45") && json.Contains("\"rttyShift\":170") && json.Contains("\"cwWpm\":20") && json.Contains("\"cwKeyer\":\"cat\""), true);
