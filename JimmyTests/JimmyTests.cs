@@ -5384,6 +5384,19 @@ static class JimmyTests
             Check("a normal idle LISTEN session does not trip the backstop",
                   wc.TestOrphanTxOvers == 0 && !SeenCmd("HALT_TX"), true);
 
+            // ══ 8. KC1QXL 2026-12-23: a long JS8 message is three or more overs with no FT contact;
+            //       in a chat mode the backstop stays out (Nexus's watchdog guards it) ══
+            lock (seenLock) seen.Clear();
+            wc.TestSetMode("JS8");
+            for (ulong s = 2400; s < 2406; s += 2)
+            {
+                wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(true, s, null));
+                wc.TestApplyDirectSnapshot(myCall, myGrid, Snap(false, s + 1, null));
+            }
+            Check("three JS8 overs in a row are not stopped as a runaway",
+                  wc.TestOrphanTxOvers == 0 && !SeenCmd("HALT_TX"), true);
+            wc.TestSetMode("FT8");
+
             wc.ShutdownDirectCommandQueue();
         }
         catch (Exception ex)

@@ -43,6 +43,78 @@ struct Cursor {
     jtty: HashMap<i64, usize>,
     /// JS8: the rows already given.
     js8: HashSet<(u64, i64, String)>,
+    /// JS8: messages whose first frames have come and whose last has not, by audio offset.
+    js8_open: Vec<Js8Line>,
+}
+
+/// A JS8 message joined from its frames, as Nexus's RX pane and JS8Call join them: from the
+/// first frame to the last, at one offset or 10 Hz either side (js8Lists.ts js8RxLines,
+/// JS8Call's displayTextForFreq). KF4CCG 2026-12-23: the engine's reassembled row carries only
+/// the text after the header, so "KD0RQU: KC7FAT HEY GLEN" was read as "HEY GLEN".
+#[derive(Debug, Clone, PartialEq)]
+struct Js8Line {
+    hz: f32,
+    from: String,
+    text: String,
+    to_me: bool,
+    low_conf: bool,
+    last_ms: u64,
+}
+
+/// A message whose next frame has not come in this long is given as it stands (JS8Call marks
+/// it after one and a half periods; Slow's period is 30 s).
+const JS8_OPEN_MS: u64 = 50_000;
+
+/// One new frame row: the messages it finishes (normally none or one).
+fn js8_join(open: &mut Vec<Js8Line>, r: &tempo_app::dto::Js8ActivityRow) -> Vec<Js8Line> {
+    let one = |text: &str| Js8Line {
+        hz: r.freq_hz,
+        from: r.from.clone(),
+        text: text.to_string(),
+        to_me: r.directed_to_me,
+        low_conf: r.low_conf,
+        last_ms: r.at_ms,
+    };
+    let Some(f) = r.flags else {
+        // A station from before the flags: each row is its own message.
+        return vec![one(&r.text)];
+    };
+    if f.assembled {
+        // Its frames are joined here, whole, header and all.
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let near = open.iter().position(|o| (o.hz - r.freq_hz).abs() <= 10.0);
+    let i = match near {
+        Some(i) if !f.first => i,
+        _ => {
+            // A message starting where one is still open: that one never ended; give what came.
+            if let Some(i) = near {
+                out.push(open.remove(i));
+            }
+            open.push(one(""));
+            open.len() - 1
+        }
+    };
+    let o = &mut open[i];
+    o.text.push_str(&r.text);
+    o.to_me |= r.directed_to_me;
+    o.low_conf &= r.low_conf;
+    o.last_ms = r.at_ms;
+    if o.from.is_empty() {
+        o.from = r.from.clone();
+    }
+    if f.last {
+        out.push(open.remove(i));
+    }
+    out
+}
+
+/// The open messages that have waited too long, taken out to be given as they stand.
+fn js8_stale(open: &mut Vec<Js8Line>, now_ms: u64) -> Vec<Js8Line> {
+    let (old, keep): (Vec<_>, Vec<_>) = open.drain(..).partition(|o| now_ms.saturating_sub(o.last_ms) > JS8_OPEN_MS);
+    *open = keep;
+    old
 }
 
 fn cursor() -> &'static Mutex<Cursor> {
@@ -240,14 +312,6 @@ fn js8_key(r: &tempo_app::dto::Js8ActivityRow) -> (u64, i64, String) {
     (r.at_ms, (r.freq_hz * 10.0).round() as i64, r.text.clone())
 }
 
-/// A JS8 row Jimmy reads: a one-frame message, or the reassembled line of a longer one, never
-/// each frame of it as well (they would read the message twice).
-fn js8_row_is_message(r: &tempo_app::dto::Js8ActivityRow) -> bool {
-    match r.flags {
-        Some(f) => f.assembled || (f.first && f.last),
-        None => true,
-    }
-}
 
 fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
     let mut c = cursor().lock().unwrap_or_else(|e| e.into_inner());
@@ -319,14 +383,25 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
         "js8" => {
             let s = eng.js8_state();
             sending = s.sending;
+            let mut done = Vec::new();
             for r in &s.activity {
-                if r.mine || !js8_row_is_message(r) {
+                if r.mine || !c.js8.insert(js8_key(r)) {
                     continue;
                 }
-                if c.js8.insert(js8_key(r)) {
-                    new.push(serde_json::json!({ "from": r.from, "text": r.text, "freqHz": r.freq_hz, "snr": r.snr_db,
-                        "toMe": r.directed_to_me, "lowConf": r.low_conf }));
+                done.extend(js8_join(&mut c.js8_open, r));
+            }
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            done.extend(js8_stale(&mut c.js8_open, now_ms));
+            for l in done {
+                let text = l.text.trim_end();
+                if text.is_empty() {
+                    continue;
                 }
+                new.push(serde_json::json!({ "from": l.from, "text": text, "freqHz": l.hz,
+                    "toMe": l.to_me, "lowConf": l.low_conf }));
             }
             for h in &s.stations {
                 heard.push(serde_json::json!({ "call": h.call, "band": "", "snr": h.snr_db }));
@@ -469,6 +544,54 @@ fn apply_to(a: &ChatSettings, s: &mut tempo_app::settings::Settings) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn js8_frame(at_ms: u64, hz: f32, from: &str, text: &str, first: bool, last: bool) -> tempo_app::dto::Js8ActivityRow {
+        tempo_app::dto::Js8ActivityRow {
+            at_ms,
+            speed: modes::Js8Speed::Normal,
+            freq_hz: hz,
+            snr_db: -12,
+            dt_s: 0.3,
+            from: from.into(),
+            text: text.into(),
+            directed_to_me: false,
+            mine: false,
+            complete: true,
+            low_conf: false,
+            flags: Some(tempo_app::dto::Js8RowFlags { first, last, assembled: false }),
+        }
+    }
+
+    /// KF4CCG 2026-12-23, 40 m: a two-frame message between two other stations is read whole,
+    /// header and all, not as "HEY GLEN"; the engine's reassembled row is not read again.
+    #[test]
+    fn js8_frames_join_into_one_whole_message() {
+        let mut open = Vec::new();
+        assert!(js8_join(&mut open, &js8_frame(1_000, 1771.0, "KD0RQU", "KD0RQU: KC7FAT ", true, false)).is_empty());
+        // Another station's single-frame message elsewhere in the passband comes out on its own.
+        let other = js8_join(&mut open, &js8_frame(1_000, 1014.0, "AC0WZ", "AC0WZ: WA4KBM GRID? ", true, true));
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].text.trim_end(), "AC0WZ: WA4KBM GRID?");
+        let done = js8_join(&mut open, &js8_frame(16_000, 1772.0, "", "HEY GLEN", false, true));
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].text.trim_end(), "KD0RQU: KC7FAT HEY GLEN");
+        assert_eq!(done[0].from, "KD0RQU");
+        let mut assembled = js8_frame(16_000, 1771.0, "KD0RQU", "HEY GLEN", false, false);
+        assembled.flags = Some(tempo_app::dto::Js8RowFlags { first: false, last: false, assembled: true });
+        assert!(js8_join(&mut open, &assembled).is_empty());
+        assert!(open.is_empty());
+    }
+
+    /// A message whose last frame never comes is still given, as it stands.
+    #[test]
+    fn a_js8_message_cut_short_is_given_after_a_wait() {
+        let mut open = Vec::new();
+        js8_join(&mut open, &js8_frame(1_000, 1508.0, "WA4KBM", "WA4KBM: @ALLCALL CQ CQ ", true, false));
+        assert!(js8_stale(&mut open, 20_000).is_empty());
+        let left = js8_stale(&mut open, 1_000 + JS8_OPEN_MS + 1);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text.trim_end(), "WA4KBM: @ALLCALL CQ CQ");
+    }
 
     #[test]
     fn new_text_is_only_what_arrived() {

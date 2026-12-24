@@ -2587,7 +2587,11 @@ namespace WSJTX_Controller
                 && _lateCloseSlot.HasValue && radio.Slot >= _lateCloseSlot.Value
                 && radio.Slot - _lateCloseSlot.Value <= MaxClosingRepeatSlots;
 
-            if (callInProg != null || txMode != TxModes.LISTEN || tuning || finishingTailOver || lateCloseAnswer)
+            // Chat modes and WSPR (KC1QXL 2026-12-23): a long JS8 message is several overs with no FT
+            // contact, as are RTTY, PSK, JTTY and CW sends and WSPR beacons. They come from the
+            // operator's own Enter or Transmit beacon, and Nexus's own transmit watchdog guards them,
+            // as in Nexus. This backstop is for the FT modes only.
+            if (callInProg != null || txMode != TxModes.LISTEN || tuning || finishingTailOver || lateCloseAnswer || InChat || InWspr)
             {
                 if (lateCloseAnswer && wasTransmitting && !transmitting) { _lateCloseCall = null; _lateCloseSlot = null; }   // answered
                 _directOrphanTxOvers = 0;
