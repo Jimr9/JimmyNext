@@ -9,7 +9,7 @@ namespace WSJTX_Controller
     // profile; the engine gets them at once when WSPR is running.
     public partial class OptionsDlg
     {
-        private NumericUpDown _wsprPercent, _wsprPower;
+        private NumericUpDown _wsprPercent, _wsprPower, _wsprFreqStep;
 
         private void AddWsprCategory(List<Control> panels)
         {
@@ -59,6 +59,17 @@ namespace WSJTX_Controller
                 Location = new Point(8, y), Size = new Size(560, 34),
                 Text = "0 means not set. 23 dBm is 200 mW, 30 is 1 W, 37 is 5 W, 40 is 10 W.",
             });
+            y += 40;
+
+            p.Controls.Add(new Label { Text = "Frequency box step, Hz:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            _wsprFreqStep = new NumericUpDown
+            {
+                Minimum = 1, Maximum = 10000, Value = ChatModes.Int(k => ctrl.SettingsIni?.Read(k), WsjtxClient.WsprFreqStepKey, 1, 10000, 10),
+                Location = new Point(300, y), Width = 70, TabIndex = tab++, Font = font,
+                AccessibleName = "Frequency box step, Hz",
+                AccessibleDescription = "How far Up and Down move the frequency in the WSPR window's Frequency box.",
+            };
+            p.Controls.Add(_wsprFreqStep);
 
             // Right after FT Frequencies, in both the page list and the panels.
             int at = panels.IndexOf(frequenciesPanel) + 1;
@@ -72,6 +83,7 @@ namespace WSJTX_Controller
             if (_wsprPercent == null || ctrl.SettingsIni == null) return;
             ctrl.SettingsIni.Write(WsjtxClient.WsprPercentKey, ((int)_wsprPercent.Value).ToString());
             ctrl.SettingsIni.Write(WsjtxClient.WsprPowerKey, ((int)_wsprPower.Value).ToString());
+            ctrl.SettingsIni.Write(WsjtxClient.WsprFreqStepKey, ((int)_wsprFreqStep.Value).ToString());
             ctrl.wsjtxClient?.ApplyWsprSettings();
         }
     }

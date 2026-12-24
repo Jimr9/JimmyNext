@@ -19,6 +19,8 @@ namespace WSJTX_Controller
         private readonly Dictionary<string, string> _chatFreqEdits = new Dictionary<string, string>();
         private readonly Dictionary<string, int> _chatReadingEdits = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _chatSpeakEdits = new Dictionary<string, int>();
+        private readonly Dictionary<string, int> _chatStepEdits = new Dictionary<string, int>();
+        private NumericUpDown _chatStep;
         private ChatMode _chatFreqShown;
         private readonly Dictionary<ChatMode, Panel> _chatModeGroups = new Dictionary<ChatMode, Panel>();
         private ComboBox _chatRttyBaud, _chatRttyShift, _chatPskMode, _chatJttyStyle, _chatJs8Speed, _chatCwKeyer, _chatCwDecoder;
@@ -160,6 +162,15 @@ namespace WSJTX_Controller
                     _chatSpeakEdits[ChatModes.SpeakKey(m)] = _chatSpeak.SelectedIndex;
             };
             p.Controls.Add(_chatSpeak);
+            y += 32;
+            p.Controls.Add(new Label { Text = "Frequency box step, Hz:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            _chatStep = new NumericUpDown { Minimum = 1, Maximum = 10000, Value = 10, Location = new Point(200, y), Width = 80, TabIndex = tab++, Font = font,
+                AccessibleName = "Frequency box step, Hz", AccessibleDescription = "How far Up and Down move the frequency in the chat window's Frequency box." };
+            _chatStep.ValueChanged += (s, e) =>
+            {
+                if (_chatSetMode.SelectedItem is ChatMode m) _chatStepEdits[ChatModes.FreqStepKey(m)] = (int)_chatStep.Value;
+            };
+            p.Controls.Add(_chatStep);
             y += 34;
 
             int gy = y;
@@ -278,6 +289,11 @@ namespace WSJTX_Controller
             _chatReading.SelectedIndex = _chatReadingEdits.TryGetValue(key, out int r) ? r : (int)ChatModes.Reading(m, ChatRead);
             string sk = ChatModes.SpeakKey(m);
             _chatSpeak.SelectedIndex = _chatSpeakEdits.TryGetValue(sk, out int sp) ? sp : (int)ChatModes.Speak(m, ChatRead);
+            string fk = ChatModes.FreqStepKey(m);
+            int step = _chatStepEdits.TryGetValue(fk, out int st) ? st : ChatModes.FreqStepHz(m, ChatRead);
+            _chatStepEdits.Remove(fk);
+            _chatStep.Value = step;
+            if (step != ChatModes.FreqStepHz(m, ChatRead)) _chatStepEdits[fk] = step;
         }
 
         private void SaveChat()
@@ -304,6 +320,8 @@ namespace WSJTX_Controller
             _chatReadingEdits.Clear();
             foreach (var kv in _chatSpeakEdits) ctrl.SettingsIni.Write(kv.Key, kv.Value.ToString());
             _chatSpeakEdits.Clear();
+            foreach (var kv in _chatStepEdits) ctrl.SettingsIni.Write(kv.Key, kv.Value.ToString());
+            _chatStepEdits.Clear();
             ctrl.SettingsIni.Write(ChatModes.RttyReverseKey, _chatRttyReverse.Checked ? "1" : "0");
             ctrl.SettingsIni.Write(ChatModes.JttyWholeBandKey, _chatJttyWholeBand.Checked ? "1" : "0");
             ctrl.SettingsIni.Write(ChatModes.Js8HeartbeatsKey, _chatJs8Heartbeats.Checked ? "1" : "0");

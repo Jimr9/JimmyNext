@@ -132,6 +132,11 @@ namespace WSJTX_Controller
                 ? (ChatReading)i : m.DefaultReading;
         }
 
+        // The Frequency box's Up and Down step: 100 Hz in CW, 10 Hz in the others, unless set.
+        internal static string FreqStepKey(ChatMode m) => $"chatFreqStep.{m.Key}";
+        internal static int DefaultFreqStepHz(ChatMode m) => m == Cw ? 100 : 10;
+        internal static int FreqStepHz(ChatMode m, Func<string, string> read) => Int(read, FreqStepKey(m), 1, 10000, DefaultFreqStepHz(m));
+
         internal static string SpeakKey(ChatMode m) => $"chatSpeak.{m.Key}";
         internal static ChatSpeak Speak(ChatMode m, Func<string, string> read)
         {

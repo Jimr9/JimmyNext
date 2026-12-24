@@ -151,7 +151,7 @@ namespace WSJTX_Controller
             new Section(ChatTitle, new[]
             {
                 new Item(HotkeyAction.ChatFocusBand,     "Go to the Band list."),
-                new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Go to frequency box. Type a frequency in MHz and press Enter."),
+                new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Frequency box: where the radio is. Type a frequency in MHz and press Enter; Up and Down step it."),
                 new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box. Type a tone and press Enter."),
                 new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken."),
                 new Item(HotkeyAction.ChatFocusSpeak,    "Go to Speak what: everything, only text with my call, or nothing."),
@@ -183,6 +183,7 @@ namespace WSJTX_Controller
             new Section(WsprTitle, new[]
             {
                 new Item(HotkeyAction.WsprFocusBand,    "Go to the Band list."),
+                new Item(HotkeyAction.WsprFocusFrequency, "Go to the Frequency box: where the radio is. Type a frequency in MHz and press Enter; Up and Down step it."),
                 new Item(HotkeyAction.WsprFocusBeacon,  "Go to the Transmit beacon check box. Space turns it on or off."),
                 new Item(HotkeyAction.WsprFocusHeard,   "Go to the Heard list."),
                 new Item(HotkeyAction.WsprFocusHeardMe, "Go to the Heard me list: who heard your beacon."),
@@ -190,7 +191,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.WsprClose,        "Close the WSPR window, back to FT."),
             }, new[]
             {
-                "Escape key: Close the WSPR window, back to FT.",
+                "Escape key: Close the WSPR window, back to FT. In a changed Frequency box, it puts the frequency back first.",
             }),
         };
 

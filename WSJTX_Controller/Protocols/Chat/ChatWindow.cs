@@ -33,6 +33,7 @@ namespace WSJTX_Controller
         private int _shownJs8Revision = -1;
         private readonly Dictionary<int, DateTime> _switchHeld = new Dictionary<int, DateTime>();
         private (HotkeyAction Action, Control Target, string Name)[] _keyTargets;
+        private readonly FrequencyBox _freq;
 
         public ChatWindow(WsjtxClient client)
         {
@@ -74,14 +75,10 @@ namespace WSJTX_Controller
             };
             Controls.Add(_speed);
 
-            _goToLabel = L("Go to frequency:");
-            _goTo = new TextBox
-            {
-                Width = 110, TabIndex = tab++, AccessibleName = "Go to frequency",
-                AccessibleDescription = "Type a frequency such as 14.083 and press Enter.",
-            };
-            _goTo.KeyDown += GoTo_KeyDown;
+            _goToLabel = L("Frequency, MHz:");
+            _goTo = new TextBox { Width = 110, TabIndex = tab++, AccessibleName = "Frequency, MHz" };
             Controls.Add(_goTo);
+            _freq = new FrequencyBox(_goTo, () => _client.ChatDialHz, () => _client.ChatFreqStepHz(), hz => _client.ChatGoToHz(hz), t => _client.SayChat(t));
 
             _toneLabel = L("Audio tone, Hz:");
             _tone = new NumericUpDown
@@ -173,7 +170,7 @@ namespace WSJTX_Controller
                 (HotkeyAction.NavStatus, _status, "Status"),
                 (HotkeyAction.ChatFocusBand, _band, "Band"),
                 (HotkeyAction.ChatFocusSpeed, _speed, "Speed"),
-                (HotkeyAction.ChatFocusGoTo, _goTo, "Go to frequency"),
+                (HotkeyAction.ChatFocusGoTo, _goTo, "Frequency, MHz"),
                 (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
                 (HotkeyAction.ChatFocusReading, _reading, "Reading"),
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
@@ -215,7 +212,7 @@ namespace WSJTX_Controller
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.Escape) { _client.ProtocolHalt(); return true; }
+            if (keyData == Keys.Escape) { _freq.Restore(); _client.ProtocolHalt(); return true; }
             var hk = _client.ctrl?.hotkeyConfig;
             if (hk != null && _client.CurrentChatMode == ChatModes.Js8 && keyData != Keys.None)
             {
@@ -359,6 +356,7 @@ namespace WSJTX_Controller
             if (IsDisposed) return;
             string text = _client.ChatStatusText();
             if (_status.Text != text) _status.Text = text;
+            _freq.Refresh();
             var heard = _client.ChatHeard;
             if (_heard.Visible && !_heard.Items.Cast<string>().SequenceEqual(heard))
             {
@@ -557,7 +555,8 @@ namespace WSJTX_Controller
                 menu.Show(lb, at);
                 return;
             }
-            void Add((string Name, string Text) c) => menu.Add($"{call} {c.Name}", () =>
+            // Each line reads only the command; the call goes in the message with it (Jim, 2026-12-24).
+            void Add((string Name, string Text) c) => menu.Add(c.Name, () =>
             {
                 _compose.Text = Js8.CommandText(call, c.Text);
                 _client.Js8Select(call);
@@ -585,14 +584,6 @@ namespace WSJTX_Controller
                     FocusMessageEnd();
                 });
             menu.Show(_saved, new Point(0, _saved.Height));
-        }
-
-        private void GoTo_KeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.KeyCode != Keys.Enter) return;
-            e.SuppressKeyPress = true;
-            string problem = _client.ChatGoTo(_goTo.Text);
-            if (problem != null) MessageBox.Show(this, problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void Tone_KeyDown(object sender, KeyEventArgs e)

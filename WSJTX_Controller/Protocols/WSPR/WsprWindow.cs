@@ -17,6 +17,7 @@ namespace WSJTX_Controller
         private readonly ListBox _heard, _heardMe;
         private readonly Label _heardLabel, _heardMeLabel;
         private readonly TextBox _heardMeStatus;
+        private readonly FrequencyBox _freq;
         private bool _leaving, _updatingBand, _updatingTx;
         // Arrowing through the band list must not retune on every press: the radio moves once
         // the choice has rested for a second.
@@ -62,9 +63,15 @@ namespace WSJTX_Controller
             _bandSettle.Tick += Band_Changed;
             Controls.Add(_band);
 
+            Controls.Add(new Label { Text = "Frequency, MHz:", AutoSize = true, Location = new Point(205, y + 3), TabIndex = tab++ });
+            var freqBox = new TextBox { Location = new Point(310, y), Width = 100, TabIndex = tab++, AccessibleName = "Frequency, MHz" };
+            Controls.Add(freqBox);
+            _freq = new FrequencyBox(freqBox, () => _client.WsprDialHz, () => _client.WsprFreqStepHz(), hz => _client.WsprGoToHz(hz),
+                t => _client.Notify?.Publish(new ChatTextEvent(t, "WSPR")));
+
             _transmit = new CheckBox
             {
-                Text = "Transmit beacon", AutoSize = true, Location = new Point(220, y + 2), TabIndex = tab++,
+                Text = "Transmit beacon", AutoSize = true, Location = new Point(430, y + 2), TabIndex = tab++,
                 AccessibleName = "Transmit beacon",
                 AccessibleDescription = "Sends your WSPR beacon on part of the periods, as set on the WSPR page in Options.",
             };
@@ -117,6 +124,7 @@ namespace WSJTX_Controller
             {
                 (HotkeyAction.NavStatus, _status, "WSPR status"),
                 (HotkeyAction.WsprFocusBand, _band, "Band"),
+                (HotkeyAction.WsprFocusFrequency, freqBox, "Frequency, MHz"),
                 (HotkeyAction.WsprFocusBeacon, _transmit, "Transmit beacon"),
                 (HotkeyAction.WsprFocusHeard, _heard, "Heard"),
                 (HotkeyAction.WsprFocusHeardMe, _heardMe, "Heard me"),
@@ -139,7 +147,8 @@ namespace WSJTX_Controller
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.Escape) { Close(); return true; }
+            // Escape in a changed Frequency box puts it back; otherwise it closes the window.
+            if (keyData == Keys.Escape) { if (!_freq.Restore()) Close(); return true; }
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
@@ -172,6 +181,7 @@ namespace WSJTX_Controller
             if (IsDisposed) return;
             string text = _client.WsprStatusText();
             if (_status.Text != text) _status.Text = text;
+            _freq.Refresh();
             _updatingTx = true;
             if (_transmit.Checked != _client.WsprTxOn) _transmit.Checked = _client.WsprTxOn;
             _updatingTx = false;

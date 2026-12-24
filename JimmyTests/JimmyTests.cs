@@ -23570,6 +23570,9 @@ static class JimmyTests
             Check("JS8 settings: idle watchdog 60 minutes by default", js8Json.Contains("\"idleMin\":60"), true);
             CheckStr("JS8 saved messages, one each", string.Join(",", Js8.SavedMessages(k => js8Saved.TryGetValue(k, out var v) ? v : null)), "TNX 73,GL");
             CheckStr("JS8 speeds include Ultra", string.Join(",", ChatModes.Js8Speeds), "Slow,Normal,Fast,Turbo,Ultra");
+            Check("Frequency box: Up 10 Hz from 7.0401", FrequencyBox.Step(7040100, 10, 1) == 7040110, true);
+            Check("Frequency box: Down from between steps lands on the step below", FrequencyBox.Step(7040105, 10, -1) == 7040100, true);
+            Check("Frequency box step: CW 100 Hz, others 10 Hz by default", ChatModes.FreqStepHz(ChatModes.Cw, k => null) == 100 && ChatModes.FreqStepHz(ChatModes.Js8, k => null) == 10, true);
         }
         CheckStr("the chat modes, in menu order", string.Join(",", ChatModes.All.Select(m => m.Label)), "RTTY,PSK31,JTTY,JS8,CW");
         CheckStr("the protocol menu's lines, in order", string.Join(",", ProtocolMenu.Labels), "FT8,FT4,FT2,WSPR,RTTY,PSK31,JTTY,JS8,CW");

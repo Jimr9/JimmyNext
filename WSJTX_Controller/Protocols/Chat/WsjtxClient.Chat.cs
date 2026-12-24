@@ -434,17 +434,22 @@ namespace WSJTX_Controller
             if (_chatReader != null) _chatReader.Reading = reading;
         }
 
-        // "Go to frequency": any frequency the radio's band list knows.
-        internal string ChatGoTo(string text)
+        // The Frequency box (FrequencyBox): any frequency the radio's band list knows.
+        internal long ChatDialHz => (long)dialFrequency;
+
+        internal string ChatGoToHz(long hz)
         {
             if (!(CurrentChatMode is ChatMode m)) return "No chat mode is on.";
-            long? hz = ChatModes.ParseFrequency(text);
-            if (hz == null) return "Type a frequency such as 14.083 or 14083.";
-            int? b = FreqToBandIdx(hz.Value / 1e6);
-            if (b == null) return $"{ChatModes.MHzText(hz.Value)} is not on a band Jimmy Next knows.";
-            RetuneBand((int)b, (uint)hz.Value, "ChatGoTo", ChatSideband(m));
+            int? b = FreqToBandIdx(hz / 1e6);
+            if (b == null) return $"{ChatModes.MHzText(hz)} is not on a band Jimmy Next knows.";
+            RetuneBand((int)b, (uint)hz, "ChatGoTo", ChatSideband(m));
             return null;
         }
+
+        // Up and Down in the Frequency box step by this (Options > Chat Modes, each mode its own).
+        internal int ChatFreqStepHz() => CurrentChatMode is ChatMode m ? ChatModes.FreqStepHz(m, ReadSetting) : 10;
+
+        internal void SayChat(string text) => Notify?.Publish(new ChatTextEvent(text, CurrentChatMode?.Label ?? ""));
 
         internal string ChatStatusText()
         {

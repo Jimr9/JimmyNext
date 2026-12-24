@@ -16,6 +16,20 @@ namespace WSJTX_Controller
         internal const string WsprMode = "WSPR";
         internal const string WsprPercentKey = "wsprTxPercent";
         internal const string WsprPowerKey = "wsprPowerDbm";
+        internal const string WsprFreqStepKey = "wsprFreqStep";
+
+        // The WSPR window's Frequency box (FrequencyBox, 2026-12-24).
+        internal long WsprDialHz => (long)dialFrequency;
+        internal int WsprFreqStepHz() => ChatModes.Int(ReadSetting, WsprFreqStepKey, 1, 10000, 10);
+
+        internal string WsprGoToHz(long hz)
+        {
+            if (!InWspr) return "WSPR is not on.";
+            int? b = FreqToBandIdx(hz / 1e6);
+            if (b == null) return $"{ChatModes.MHzText(hz)} is not on a band Jimmy Next knows.";
+            RetuneBand((int)b, (uint)hz, "WsprGoTo", "USB");
+            return null;
+        }
         internal bool InWspr => mode == WsprMode;
 
         internal readonly WsprHeardList WsprHeard = new WsprHeardList();

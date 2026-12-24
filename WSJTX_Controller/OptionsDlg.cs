@@ -6856,7 +6856,7 @@ namespace WSJTX_Controller
 
         internal static readonly HotkeyAction[] HotkeysTabWsprActions =
         {
-            HotkeyAction.WsprFocusBand, HotkeyAction.WsprFocusBeacon, HotkeyAction.WsprFocusHeard,
+            HotkeyAction.WsprFocusBand, HotkeyAction.WsprFocusFrequency, HotkeyAction.WsprFocusBeacon, HotkeyAction.WsprFocusHeard,
             HotkeyAction.WsprFocusHeardMe, HotkeyAction.WsprCheckNow, HotkeyAction.WsprClose,
         };
 
