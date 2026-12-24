@@ -27596,28 +27596,53 @@ static class JimmyTests
                 foreach (HotkeyAction b in Enum.GetValues(typeof(HotkeyAction)))
                     if (a < b && hk[a] != System.Windows.Forms.Keys.None && hk[a] == hk[b] && HotkeyConfig.CanClash(a, b)) clash = true;
             Check("No two default keys clash in any window", clash, false);
-            Check("Chat window Band (Alt+B) may share Call CQ options' key: they never work in one window",
-                hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.B, HotkeyAction.ChatFocusBand) == null, true);
+            Check("Chat window Clear (Alt+D) may share Delete all stations' key: they never work in one window",
+                hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D, HotkeyAction.ChatClear) == null, true);
+            Check("Chat window Stop sending on Alt+P clashes with Prompts, which works in the chat window",
+                hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.P, HotkeyAction.ChatStopSend) == HotkeyAction.Prompts, true);
             Check("Chat window Audio tone on Alt+T clashes with Tune, which works in the chat window",
                 hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.T, HotkeyAction.ChatFocusTone) == HotkeyAction.TuneMode, true);
 
             string chatHelp = ctrl.BuildProtocolHelpText(HotkeyWindow.Chat);
-            Check("Chat window Alt+K lists its own keys", chatHelp.Contains("Alt, U: Go to the Audio tone box"), true);
+            Check("Chat window Alt+K lists its own keys", chatHelp.Contains("Alt, W: Go to the Audio tone box"), true);
             Check("Chat window Alt+K lists the main keys that work there", chatHelp.Contains("Alt, T: Toggle Tune mode"), true);
             Check("Chat window Alt+K leaves out FT-only commands", chatHelp.Contains("Start calling CQ"), false);
             Check("WSPR window Alt+K lists its own keys",
-                ctrl.BuildProtocolHelpText(HotkeyWindow.Wspr).Contains("Alt, X: Go to the Transmit beacon check box"), true);
+                ctrl.BuildProtocolHelpText(HotkeyWindow.Wspr).Contains("Alt, E: Go to the Transmit beacon check box"), true);
 
-            // An operator whose Tune is already on Alt+U keeps it; the new chat key yields.
+            Check("Chat window Alt+K lists Prompts, which works there", chatHelp.Contains("Alt, P:"), true);
+
+            // An operator whose Tune is already on Alt+W keeps it; the chat key yields.
             string upIni = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "JimmyHotkeyChatTest_" + Guid.NewGuid().ToString("N") + ".ini");
-            new IniFile(upIni).Write("TuneMode", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.U)).ToString(), "Hotkeys");
+            new IniFile(upIni).Write("TuneMode", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.W)).ToString(), "Hotkeys");
             var up = new HotkeyConfig();
             up.LoadFromIni(new IniFile(upIni));
-            Check("Upgrade: Tune on Alt+U is kept and the chat Audio tone key is left unassigned",
-                up[HotkeyAction.TuneMode] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.U)
+            Check("Upgrade: Tune on Alt+W is kept and the chat Audio tone key is left unassigned",
+                up[HotkeyAction.TuneMode] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.W)
                 && up[HotkeyAction.ChatFocusTone] == System.Windows.Forms.Keys.None
                 && up.UnassignedDueToConflict.Contains(HotkeyAction.ChatFocusTone), true);
             try { System.IO.File.Delete(upIni); } catch { }
+
+            // Keys saved on the first window defaults move to the new ones, once; a changed key stays.
+            string mvIni = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "JimmyHotkeyMoveTest_" + Guid.NewGuid().ToString("N") + ".ini");
+            var mvFile = new IniFile(mvIni);
+            mvFile.Write("ChatStopSend", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.P)).ToString(), "Hotkeys");
+            mvFile.Write("ChatClear", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.A)).ToString(), "Hotkeys");
+            mvFile.Write("ChatSend", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.Z)).ToString(), "Hotkeys");
+            var mv = new HotkeyConfig();
+            mv.LoadFromIni(mvFile);
+            Check("Move: Stop sending left on Alt+P goes to Alt+L",
+                mv[HotkeyAction.ChatStopSend] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.L), true);
+            Check("Move: Clear left on Alt+A goes to Alt+D",
+                mv[HotkeyAction.ChatClear] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D), true);
+            Check("Move: Send the operator put on Alt+Z stays there",
+                mv[HotkeyAction.ChatSend] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.Z), true);
+            mvFile.Write("ChatClear", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.A)).ToString(), "Hotkeys");
+            var mv2 = new HotkeyConfig();
+            mv2.LoadFromIni(mvFile);
+            Check("Move happens once: Alt+A chosen afterwards is kept",
+                mv2[HotkeyAction.ChatClear] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.A), true);
+            try { System.IO.File.Delete(mvIni); } catch { }
         }
         catch (Exception ex)
         {

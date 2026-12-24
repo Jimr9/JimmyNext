@@ -3661,6 +3661,13 @@ namespace WSJTX_Controller
                 else if (Is(HotkeyAction.AudioUp)) AudioLevelKey(ref msg, true);
                 else if (Is(HotkeyAction.AudioDown)) AudioLevelKey(ref msg, false);
                 else if (Is(HotkeyAction.NotificationHistory)) OpenNotificationHistoryWindow();
+                else if (Is(HotkeyAction.ClockStatus)) wsjtxClient.ReportClockStatus();
+                else if (Is(HotkeyAction.Prompts))
+                {
+                    // The same on/off as the main window; said once, as the main window's status says it.
+                    wsjtxClient.TogglePrompts();
+                    wsjtxClient.StatusView?.ShowMessage(Wording.Get(wsjtxClient.cmdPrompts ? "Status.CommandPromptsOn" : "Status.CommandPromptsOff"), false);
+                }
                 else handled = false;
             }
             finally { _activeHotkeyOrigin = prev; }

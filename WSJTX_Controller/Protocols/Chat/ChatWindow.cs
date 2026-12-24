@@ -164,7 +164,27 @@ namespace WSJTX_Controller
             _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
             _close = MakeButton("Close", "Close, back to FT", tab++);
             _close.Click += (s, e) => Close();
-            _keyTargets = new (HotkeyAction, Control, string)[]
+            ModeChanged();
+        }
+
+        // The window's keys for the mode shown. The lists go by position, as Ctrl+1 to 4 do in
+        // the main window: first list Ctrl+1, second Ctrl+2 and so on (Jim, 2026-12-24).
+        private void BuildKeyTargets(ChatMode m)
+        {
+            var lists = m == ChatModes.Js8
+                ? new (HotkeyAction, Control, string)[]
+                {
+                    (HotkeyAction.ChatList1, _watch, "Watch"),
+                    (HotkeyAction.ChatList2, _activity, "All activity"),
+                    (HotkeyAction.ChatList3, _cqList, "CQ"),
+                    (HotkeyAction.ChatList4, _heard, "Heard"),
+                    (HotkeyAction.ChatList5, _conversation, "Conversation"),
+                    (HotkeyAction.ChatList6, _switches, "JS8 switches"),
+                }
+                : m.HasHeardList
+                    ? new (HotkeyAction, Control, string)[] { (HotkeyAction.ChatList1, _received, "Received text"), (HotkeyAction.ChatList2, _heard, "Heard") }
+                    : new (HotkeyAction, Control, string)[] { (HotkeyAction.ChatList1, _received, "Received text") };
+            var all = new System.Collections.Generic.List<(HotkeyAction, Control, string)>
             {
                 (HotkeyAction.NavStatus, _status, "Status"),
                 (HotkeyAction.ChatFocusBand, _band, "Band"),
@@ -173,13 +193,10 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
                 (HotkeyAction.ChatFocusReading, _reading, "Reading"),
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
-                (HotkeyAction.ChatFocusSwitches, _switches, "JS8 switches"),
-                (HotkeyAction.ChatFocusReceived, _received, "Received text"),
-                (HotkeyAction.ChatFocusWatch, _watch, "Watch"),
-                (HotkeyAction.ChatFocusReceived, _activity, "All activity"),
-                (HotkeyAction.ChatFocusCq, _cqList, "CQ"),
-                (HotkeyAction.ChatFocusHeard, _heard, "Heard"),
-                (HotkeyAction.ChatFocusConversation, _conversation, "Conversation"),
+            };
+            all.AddRange(lists);
+            all.AddRange(new (HotkeyAction, Control, string)[]
+            {
                 (HotkeyAction.ChatFocusMessage, _compose, "Message"),
                 (HotkeyAction.ChatSend, _send, "Send"),
                 (HotkeyAction.ChatStopSend, _stop, "Stop sending"),
@@ -189,9 +206,8 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatInbox, _inbox, "Inbox"),
                 (HotkeyAction.ChatClear, _clear, "Clear received text and message"),
                 (HotkeyAction.ChatClose, _close, "Close, back to FT"),
-            };
-            ApplyKeyNames();
-            ModeChanged();
+            });
+            _keyTargets = all.ToArray();
         }
 
         private Button MakeButton(string text, string name, int tab)
@@ -318,6 +334,7 @@ namespace WSJTX_Controller
             if (m == null) return;
             if (_shownMode == m.Label) return;
             _shownMode = m.Label;
+            BuildKeyTargets(m);
             Text = m.Label;
             AccessibleName = m.Label;
             _updatingBand = true;
