@@ -147,6 +147,42 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.NavAdvRaw,    "Focus the raw-decodes list."),
                 new Item(HotkeyAction.NavSpotWatch, "Focus the Spot Watch list."),
             }),
+
+            new Section(ChatTitle, new[]
+            {
+                new Item(HotkeyAction.ChatFocusBand,     "Go to the Band list."),
+                new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Go to frequency box. Type a frequency in MHz and press Enter."),
+                new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box. Type a tone and press Enter."),
+                new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken."),
+                new Item(HotkeyAction.ChatFocusSpeak,    "Go to Speak what: everything, only text with my call, or nothing."),
+                new Item(HotkeyAction.ChatFocusReceived, "Go to the Received text: what was heard and what you sent."),
+                new Item(HotkeyAction.ChatFocusHeard,    "Go to the Heard list. Enter on a call starts your message with it."),
+                new Item(HotkeyAction.ChatFocusMessage,  "Go to the message box. Type, then Enter sends."),
+                new Item(HotkeyAction.ChatSend,          "Send the message."),
+                new Item(HotkeyAction.ChatStopSend,      "Stop sending."),
+                new Item(HotkeyAction.ChatSpellCall,     "Spell the last call heard."),
+                new Item(HotkeyAction.ChatClear,         "Clear the received text and the message."),
+                new Item(HotkeyAction.ChatClose,         "Close the chat window, back to FT."),
+            }, new[]
+            {
+                "Escape key: Stop sending, a tune and the antenna tuner.",
+            }),
+
+            new Section(WsprTitle, new[]
+            {
+                new Item(HotkeyAction.WsprFocusBand,    "Go to the Band list."),
+                new Item(HotkeyAction.WsprFocusBeacon,  "Go to the Transmit beacon check box. Space turns it on or off."),
+                new Item(HotkeyAction.WsprFocusHeard,   "Go to the Heard list."),
+                new Item(HotkeyAction.WsprFocusHeardMe, "Go to the Heard me list: who heard your beacon."),
+                new Item(HotkeyAction.WsprCheckNow,     "Check who heard me now."),
+                new Item(HotkeyAction.WsprClose,        "Close the WSPR window, back to FT."),
+            }, new[]
+            {
+                "Escape key: Close the WSPR window, back to FT.",
+            }),
         };
+
+        internal const string ChatTitle = "Chat window (RTTY, PSK31, JTTY, JS8 and CW)";
+        internal const string WsprTitle = "WSPR window";
     }
 }

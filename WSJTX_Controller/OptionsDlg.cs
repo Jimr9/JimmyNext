@@ -6829,6 +6829,21 @@ namespace WSJTX_Controller
             HotkeyAction.NavSpotWatch,
         };
 
+        // The chat and WSPR windows' own keys (2026-12-24), each window its own group.
+        internal static readonly HotkeyAction[] HotkeysTabChatActions =
+        {
+            HotkeyAction.ChatFocusBand, HotkeyAction.ChatFocusGoTo, HotkeyAction.ChatFocusTone,
+            HotkeyAction.ChatFocusReading, HotkeyAction.ChatFocusSpeak, HotkeyAction.ChatFocusReceived,
+            HotkeyAction.ChatFocusHeard, HotkeyAction.ChatFocusMessage, HotkeyAction.ChatSend,
+            HotkeyAction.ChatStopSend, HotkeyAction.ChatSpellCall, HotkeyAction.ChatClear, HotkeyAction.ChatClose,
+        };
+
+        internal static readonly HotkeyAction[] HotkeysTabWsprActions =
+        {
+            HotkeyAction.WsprFocusBand, HotkeyAction.WsprFocusBeacon, HotkeyAction.WsprFocusHeard,
+            HotkeyAction.WsprFocusHeardMe, HotkeyAction.WsprCheckNow, HotkeyAction.WsprClose,
+        };
+
         private void BuildActionList()
         {
             var generalActions = HotkeysTabGeneralActions;
@@ -6863,6 +6878,18 @@ namespace WSJTX_Controller
                 _listActionMap.Add(a);
             }
 
+            AddActionGroup("Chat Window: ", HotkeysTabChatActions);
+            AddActionGroup("WSPR Window: ", HotkeysTabWsprActions);
+        }
+
+        private void AddActionGroup(string header, HotkeyAction[] actions)
+        {
+            for (int i = 0; i < actions.Length; i++)
+            {
+                var a = actions[i];
+                _actionListBox.Items.Add((i == 0 ? header : "  ") + HotkeyConfig.ListName(a));
+                _listActionMap.Add(a);
+            }
         }
 
         private void ActionListBox_SelectedIndexChanged(object sender, EventArgs e)
@@ -6928,7 +6955,7 @@ namespace WSJTX_Controller
                 int idx = (start + step) % count;
                 var action = _listActionMap[idx];
                 if (action == null) continue;
-                string name = HotkeyConfig.DisplayNames[action.Value];
+                string name = HotkeyConfig.ListName(action.Value);
                 if (name.Length > 0 && char.ToUpperInvariant(name[0]) == ch)
                 {
                     _actionListBox.SelectedIndex = idx;
@@ -6972,7 +6999,8 @@ namespace WSJTX_Controller
             foreach (var kv in _pendingKeys)
             {
                 if (kv.Key == action.Value) continue;
-                if (kv.Value == keys)
+                // Keys of different windows may be the same (a chat window key and an FT-only one).
+                if (kv.Value == keys && HotkeyConfig.CanClash(kv.Key, action.Value))
                 {
                     string conflictName = HotkeyConfig.DisplayNames[kv.Key];
                     MessageBox.Show(
@@ -6990,7 +7018,7 @@ namespace WSJTX_Controller
         {
             if (_pendingKeys == null) return true;
 
-            var seen = new HashSet<Keys>();
+            var seen = new List<KeyValuePair<HotkeyAction, Keys>>();
             foreach (var kv in _pendingKeys)
             {
                 Keys k = kv.Value;
@@ -7004,7 +7032,7 @@ namespace WSJTX_Controller
                     _categoryListBox.SelectedIndex = HotkeysCategoryIndex;
                     return false;
                 }
-                if (seen.Contains(k))
+                if (seen.Exists(o => o.Value == k && HotkeyConfig.CanClash(o.Key, kv.Key)))
                 {
                     MessageBox.Show(
                         "Duplicate shortcut detected. Please correct the Hotkeys settings.",
@@ -7012,7 +7040,7 @@ namespace WSJTX_Controller
                     _categoryListBox.SelectedIndex = HotkeysCategoryIndex;
                     return false;
                 }
-                seen.Add(k);
+                seen.Add(kv);
             }
             return true;
         }

@@ -27546,6 +27546,37 @@ static class JimmyTests
             Check("Rendered Alt+K text includes the advanced-layout Spot Watch navigation command",
                 help.Contains("Focus the Spot Watch list.") &&
                 help.Contains("Advanced Call Layout navigation (Advanced Call Layout only):"), true);
+
+            // Chat and WSPR window keys (2026-12-24): live only in their window, so they may share
+            // a key with an FT-only command, never with a main key that works in that window.
+            var hk = new HotkeyConfig();
+            bool clash = false;
+            foreach (HotkeyAction a in Enum.GetValues(typeof(HotkeyAction)))
+                foreach (HotkeyAction b in Enum.GetValues(typeof(HotkeyAction)))
+                    if (a < b && hk[a] != System.Windows.Forms.Keys.None && hk[a] == hk[b] && HotkeyConfig.CanClash(a, b)) clash = true;
+            Check("No two default keys clash in any window", clash, false);
+            Check("Chat window Band (Alt+B) may share Call CQ options' key: they never work in one window",
+                hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.B, HotkeyAction.ChatFocusBand) == null, true);
+            Check("Chat window Audio tone on Alt+T clashes with Tune, which works in the chat window",
+                hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.T, HotkeyAction.ChatFocusTone) == HotkeyAction.TuneMode, true);
+
+            string chatHelp = ctrl.BuildProtocolHelpText(HotkeyWindow.Chat);
+            Check("Chat window Alt+K lists its own keys", chatHelp.Contains("Alt, U: Go to the Audio tone box"), true);
+            Check("Chat window Alt+K lists the main keys that work there", chatHelp.Contains("Alt, T: Toggle Tune mode"), true);
+            Check("Chat window Alt+K leaves out FT-only commands", chatHelp.Contains("Start calling CQ"), false);
+            Check("WSPR window Alt+K lists its own keys",
+                ctrl.BuildProtocolHelpText(HotkeyWindow.Wspr).Contains("Alt, X: Go to the Transmit beacon check box"), true);
+
+            // An operator whose Tune is already on Alt+U keeps it; the new chat key yields.
+            string upIni = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "JimmyHotkeyChatTest_" + Guid.NewGuid().ToString("N") + ".ini");
+            new IniFile(upIni).Write("TuneMode", ((int)(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.U)).ToString(), "Hotkeys");
+            var up = new HotkeyConfig();
+            up.LoadFromIni(new IniFile(upIni));
+            Check("Upgrade: Tune on Alt+U is kept and the chat Audio tone key is left unassigned",
+                up[HotkeyAction.TuneMode] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.U)
+                && up[HotkeyAction.ChatFocusTone] == System.Windows.Forms.Keys.None
+                && up.UnassignedDueToConflict.Contains(HotkeyAction.ChatFocusTone), true);
+            try { System.IO.File.Delete(upIni); } catch { }
         }
         catch (Exception ex)
         {

@@ -96,7 +96,31 @@ namespace WSJTX_Controller
         TransmitOn,
         // Nexus 1.24 (2026-11-12): Best times to work the selected station. No default key.
         BestTimes,
+        // Chat window keys (2026-12-24): live only in the chat window.
+        ChatFocusBand,
+        ChatFocusGoTo,
+        ChatFocusTone,
+        ChatFocusReading,
+        ChatFocusSpeak,
+        ChatFocusReceived,
+        ChatFocusHeard,
+        ChatFocusMessage,
+        ChatSend,
+        ChatStopSend,
+        ChatSpellCall,
+        ChatClear,
+        ChatClose,
+        // WSPR window keys (2026-12-24): live only in the WSPR window.
+        WsprFocusBand,
+        WsprFocusBeacon,
+        WsprFocusHeard,
+        WsprFocusHeardMe,
+        WsprCheckNow,
+        WsprClose,
     }
+
+    // The window a hotkey works in. Keys of different windows may share a key.
+    public enum HotkeyWindow { Main, Chat, Wspr }
 
     public class HotkeyConfig
     {
@@ -205,6 +229,27 @@ namespace WSJTX_Controller
             [HotkeyAction.PathToStation]          = Keys.None,
             [HotkeyAction.TransmitOn]             = Keys.Control | Keys.Shift | Keys.E,
             [HotkeyAction.BestTimes]              = Keys.None,
+            // Chat and WSPR window keys (2026-12-24): clear of every main-window key that also
+            // works in those windows (WorksInProtocolWindows).
+            [HotkeyAction.ChatFocusBand] = Keys.Alt | Keys.B,
+            [HotkeyAction.ChatFocusGoTo] = Keys.Alt | Keys.G,
+            [HotkeyAction.ChatFocusTone] = Keys.Alt | Keys.U,
+            [HotkeyAction.ChatFocusReading] = Keys.Alt | Keys.R,
+            [HotkeyAction.ChatFocusSpeak] = Keys.Alt | Keys.W,
+            [HotkeyAction.ChatFocusReceived] = Keys.Alt | Keys.E,
+            [HotkeyAction.ChatFocusHeard] = Keys.Alt | Keys.D,
+            [HotkeyAction.ChatFocusMessage] = Keys.Alt | Keys.Y,
+            [HotkeyAction.ChatSend] = Keys.Alt | Keys.N,
+            [HotkeyAction.ChatStopSend] = Keys.Alt | Keys.P,
+            [HotkeyAction.ChatSpellCall] = Keys.Alt | Keys.S,
+            [HotkeyAction.ChatClear] = Keys.Alt | Keys.A,
+            [HotkeyAction.ChatClose] = Keys.Alt | Keys.L,
+            [HotkeyAction.WsprFocusBand] = Keys.Alt | Keys.B,
+            [HotkeyAction.WsprFocusBeacon] = Keys.Alt | Keys.X,
+            [HotkeyAction.WsprFocusHeard] = Keys.Alt | Keys.D,
+            [HotkeyAction.WsprFocusHeardMe] = Keys.Alt | Keys.E,
+            [HotkeyAction.WsprCheckNow] = Keys.Alt | Keys.C,
+            [HotkeyAction.WsprClose] = Keys.Alt | Keys.L,
         };
 
         public static readonly Dictionary<HotkeyAction, string> DisplayNames = new Dictionary<HotkeyAction, string>
@@ -274,7 +319,96 @@ namespace WSJTX_Controller
             [HotkeyAction.PathToStation]         = "Path to Selected Station",
             [HotkeyAction.TransmitOn]            = "Transmit On After CAT Loss",
             [HotkeyAction.BestTimes]             = "Best Times to Work Selected Station",
+            [HotkeyAction.ChatFocusBand] = "Chat Window Band",
+            [HotkeyAction.ChatFocusGoTo] = "Chat Window Go to frequency",
+            [HotkeyAction.ChatFocusTone] = "Chat Window Audio tone",
+            [HotkeyAction.ChatFocusReading] = "Chat Window Reading",
+            [HotkeyAction.ChatFocusSpeak] = "Chat Window Speak what",
+            [HotkeyAction.ChatFocusReceived] = "Chat Window Received",
+            [HotkeyAction.ChatFocusHeard] = "Chat Window Heard",
+            [HotkeyAction.ChatFocusMessage] = "Chat Window Message",
+            [HotkeyAction.ChatSend] = "Chat Window Send",
+            [HotkeyAction.ChatStopSend] = "Chat Window Stop",
+            [HotkeyAction.ChatSpellCall] = "Chat Window Spell last call",
+            [HotkeyAction.ChatClear] = "Chat Window Clear",
+            [HotkeyAction.ChatClose] = "Chat Window Close",
+            [HotkeyAction.WsprFocusBand] = "WSPR Window Band",
+            [HotkeyAction.WsprFocusBeacon] = "WSPR Window Transmit beacon",
+            [HotkeyAction.WsprFocusHeard] = "WSPR Window Heard",
+            [HotkeyAction.WsprFocusHeardMe] = "WSPR Window Heard me",
+            [HotkeyAction.WsprCheckNow] = "WSPR Window Check heard me now",
+            [HotkeyAction.WsprClose] = "WSPR Window Close",
         };
+
+        // The short name a window key has inside its own group (Options > Hotkeys list).
+        public static readonly Dictionary<HotkeyAction, string> WindowKeyNames = new Dictionary<HotkeyAction, string>
+        {
+            [HotkeyAction.ChatFocusBand] = "Band",
+            [HotkeyAction.ChatFocusGoTo] = "Go to frequency",
+            [HotkeyAction.ChatFocusTone] = "Audio tone",
+            [HotkeyAction.ChatFocusReading] = "Reading",
+            [HotkeyAction.ChatFocusSpeak] = "Speak what",
+            [HotkeyAction.ChatFocusReceived] = "Received",
+            [HotkeyAction.ChatFocusHeard] = "Heard",
+            [HotkeyAction.ChatFocusMessage] = "Message",
+            [HotkeyAction.ChatSend] = "Send",
+            [HotkeyAction.ChatStopSend] = "Stop",
+            [HotkeyAction.ChatSpellCall] = "Spell last call",
+            [HotkeyAction.ChatClear] = "Clear",
+            [HotkeyAction.ChatClose] = "Close",
+            [HotkeyAction.WsprFocusBand] = "Band",
+            [HotkeyAction.WsprFocusBeacon] = "Transmit beacon",
+            [HotkeyAction.WsprFocusHeard] = "Heard",
+            [HotkeyAction.WsprFocusHeardMe] = "Heard me",
+            [HotkeyAction.WsprCheckNow] = "Check heard me now",
+            [HotkeyAction.WsprClose] = "Close",
+        };
+
+        public static string ListName(HotkeyAction a) => WindowKeyNames.TryGetValue(a, out var n) ? n : DisplayNames[a];
+
+        // Window keys; every other action belongs to the main window.
+        public static readonly Dictionary<HotkeyAction, HotkeyWindow> WindowOf = new Dictionary<HotkeyAction, HotkeyWindow>
+        {
+            [HotkeyAction.ChatFocusBand] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusGoTo] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusTone] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusReading] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusSpeak] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusReceived] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusHeard] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatFocusMessage] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatSend] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatStopSend] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatSpellCall] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatClear] = HotkeyWindow.Chat,
+            [HotkeyAction.ChatClose] = HotkeyWindow.Chat,
+            [HotkeyAction.WsprFocusBand] = HotkeyWindow.Wspr,
+            [HotkeyAction.WsprFocusBeacon] = HotkeyWindow.Wspr,
+            [HotkeyAction.WsprFocusHeard] = HotkeyWindow.Wspr,
+            [HotkeyAction.WsprFocusHeardMe] = HotkeyWindow.Wspr,
+            [HotkeyAction.WsprCheckNow] = HotkeyWindow.Wspr,
+            [HotkeyAction.WsprClose] = HotkeyWindow.Wspr,
+        };
+
+        // Main-window keys that also work in the chat and WSPR windows (Controller.HandleProtocolWindowKey).
+        public static readonly HashSet<HotkeyAction> WorksInProtocolWindows = new HashSet<HotkeyAction>
+        {
+            HotkeyAction.Help, HotkeyAction.Options, HotkeyAction.ProtocolMenu, HotkeyAction.ToggleMode,
+            HotkeyAction.BandUp, HotkeyAction.BandDown, HotkeyAction.HaltTx, HotkeyAction.TuneMode,
+            HotkeyAction.AntennaTuner, HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown,
+            HotkeyAction.NotificationHistory, HotkeyAction.NavStatus,
+        };
+
+        public static bool WorksIn(HotkeyAction a, HotkeyWindow w) =>
+            WindowOf.TryGetValue(a, out var aw) ? aw == w : (w == HotkeyWindow.Main || WorksInProtocolWindows.Contains(a));
+
+        // Two actions may not share a key when both work in one window.
+        public static bool CanClash(HotkeyAction a, HotkeyAction b)
+        {
+            foreach (HotkeyWindow w in Enum.GetValues(typeof(HotkeyWindow)))
+                if (WorksIn(a, w) && WorksIn(b, w)) return true;
+            return false;
+        }
 
         // Actions that may be left unassigned (Keys.None) without triggering a validation error.
         public static readonly HashSet<HotkeyAction> OptionalActions = new HashSet<HotkeyAction>
@@ -328,6 +462,26 @@ namespace WSJTX_Controller
             // the same); Best times has none.
             HotkeyAction.TransmitOn,
             HotkeyAction.BestTimes,
+            // Chat and WSPR window keys (2026-12-24): each may be left unassigned.
+            HotkeyAction.ChatFocusBand,
+            HotkeyAction.ChatFocusGoTo,
+            HotkeyAction.ChatFocusTone,
+            HotkeyAction.ChatFocusReading,
+            HotkeyAction.ChatFocusSpeak,
+            HotkeyAction.ChatFocusReceived,
+            HotkeyAction.ChatFocusHeard,
+            HotkeyAction.ChatFocusMessage,
+            HotkeyAction.ChatSend,
+            HotkeyAction.ChatStopSend,
+            HotkeyAction.ChatSpellCall,
+            HotkeyAction.ChatClear,
+            HotkeyAction.ChatClose,
+            HotkeyAction.WsprFocusBand,
+            HotkeyAction.WsprFocusBeacon,
+            HotkeyAction.WsprFocusHeard,
+            HotkeyAction.WsprFocusHeardMe,
+            HotkeyAction.WsprCheckNow,
+            HotkeyAction.WsprClose,
         };
 
         private static readonly HashSet<Keys> ReservedKeys = new HashSet<Keys>
@@ -368,6 +522,26 @@ namespace WSJTX_Controller
             HotkeyAction.TransmitOn,
             // 2026-12-22 -- same protection for Alt+Shift+M.
             HotkeyAction.ProtocolMenu,
+            // 2026-12-24 -- the chat and WSPR window keys.
+            HotkeyAction.ChatFocusBand,
+            HotkeyAction.ChatFocusGoTo,
+            HotkeyAction.ChatFocusTone,
+            HotkeyAction.ChatFocusReading,
+            HotkeyAction.ChatFocusSpeak,
+            HotkeyAction.ChatFocusReceived,
+            HotkeyAction.ChatFocusHeard,
+            HotkeyAction.ChatFocusMessage,
+            HotkeyAction.ChatSend,
+            HotkeyAction.ChatStopSend,
+            HotkeyAction.ChatSpellCall,
+            HotkeyAction.ChatClear,
+            HotkeyAction.ChatClose,
+            HotkeyAction.WsprFocusBand,
+            HotkeyAction.WsprFocusBeacon,
+            HotkeyAction.WsprFocusHeard,
+            HotkeyAction.WsprFocusHeardMe,
+            HotkeyAction.WsprCheckNow,
+            HotkeyAction.WsprClose,
         };
 
         // Populated by LoadFromIni: newer actions that were left unassigned because this
@@ -432,7 +606,7 @@ namespace WSJTX_Controller
             foreach (var kv in _keys)
             {
                 if (kv.Key == excludeAction) continue;
-                if (kv.Value == keys) return kv.Key;
+                if (kv.Value == keys && CanClash(kv.Key, excludeAction)) return kv.Key;
             }
             return null;
         }

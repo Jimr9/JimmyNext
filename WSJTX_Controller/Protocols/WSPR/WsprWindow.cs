@@ -50,7 +50,7 @@ namespace WSJTX_Controller
             Controls.Add(_status);
             y += 42;
 
-            Controls.Add(new Label { Text = "&Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
             _band = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(70, y), Width = 120, TabIndex = tab++,
@@ -64,7 +64,7 @@ namespace WSJTX_Controller
 
             _transmit = new CheckBox
             {
-                Text = "&Transmit beacon", AutoSize = true, Location = new Point(220, y + 2), TabIndex = tab++,
+                Text = "Transmit beacon", AutoSize = true, Location = new Point(220, y + 2), TabIndex = tab++,
                 AccessibleName = "Transmit beacon",
                 AccessibleDescription = "Sends your WSPR beacon on part of the periods, as set on the WSPR page in Options.",
             };
@@ -72,7 +72,7 @@ namespace WSJTX_Controller
             Controls.Add(_transmit);
             y += 34;
 
-            _heardLabel = new Label { Text = "&Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
+            _heardLabel = new Label { Text = "Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
             Controls.Add(_heardLabel);
             y += 20;
             _heard = new ListBox
@@ -84,7 +84,7 @@ namespace WSJTX_Controller
             Controls.Add(_heard);
             y += 176;
 
-            _heardMeLabel = new Label { Text = "Heard &me, last hour, from wspr.live:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
+            _heardMeLabel = new Label { Text = "Heard me, last hour, from wspr.live:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ };
             Controls.Add(_heardMeLabel);
             y += 20;
             _heardMeStatus = new TextBox
@@ -93,7 +93,7 @@ namespace WSJTX_Controller
                 BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
             };
             Controls.Add(_heardMeStatus);
-            var check = new Button { Text = "&Check now", Location = new Point(500, y - 3), Width = 108, TabIndex = tab++, AccessibleName = "Check heard me now" };
+            var check = new Button { Text = "Check now", Location = new Point(500, y - 3), Width = 108, TabIndex = tab++, AccessibleName = "Check heard me now" };
             check.Click += (s, e) => _client.RefreshWsprHeardMe();
             Controls.Add(check);
             y += 26;
@@ -107,17 +107,40 @@ namespace WSJTX_Controller
 
             var close = new Button
             {
-                Text = "C&lose", Width = 90, TabIndex = tab++, AccessibleName = "Close, back to FT",
+                Text = "Close", Width = 90, TabIndex = tab++, AccessibleName = "Close, back to FT",
                 Location = new Point(518, ClientSize.Height - 34), Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
             };
             close.Click += (s, e) => Close();
             Controls.Add(close);
             _heardMe.Height = close.Top - 8 - _heardMe.Top;
+            _keyTargets = new (HotkeyAction, Control, string)[]
+            {
+                (HotkeyAction.NavStatus, _status, "WSPR status"),
+                (HotkeyAction.WsprFocusBand, _band, "Band"),
+                (HotkeyAction.WsprFocusBeacon, _transmit, "Transmit beacon"),
+                (HotkeyAction.WsprFocusHeard, _heard, "Heard"),
+                (HotkeyAction.WsprFocusHeardMe, _heardMe, "Heard me"),
+                (HotkeyAction.WsprCheckNow, check, "Check heard me now"),
+                (HotkeyAction.WsprClose, close, "Close, back to FT"),
+            };
+            ApplyKeyNames();
+        }
+
+        private (HotkeyAction Action, Control Target, string Name)[] _keyTargets;
+        private string _heardName = "Heard";
+
+        // Each control's name with its key after it when Prompts is on (Options > Hotkeys keys).
+        internal void ApplyKeyNames()
+        {
+            if (_keyTargets == null || _client.ctrl == null) return;
+            foreach (var t in _keyTargets)
+                t.Target.AccessibleName = _client.ctrl.ProtocolKeyName(t.Target == _heard ? _heardName : t.Name, t.Action);
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { Close(); return true; }
+            if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -170,8 +193,9 @@ namespace WSJTX_Controller
             if (IsDisposed) return;
             var rows = _client.WsprHeard.Newest().Select(s => WsprHeardList.RowText(s, _client.myGrid)).ToList();
             FillKeepingPlace(_heard, rows);
-            _heardLabel.Text = rows.Count == 0 ? "&Heard: none yet" : $"&Heard: {rows.Count}";
-            _heard.AccessibleName = rows.Count == 0 ? "Heard, none yet" : "Heard";
+            _heardLabel.Text = rows.Count == 0 ? "Heard: none yet" : $"Heard: {rows.Count}";
+            _heardName = rows.Count == 0 ? "Heard, none yet" : "Heard";
+            _heard.AccessibleName = _client.ctrl?.ProtocolKeyName(_heardName, HotkeyAction.WsprFocusHeard) ?? _heardName;
             RefreshStatus();
         }
 

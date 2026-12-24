@@ -3485,7 +3485,13 @@ namespace WSJTX_Controller
                 otaSpotsButton.AccessibleName = WithHotkeySuffix("POTA, SOTA, and DX spots", HotkeyAction.OpenOtaSpots, showHotkeys);
             if (callCqOptionsButton != null)
                 callCqOptionsButton.AccessibleName = WithHotkeySuffix("Call CQ options", HotkeyAction.CallCqOptions, showHotkeys);
+            wsjtxClient?.RefreshProtocolKeyNames();
         }
+
+        // A protocol window control's name, with its key after it when Prompts is on -- the
+        // same rule as the main window's buttons.
+        internal string ProtocolKeyName(string baseName, HotkeyAction action) =>
+            hotkeyConfig == null ? baseName : WithHotkeySuffix(baseName, action, wsjtxClient != null && wsjtxClient.cmdPrompts);
 
         // Screen-reader-friendly "Alt, K" format (HotkeyConfig.FormatKeysForHelp), matching the
         // Help dialog's own hotkey wording -- see RefreshHotkeyAccessibleNames's own comment.
@@ -3641,7 +3647,8 @@ namespace WSJTX_Controller
             _activeHotkeyOrigin = HotkeyConfig.FormatKeys(keyData);
             try
             {
-                if (Is(HotkeyAction.Help)) modeHelpLabel_Click(null, null);
+                if (Is(HotkeyAction.Help))
+                    ShowHelp(BuildProtocolHelpText(protocolWindow is WsprWindow ? HotkeyWindow.Wspr : HotkeyWindow.Chat));
                 else if (Is(HotkeyAction.Options)) optionsButton_Click(null, null);
                 else if (Is(HotkeyAction.ProtocolMenu)) ProtocolMenu.Show(protocolWindow, wsjtxClient);
                 else if (Is(HotkeyAction.ToggleMode)) wsjtxClient.ToggleOperatingMode();
@@ -6563,6 +6570,36 @@ namespace WSJTX_Controller
                 foreach (var extra in section.ExtraLines)
                     sb.Append($"{nl}{extra}");
             }
+            return sb.ToString();
+        }
+
+        // Alt+K in the chat or WSPR window (2026-12-24): that window's own keys, then the
+        // main-window keys that also work there, each with the operator's current key.
+        internal string BuildProtocolHelpText(HotkeyWindow window)
+        {
+            string K(HotkeyAction a)
+            {
+                Keys k = hotkeyConfig[a];
+                return k == Keys.None ? "Not assigned" : HotkeyConfig.FormatKeysForHelp(k);
+            }
+            string title = window == HotkeyWindow.Wspr ? HotkeyHelpReference.WsprTitle : HotkeyHelpReference.ChatTitle;
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"{title} keys.");
+            sb.Append($"{nl}Each command shows your current key. You can change them under Options, Hotkeys.");
+            foreach (var section in HotkeyHelpReference.Sections)
+            {
+                if (section.Title != title) continue;
+                sb.Append($"{nl}{nl}This window:");
+                foreach (var item in section.Items)
+                    sb.Append($"{nl}{K(item.Action)}: {item.Description}");
+                foreach (var extra in section.ExtraLines)
+                    sb.Append($"{nl}{extra}");
+            }
+            sb.Append($"{nl}{nl}Main window keys that work here:");
+            foreach (var section in HotkeyHelpReference.Sections)
+                foreach (var item in section.Items)
+                    if (!HotkeyConfig.WindowOf.ContainsKey(item.Action) && HotkeyConfig.WorksIn(item.Action, window))
+                        sb.Append($"{nl}{K(item.Action)}: {(item.Action == HotkeyAction.NavStatus ? "Read the status box at the top of this window." : item.Description)}");
             return sb.ToString();
         }
 

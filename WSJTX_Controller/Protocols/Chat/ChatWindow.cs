@@ -9,7 +9,7 @@ namespace WSJTX_Controller
     // what it is doing now, the band, Go to frequency, the audio tone, the reading choice, what
     // is spoken (everything, only text with my call, or nothing), the received text (review it with the arrows), the stations heard (JTTY and JS8), the box to
     // type in (Enter sends), and the buttons. Escape stops sending at once; Close goes back to FT.
-    // Mnemonics avoid Alt+O, Alt+K and Alt+M, which are Options, help and back to FT here too.
+    // Its keys are set in Options > Hotkeys (Chat Window group, 2026-12-24), as the main window's are.
     internal sealed class ChatWindow : Form
     {
         private readonly WsjtxClient _client;
@@ -24,6 +24,7 @@ namespace WSJTX_Controller
         private int? _chosenBand;
         private DateTime _chosenAt;
         private string _shownMode;
+        private (HotkeyAction Action, Control Target, string Name)[] _keyTargets;
 
         public ChatWindow(WsjtxClient client)
         {
@@ -45,13 +46,13 @@ namespace WSJTX_Controller
             Controls.Add(_status);
             y += 42;
 
-            Controls.Add(new Label { Text = "&Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
             _band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(70, y), Width = 170, TabIndex = tab++, AccessibleName = "Band" };
             _band.SelectedIndexChanged += (s, e) => { if (!_updatingBand) { _bandSettle.Stop(); _bandSettle.Start(); } };
             _bandSettle.Tick += Band_Changed;
             Controls.Add(_band);
 
-            Controls.Add(new Label { Text = "&Go to frequency:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Go to frequency:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
             _goTo = new TextBox
             {
                 Location = new Point(370, y), Width = 110, TabIndex = tab++, AccessibleName = "Go to frequency",
@@ -61,7 +62,7 @@ namespace WSJTX_Controller
             Controls.Add(_goTo);
             y += 32;
 
-            _toneLabel = new Label { Text = "A&udio tone, Hz:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ };
+            _toneLabel = new Label { Text = "Audio tone, Hz:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ };
             Controls.Add(_toneLabel);
             _tone = new NumericUpDown
             {
@@ -72,7 +73,7 @@ namespace WSJTX_Controller
             _tone.KeyDown += Tone_KeyDown;
             Controls.Add(_tone);
 
-            Controls.Add(new Label { Text = "&Reading:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Reading:", AutoSize = true, Location = new Point(260, y + 3), TabIndex = tab++ });
             _reading = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(330, y), Width = 150, TabIndex = tab++, AccessibleName = "Reading" };
             _reading.Items.AddRange(ChatModes.ReadingNames);
             _reading.SelectedIndexChanged += (s, e) =>
@@ -82,7 +83,7 @@ namespace WSJTX_Controller
             Controls.Add(_reading);
             y += 32;
 
-            Controls.Add(new Label { Text = "Speak &what:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Speak what:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
             _speak = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(110, y), Width = 220, TabIndex = tab++, AccessibleName = "Speak what" };
             _speak.Items.AddRange(ChatModes.SpeakNames);
             _speak.SelectedIndexChanged += (s, e) =>
@@ -92,7 +93,7 @@ namespace WSJTX_Controller
             Controls.Add(_speak);
             y += 34;
 
-            Controls.Add(new Label { Text = "R&eceived:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ });
+            Controls.Add(new Label { Text = "Received:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++ });
             y += 20;
             _received = new TextBox
             {
@@ -103,7 +104,7 @@ namespace WSJTX_Controller
             Controls.Add(_received);
             y += 226;
 
-            _heardLabel = new Label { Text = "Hear&d:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            _heardLabel = new Label { Text = "Heard:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
             Controls.Add(_heardLabel);
             _heard = new ListBox
             {
@@ -114,7 +115,7 @@ namespace WSJTX_Controller
             Controls.Add(_heard);
             y += 106;
 
-            Controls.Add(new Label { Text = "T&ype a message, Enter sends:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left });
+            Controls.Add(new Label { Text = "Type a message, Enter sends:", AutoSize = true, Location = new Point(8, y), TabIndex = tab++, Anchor = AnchorStyles.Bottom | AnchorStyles.Left });
             _compose = new TextBox
             {
                 Location = new Point(8, y + 20), Width = 620, TabIndex = tab++, AccessibleName = "Message",
@@ -124,17 +125,35 @@ namespace WSJTX_Controller
             Controls.Add(_compose);
 
             int by = ClientSize.Height - 34;
-            _send = MakeButton("Se&nd", "Send", 8, by, tab++);
+            _send = MakeButton("Send", "Send", 8, by, tab++);
             _send.Click += (s, e) => Send();
-            _stop = MakeButton("Sto&p", "Stop sending", 104, by, tab++);
+            _stop = MakeButton("Stop", "Stop sending", 104, by, tab++);
             _stop.Click += (s, e) => _client.ChatStop();
-            _spell = MakeButton("&Spell last call", "Spell last call", 200, by, tab++, 120);
+            _spell = MakeButton("Spell last call", "Spell last call", 200, by, tab++, 120);
             _spell.Click += (s, e) => _client.ChatSpellLastCall();
-            _clear = MakeButton("Cle&ar", "Clear received text and message", 328, by, tab++);
+            _clear = MakeButton("Clear", "Clear received text and message", 328, by, tab++);
             _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
-            _close = MakeButton("C&lose", "Close, back to FT", 538, by, tab++);
+            _close = MakeButton("Close", "Close, back to FT", 538, by, tab++);
             _close.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _close.Click += (s, e) => Close();
+            _keyTargets = new (HotkeyAction, Control, string)[]
+            {
+                (HotkeyAction.NavStatus, _status, "Status"),
+                (HotkeyAction.ChatFocusBand, _band, "Band"),
+                (HotkeyAction.ChatFocusGoTo, _goTo, "Go to frequency"),
+                (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
+                (HotkeyAction.ChatFocusReading, _reading, "Reading"),
+                (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
+                (HotkeyAction.ChatFocusReceived, _received, "Received text"),
+                (HotkeyAction.ChatFocusHeard, _heard, "Heard"),
+                (HotkeyAction.ChatFocusMessage, _compose, "Message"),
+                (HotkeyAction.ChatSend, _send, "Send"),
+                (HotkeyAction.ChatStopSend, _stop, "Stop sending"),
+                (HotkeyAction.ChatSpellCall, _spell, "Spell last call"),
+                (HotkeyAction.ChatClear, _clear, "Clear received text and message"),
+                (HotkeyAction.ChatClose, _close, "Close, back to FT"),
+            };
+            ApplyKeyNames();
             ModeChanged();
         }
 
@@ -145,9 +164,17 @@ namespace WSJTX_Controller
             return b;
         }
 
+        // Each control's name with its key after it when Prompts is on (Options > Hotkeys keys).
+        internal void ApplyKeyNames()
+        {
+            if (_keyTargets == null || _client.ctrl == null) return;
+            foreach (var t in _keyTargets) t.Target.AccessibleName = _client.ctrl.ProtocolKeyName(t.Name, t.Action);
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { _client.ProtocolHalt(); return true; }
+            if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
             if (_client.ctrl != null && _client.ctrl.HandleProtocolWindowKey(ref msg, keyData, this)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
@@ -224,7 +251,7 @@ namespace WSJTX_Controller
                 int keep = key == null ? -1 : heard.FindIndex(h => h.Split(',')[0] == key);
                 if (keep >= 0) _heard.SelectedIndex = keep;
                 _heard.EndUpdate();
-                _heardLabel.Text = heard.Count == 0 ? "Hear&d: none yet" : $"Hear&d: {heard.Count}";
+                _heardLabel.Text = heard.Count == 0 ? "Heard: none yet" : $"Heard: {heard.Count}";
             }
             int? idx = _client.CurrentBandIndex;
             if (_chosenBand.HasValue && (idx == _chosenBand || DateTime.UtcNow - _chosenAt > TimeSpan.FromSeconds(15)))
