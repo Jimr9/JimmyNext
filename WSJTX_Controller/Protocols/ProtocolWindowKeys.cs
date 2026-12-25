@@ -6,6 +6,46 @@ namespace WSJTX_Controller
     // window's. A key for a button presses it; a key for any other control moves there.
     internal static class ProtocolWindowKeys
     {
+        // While a chat or WSPR window is open it stands in for the main window (Jim, 2026-12-24):
+        // it has the taskbar button and the main window is hidden, so Alt+Tab, Windows+D, the
+        // taskbar and a restore always come back to it. Closed, the main window comes back --
+        // unless another protocol window has opened in its place (a switch from JS8 to WSPR).
+        internal static void StandInForMain(Form w, WsjtxClient client)
+        {
+            w.ShowInTaskbar = true;
+            w.Shown += (s, e) =>
+            {
+                var main = client?.ctrl;
+                if (main == null || main.IsDisposed) return;
+                if (main.Visible) main.Hide();
+                else
+                {
+                    // Opened before the main window first showed (a start in a chat mode): hide it once it does.
+                    void HideOnShown(object s2, System.EventArgs e2)
+                    {
+                        main.Shown -= HideOnShown;
+                        if (client.OpenProtocolWindow != null) main.BeginInvoke(new System.Action(main.Hide));
+                    }
+                    main.Shown += HideOnShown;
+                }
+            };
+            w.FormClosed += (s, e) =>
+            {
+                var main = client?.ctrl;
+                if (main == null || main.IsDisposed || main.Disposing || !main.IsHandleCreated) return;
+                try
+                {
+                    main.BeginInvoke(new System.Action(() =>
+                    {
+                        if (main.IsDisposed || main.Disposing || client.OpenProtocolWindow != null) return;
+                        main.Show();
+                        main.Activate();
+                    }));
+                }
+                catch (System.InvalidOperationException) { }
+            };
+        }
+
         // The call on the line the operator is on, in a list of a protocol window; null elsewhere.
         internal static string FocusedListCall(Control active) =>
             active is ListBox lb && lb.SelectedItem != null ? Js8.CallOf(lb.SelectedItem) : null;

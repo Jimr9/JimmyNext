@@ -22,7 +22,7 @@ namespace WSJTX_Controller
         private bool _chatEnterInFlight;
         private ChatWindow _chatWindow;
 
-        // The chat or WSPR window now open, if any: the main window hands focus back to it after a restore.
+        // The chat or WSPR window now open, if any: the main window stays hidden while one is.
         internal System.Windows.Forms.Form OpenProtocolWindow =>
             _chatWindow != null && !_chatWindow.IsDisposed && _chatWindow.Visible ? _chatWindow
             : _wsprWindow != null && !_wsprWindow.IsDisposed && _wsprWindow.Visible ? (System.Windows.Forms.Form)_wsprWindow : null;

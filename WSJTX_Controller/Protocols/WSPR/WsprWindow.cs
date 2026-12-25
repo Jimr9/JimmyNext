@@ -36,9 +36,8 @@ namespace WSJTX_Controller
             ClientSize = new Size(620, 520);
             MinimumSize = new Size(480, 400);
             KeyPreview = true;
-            // While WSPR runs this is the operating window: Alt+Tab shows one Jimmy Next entry,
-            // and landing on it comes here (WsjtxClient.Wspr: the main window passes focus on).
-            ShowInTaskbar = false;
+            // While WSPR runs this is the operating window, with the taskbar button; the main window hides.
+            ProtocolWindowKeys.StandInForMain(this, client);
             Font = new Font("Microsoft Sans Serif", 9F);
             int tab = 0, y = 8;
 

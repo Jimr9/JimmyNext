@@ -40,7 +40,7 @@ namespace WSJTX_Controller
             _client = client;
             StartPosition = FormStartPosition.CenterParent;
             KeyPreview = true;
-            ShowInTaskbar = false;   // the operating window while a chat mode runs (as WSPR's)
+            ProtocolWindowKeys.StandInForMain(this, client);   // the operating window while a chat mode runs (as WSPR's)
             Font = new Font("Microsoft Sans Serif", 9F);
             int tab = 0;
             Label L(string text) { var l = new Label { Text = text, AutoSize = true, TabIndex = tab++ }; Controls.Add(l); return l; }
