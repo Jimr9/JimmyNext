@@ -12,11 +12,18 @@ namespace WSJTX_Controller
     {
         private readonly TextBox _box;
 
-        // The entries typed, one per line, upper-cased, no repeats, joined by spaces.
-        internal string Value => Js8.WordsFromLines(_box.Text);
+        // Whole lines (saved messages, 2026-12-25): each line one entry, kept as typed.
+        private readonly bool _wholeLines;
 
-        internal Js8WordListDlg(string title, string prompt, string saved)
+        // The entries typed, one per line: words upper-cased, no repeats, joined by spaces; or
+        // whole lines joined by | as saved messages are kept.
+        internal string Value => _wholeLines
+            ? string.Join("|", _box.Lines.Select(l => l.Replace("|", " ").Trim()).Where(l => l.Length > 0))
+            : Js8.WordsFromLines(_box.Text);
+
+        internal Js8WordListDlg(string title, string prompt, string saved, bool wholeLines = false)
         {
+            _wholeLines = wholeLines;
             Text = title;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -28,7 +35,8 @@ namespace WSJTX_Controller
             {
                 Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical,
                 Location = new Point(12, 36), Size = new Size(336, 160), AccessibleName = title + ", one per line",
-                Text = Js8.LinesFromWords(saved),
+                Text = wholeLines ? string.Join(Environment.NewLine, (saved ?? "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                    : Js8.LinesFromWords(saved),
             };
             var ok = new Button { Text = "OK", Location = new Point(184, 210), Size = new Size(80, 28), DialogResult = DialogResult.OK };
             var cancel = new Button { Text = "Cancel", Location = new Point(268, 210), Size = new Size(80, 28), DialogResult = DialogResult.Cancel };

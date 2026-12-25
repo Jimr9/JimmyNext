@@ -169,7 +169,7 @@ namespace WSJTX_Controller
             _callCq.Click += (s, e) => _client.Js8CallCq();
             _heartbeat = MakeButton("Heartbeat", "Heartbeat", tab++);
             _heartbeat.Click += (s, e) => _client.Js8HeartbeatNow();
-            _saved = MakeButton("Saved", "Saved messages", tab++);
+            _saved = MakeButton("Macros", "Macros", tab++);
             _saved.Click += (s, e) => ShowSavedMessages();
             _inbox = MakeButton("Inbox", "Inbox", tab++);
             _inbox.Click += (s, e) => { using (var d = new Js8InboxDlg(_client)) d.ShowDialog(this); };
@@ -216,7 +216,7 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatStopSend, _stop, "Stop sending"),
                 (HotkeyAction.ChatCallCq, _callCq, "Call CQ"),
                 (HotkeyAction.ChatHeartbeat, _heartbeat, "Heartbeat"),
-                (HotkeyAction.ChatSavedMessages, _saved, "Saved messages"),
+                (HotkeyAction.ChatSavedMessages, _saved, "Macros"),
                 (HotkeyAction.ChatInbox, _inbox, "Inbox"),
                 (HotkeyAction.ChatClear, _clear, "Clear received text and message"),
                 (HotkeyAction.ChatClose, _close, "Close, back to FT"),
@@ -753,9 +753,10 @@ namespace WSJTX_Controller
         private void AddMacroItems(NativeMenu menu, string call, Control owner, Point at)
         {
             bool js8 = _client.CurrentChatMode == ChatModes.Js8;
-            menu.Add(js8 ? "Insert saved message…" : "Insert macro…", () => ShowMacroMenu(call, false, owner, at));
-            menu.Add(js8 ? "Send saved message…" : "Send macro…", () => ShowMacroMenu(call, true, owner, at));
+            menu.Add("Insert macro…", () => ShowMacroMenu(call, false, owner, at));
+            menu.Add("Send macro…", () => ShowMacroMenu(call, true, owner, at));
             if (!js8 && ChatMacros.Has(_client.CurrentChatMode)) menu.Add("Edit macros…", EditMacros);
+            if (js8) menu.Add("Edit macros…", EditSavedMessages);
         }
 
         private Func<string, string> Read => k => _client.ctrl?.SettingsIni?.Read(k);
@@ -767,8 +768,10 @@ namespace WSJTX_Controller
             if (m == ChatModes.Js8)
             {
                 var saved = Js8.SavedMessages(Read);
-                if (saved.Count == 0) menu.Add("No saved messages. Add them in Options, Chat Modes, JS8.", null, enabled: false);
+                if (saved.Count == 0) menu.Add("No macros. Add them in Options, Chat Modes, JS8.", null, enabled: false);
                 for (int i = 0; i < saved.Count; i++) { int n = i; menu.Add(saved[i], () => UseMacro(n, call, send)); }
+                menu.Separator();
+                menu.Add("Edit macros…", EditSavedMessages);
             }
             else if (ChatMacros.Has(m))
             {
@@ -794,9 +797,9 @@ namespace WSJTX_Controller
             if (m == ChatModes.Js8)
             {
                 var saved = Js8.SavedMessages(Read);
-                if (i >= saved.Count) { StatusLine.Show($"No saved message {i + 1}. Add them in Options, Chat Modes, JS8."); return; }
+                if (i >= saved.Count) { StatusLine.Show($"No macro {i + 1}. Add them in Options, Chat Modes, JS8."); return; }
                 text = call != null ? Js8.CommandText(call, saved[i]) : saved[i];
-                what = "Saved message";
+                what = "Macro";
             }
             else if (ChatMacros.Has(m))
             {
@@ -819,6 +822,20 @@ namespace WSJTX_Controller
             _compose.Text = now.Length == 0 || (call != null && string.Equals(now, call, StringComparison.OrdinalIgnoreCase)) || m == ChatModes.Js8
                 ? text : now + " " + text;
             FocusMessageEnd();
+        }
+
+        // JS8's saved messages, one per line (the same setting as Options > Chat Modes, JS8).
+        private void EditSavedMessages()
+        {
+            var ini = _client.ctrl?.SettingsIni;
+            if (ini == null) return;
+            var back = ActiveControl;
+            string now = string.Join("|", Js8.SavedMessages(Read));
+            using (var dlg = new Js8WordListDlg("JS8 macros", "JS8 macros, one per line; the first eight are Shift+F1 to Shift+F8:", now, wholeLines: true))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK) ini.Write(Js8.SavedKey, dlg.Value);
+            }
+            if (back != null && !back.IsDisposed && back.CanFocus) back.Focus();
         }
 
         private void EditMacros()
@@ -846,7 +863,7 @@ namespace WSJTX_Controller
             Func<string, string> read = k => _client.ctrl?.SettingsIni?.Read(k);
             var saved = Js8.SavedMessages(read);
             var menu = new NativeMenu();
-            if (saved.Count == 0) menu.Add("No saved messages. Add them in Options, Chat Modes, JS8.", null, enabled: false);
+            if (saved.Count == 0) menu.Add("No macros. Add them in Options, Chat Modes, JS8.", null, enabled: false);
             foreach (var t in saved)
                 menu.Add(t, () =>
                 {

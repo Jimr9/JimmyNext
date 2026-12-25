@@ -198,7 +198,7 @@ namespace WSJTX_Controller
                 "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order; the list's order and how long a station stays are below them. " +
                 "For JS8, Time on each message adds the time heard or the age after each message in the lists. " +
                 "RTTY, PSK, JTTY and CW have eight macros each, Shift+F1 to Shift+F8; RTTY, PSK and JTTY an Everyday and a Contest set. " +
-                "JS8 has more below: watch words, groups, CQ and reply texts, saved messages, repeats, auto-reply lists and the receive filter.",
+                "JS8 has more below: watch words, groups, CQ and reply texts, macros, repeats, auto-reply lists and the receive filter.",
                 font, y, tab++, 96));
             y += 104;
             p.Controls.Add(new Label { Text = "Protocol:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
@@ -545,9 +545,9 @@ namespace WSJTX_Controller
             Check("Do not take part in @ALLCALL", Js8.AvoidAllcallKey, false);
             Text("CQ text:", "CQ text", Js8.CqTextKey, Js8.DefaultCqText);
             Text("Reply text:", "Reply text", Js8.ReplyTextKey, Js8.DefaultReplyText);
-            Label("Saved messages, one per line:");
+            Label("Macros, one per line:");
             _js8Saved = new TextBox { Location = new Point(250, y), Size = new Size(320, 80), Multiline = true, ScrollBars = ScrollBars.Vertical,
-                AcceptsReturn = true, Font = font, AccessibleName = "Saved messages, one per line", TabIndex = tab++, CharacterCasing = CharacterCasing.Upper,
+                AcceptsReturn = true, Font = font, AccessibleName = "JS8 macros, one per line", TabIndex = tab++, CharacterCasing = CharacterCasing.Upper,
                 Text = string.Join(Environment.NewLine, Js8.SavedMessages(ChatRead)) };
             g.Controls.Add(_js8Saved);
             y += 88;
