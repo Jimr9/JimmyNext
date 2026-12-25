@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -23563,6 +23563,16 @@ static class JimmyTests
             CheckStr("Blocked and heard-through-a-relay marks",
                 string.Join(" | ", ChatHeardFields.Rows(ChatModes.Js8, three.EnumerateArray(), c => null, k => none.TryGetValue(k, out var v) ? v : null, now, marks)),
                 "K1AAA, via W9RLY | K2BBB, blocked | K3CCC");
+            // Macros and logging (2026-12-25): filled in, refused when a word is missing, saved.
+            var fill = new ChatMacros.Fillers { MyCall = "KB0UZT", Call = "K1ABC", Rst = "599" };
+            CheckStr("RTTY Exchange macro filled", ChatMacros.Fill(ChatMacros.Load(ChatModes.Rtty, 0, k => null)[2].Text, fill, out _), "K1ABC DE KB0UZT UR 599 599 K");
+            Check("A macro needing the exchange is not filled without one", ChatMacros.Fill("{CALL} {EXCH}", fill, out string miss) == null && miss == "the exchange", true);
+            CheckStr("A macro menu line says what is not known yet", ChatMacros.MenuLine(1, new ChatMacro("Answer", "{CALL} DE {MYCALL}"), new ChatMacros.Fillers { MyCall = "KB0UZT" }), "Answer: their call DE KB0UZT");
+            var edited = new List<ChatMacro> { new ChatMacro("Hi", "{CALL} HI") };
+            var back = ChatMacros.Load(ChatModes.Psk, 1, k => k == "chatMacros.psk.contest" ? ChatMacros.Save(edited) : null);
+            Check("Saved macros come back, eight of them", back.Count == 8 && back[0].Name == "Hi" && back[0].Text == "{CALL} HI" && back[1].Text == "", true);
+            CheckStr("Contest set picked", ChatMacros.SetNames[ChatMacros.CurrentSet(ChatModes.Rtty, k => k == "chatMacroSet.rtty" ? "Contest" : null)], "Contest");
+            CheckStr("JS8 and JTTY report in dB", WsjtxClient.DbReport(-7) + " " + WsjtxClient.DbReport(5), "-07 +05");
             CheckStr("JTTY sender after CQ", ChatModes.JttySender("CQ K1ABC FN42"), "K1ABC");
             CheckStr("JTTY sender of <to> <from>", ChatModes.JttySender("W9XYZ K1ABC hello"), "K1ABC");
             Check("JTTY text naming no sender gives none", ChatModes.JttySender("hello there") == null, true);

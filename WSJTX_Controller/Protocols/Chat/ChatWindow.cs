@@ -18,10 +18,10 @@ namespace WSJTX_Controller
     {
         private readonly WsjtxClient _client;
         private readonly TextBox _status, _goTo, _received, _compose;
-        private readonly ComboBox _band, _reading, _speak, _speed;
+        private readonly ComboBox _band, _reading, _speak, _speed, _macroSet;
         private readonly NumericUpDown _tone;
         private readonly Label _bandLabel, _goToLabel, _toneLabel, _readingLabel, _speakLabel, _speedLabel, _switchesLabel,
-            _receivedLabel, _activityLabel, _watchLabel, _cqLabel, _heardLabel, _convLabel, _composeLabel;
+            _receivedLabel, _activityLabel, _watchLabel, _cqLabel, _heardLabel, _convLabel, _composeLabel, _macroSetLabel;
         private readonly ListBox _heard, _activity, _watch, _cqList, _conversation;
         private readonly CheckedListBox _switches;
         private readonly Button _send, _stop, _clear, _close, _callCq, _heartbeat, _saved, _inbox;
@@ -109,6 +109,17 @@ namespace WSJTX_Controller
             };
             Controls.Add(_speak);
 
+            // RTTY, PSK and JTTY: which macros Shift+F1 to Shift+F8 and the menus use (2026-12-25).
+            _macroSetLabel = L("Macro set:");
+            _macroSet = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, TabIndex = tab++, AccessibleName = "Macro set" };
+            _macroSet.Items.AddRange(ChatMacros.SetNames);
+            _macroSet.SelectedIndexChanged += (s, e) =>
+            {
+                if (_updatingMacroSet || _macroSet.SelectedIndex < 0 || !(_client.CurrentChatMode is ChatMode mm)) return;
+                _client.ctrl?.SettingsIni?.Write(ChatMacros.SetKey(mm), ChatMacros.SetNames[_macroSet.SelectedIndex]);
+            };
+            Controls.Add(_macroSet);
+
             _switchesLabel = L("JS8 switches:");
             _switches = new CheckedListBox
             {
@@ -195,6 +206,7 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
                 (HotkeyAction.ChatFocusReading, _reading, "Reading"),
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
+                (HotkeyAction.ChatFocusMacroSet, _macroSet, "Macro set"),
             };
             all.AddRange(lists);
             all.AddRange(new (HotkeyAction, Control, string)[]
@@ -239,10 +251,42 @@ namespace WSJTX_Controller
 
         internal string FocusedListCall() => ProtocolWindowKeys.FocusedListCall(ActiveControl);
 
+        // The station being worked: the one the focus is on in a list, else the one last picked
+        // (Enter on a call, a JS8 command), else the last call heard.
+        private string _pickedCall;
+        private DateTime _pickedAt;
+        private void Picked(string call) { if (!string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase)) { _pickedCall = call; _pickedAt = DateTime.UtcNow; } }
+        private string WorkingCall() => FocusedListCall() ?? _pickedCall ?? _client.ChatLastCall;
+
+        // Log contact (2026-12-25, Jim; Nexus's log strip): the Add QSO dialog filled in for the
+        // station, the report received left to type; logged as an FT contact is, uploads and all.
+        internal void LogContact(string call)
+        {
+            call = call ?? WorkingCall();
+            var m = _client.CurrentChatMode;
+            if (m == null) return;
+            DateTime? picked = call != null && string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase) ? _pickedAt : (DateTime?)null;
+            var draft = _client.ChatContactDraft(call ?? "", picked);
+            int tone = _tone.Visible ? (int)_tone.Value : 0;
+            var back = ActiveControl;
+            using (var dlg = new EditQsoDlg(draft, $"Log contact, {m.Label}", c => _client.ctrl?.LookupForLog(c), isNewEntry: true,
+                onSubmit: q => _client.LogChatContact(q, _client.ChatContactFreqHz(q.Callsign, tone)), oneContact: true))
+            {
+                dlg.ShowDialog(this);
+            }
+            if (back != null && !back.IsDisposed && back.CanFocus) back.Focus();
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData == Keys.Escape) { _freq.Restore(); _client.ProtocolHalt(); return true; }
             var hk = _client.ctrl?.hotkeyConfig;
+            // Shift+F1 to Shift+F8: that macro in the message box, for the station being worked.
+            if (hk != null && keyData != Keys.None)
+                for (int i = 0; i < ChatMacros.Count; i++)
+                    if (keyData == hk[HotkeyAction.ChatMacro1 + i]) { UseMacro(i, WorkingCall(), send: false); return true; }
+            // Add Manual QSO's key (Options > Hotkeys) logs the station being worked here.
+            if (hk != null && keyData != Keys.None && keyData == hk[HotkeyAction.AddManualQso]) { LogContact(null); return true; }
             if (hk != null && _client.CurrentChatMode == ChatModes.Js8 && keyData != Keys.None)
             {
                 if (keyData == hk[HotkeyAction.ChatReplyYes]) { _client.Js8AnswerReply(true); return true; }
@@ -294,6 +338,10 @@ namespace WSJTX_Controller
             _toneLabel.Visible = _tone.Visible = !js8;
             // JS8 messages arrive whole, so Reading has nothing to gather there (Jim, 2026-12-24).
             _readingLabel.Visible = _reading.Visible = !js8;
+            _macroSetLabel.Visible = _macroSet.Visible = !js8 && ChatMacros.SetCount(m) > 1;
+            _updatingMacroSet = true;
+            _macroSet.SelectedIndex = ChatMacros.SetCount(m) > 1 ? ChatMacros.CurrentSet(m, k => _client.ctrl?.SettingsIni?.Read(k)) : -1;
+            _updatingMacroSet = false;
             _heardLabel.Visible = _heard.Visible = m.HasHeardList;
             if (js8)
             {
@@ -329,6 +377,7 @@ namespace WSJTX_Controller
                 Place(_toneLabel, 8, 85); Place(_tone, 110, 82, 80);
                 Place(_readingLabel, 260, 85); Place(_reading, 330, 82, 150);
                 Place(_speakLabel, 8, 117); Place(_speak, 110, 114, 220);
+                Place(_macroSetLabel, 350, 117); Place(_macroSet, 440, 114, 150);
                 Place(_receivedLabel, 8, 148);
                 Place(_heardLabel, 8, 394); Place(_heard, 8, 414, 620, 80);
                 int bottom = m.HasHeardList ? 388 : 488;
@@ -576,6 +625,11 @@ namespace WSJTX_Controller
         private void ShowMessageMenu(Point at)
         {
             var menu = new NativeMenu();
+            string call = WorkingCall();
+            menu.Add(call == null ? "Log contact…" : $"Log contact with {call}…", () => LogContact(call));
+            AddMacroItems(menu, call, _compose, at);
+            if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(_compose, at); return; }
+            menu.Separator();
             menu.Add("Edit watch words", () => EditJs8Words(Js8.WatchKey, "Watch words", "Watch words and calls, one per line:"));
             menu.Add("Edit groups", () => EditJs8Words(Js8.GroupsKey, "Groups", "Groups you join, one per line, such as @ARES:"));
             menu.Add("Edit allow list", () => EditJs8Words(Js8.AllowKey, "Allow list", "Auto-reply only to these calls, one per line, empty is everyone:"));
@@ -599,7 +653,7 @@ namespace WSJTX_Controller
 
         private void Compose_KeyDown(object sender, KeyEventArgs e)
         {
-            if (_client.CurrentChatMode == ChatModes.Js8 && (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift)))
+            if (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift))
             {
                 e.Handled = e.SuppressKeyPress = true;
                 ShowMessageMenu(new Point(20, _compose.Height));
@@ -626,7 +680,7 @@ namespace WSJTX_Controller
                 PutCallInMessage(call);
                 return;
             }
-            if (_client.CurrentChatMode == ChatModes.Js8 && (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift)))
+            if (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift))
             {
                 e.Handled = e.SuppressKeyPress = true;
                 var r = lb.SelectedIndex >= 0 ? lb.GetItemRectangle(lb.SelectedIndex) : new Rectangle(0, 0, 0, 0);
@@ -636,7 +690,7 @@ namespace WSJTX_Controller
 
         private void CallList_MouseUp(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Right || _client.CurrentChatMode != ChatModes.Js8) return;
+            if (e.Button != MouseButtons.Right) return;
             var lb = (ListBox)sender;
             int i = lb.IndexFromPoint(e.Location);
             if (i >= 0) lb.SelectedIndex = i;
@@ -649,6 +703,7 @@ namespace WSJTX_Controller
             if (!rest.StartsWith(call + " ", StringComparison.OrdinalIgnoreCase) && !rest.Equals(call, StringComparison.OrdinalIgnoreCase))
                 _compose.Text = rest.Length == 0 ? call + " " : call + " " + rest;
             else if (!_compose.Text.EndsWith(" ")) _compose.Text += " ";
+            Picked(call);
             if (_client.CurrentChatMode == ChatModes.Js8) _client.Js8Select(call);
             FocusMessageEnd();
         }
@@ -672,10 +727,16 @@ namespace WSJTX_Controller
                 menu.Show(lb, at);
                 return;
             }
+            // Log contact first (2026-12-25), then, in JS8, the commands.
+            menu.Add("Log contact…", () => LogContact(call));
+            AddMacroItems(menu, call, lb, at);
+            if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(lb, at); return; }
+            menu.Separator();
             // Each line reads only the command; the call goes in the message with it (Jim, 2026-12-24).
             void Add((string Name, string Text) c) => menu.Add(c.Name, () =>
             {
                 _compose.Text = Js8.CommandText(call, c.Text);
+                Picked(call);
                 _client.Js8Select(call);
                 FocusMessageEnd();
             });
@@ -683,6 +744,99 @@ namespace WSJTX_Controller
             menu.Separator();
             foreach (var c in Js8.OtherCommands) Add(c);
             menu.Show(lb, at);
+        }
+
+        // Macros (2026-12-25, Jim): Insert puts one in the message box to hear and change before
+        // Enter sends it; Send sends it at once. JS8's are its saved messages, after the call.
+        private bool _updatingMacroSet;
+
+        private void AddMacroItems(NativeMenu menu, string call, Control owner, Point at)
+        {
+            bool js8 = _client.CurrentChatMode == ChatModes.Js8;
+            menu.Add(js8 ? "Insert saved message…" : "Insert macro…", () => ShowMacroMenu(call, false, owner, at));
+            menu.Add(js8 ? "Send saved message…" : "Send macro…", () => ShowMacroMenu(call, true, owner, at));
+            if (!js8 && ChatMacros.Has(_client.CurrentChatMode)) menu.Add("Edit macros…", EditMacros);
+        }
+
+        private Func<string, string> Read => k => _client.ctrl?.SettingsIni?.Read(k);
+
+        private void ShowMacroMenu(string call, bool send, Control owner, Point at)
+        {
+            var m = _client.CurrentChatMode;
+            var menu = new NativeMenu();
+            if (m == ChatModes.Js8)
+            {
+                var saved = Js8.SavedMessages(Read);
+                if (saved.Count == 0) menu.Add("No saved messages. Add them in Options, Chat Modes, JS8.", null, enabled: false);
+                for (int i = 0; i < saved.Count; i++) { int n = i; menu.Add(saved[i], () => UseMacro(n, call, send)); }
+            }
+            else if (ChatMacros.Has(m))
+            {
+                var f = _client.ChatMacroFillers(call);
+                var list = ChatMacros.Load(m, ChatMacros.CurrentSet(m, Read), Read);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    int n = i;
+                    menu.Add(ChatMacros.MenuLine(i, list[i], f), () => UseMacro(n, call, send), enabled: !string.IsNullOrWhiteSpace(list[i].Text));
+                }
+                menu.Separator();
+                menu.Add("Edit macros…", EditMacros);
+            }
+            menu.Show(owner, at);
+        }
+
+        // Macro i (0 to 7) for a call: in the message box, or sent. A word that is not known yet
+        // (their call, the report) is said on the Status line and nothing is put in or sent.
+        private void UseMacro(int i, string call, bool send)
+        {
+            var m = _client.CurrentChatMode;
+            string text, what;
+            if (m == ChatModes.Js8)
+            {
+                var saved = Js8.SavedMessages(Read);
+                if (i >= saved.Count) { StatusLine.Show($"No saved message {i + 1}. Add them in Options, Chat Modes, JS8."); return; }
+                text = call != null ? Js8.CommandText(call, saved[i]) : saved[i];
+                what = "Saved message";
+            }
+            else if (ChatMacros.Has(m))
+            {
+                var list = ChatMacros.Load(m, ChatMacros.CurrentSet(m, Read), Read);
+                var mac = list[i];
+                what = string.IsNullOrWhiteSpace(mac.Name) ? $"Macro {i + 1}" : mac.Name.Trim();
+                if (string.IsNullOrWhiteSpace(mac.Text)) { StatusLine.Show($"Macro {i + 1} is empty."); return; }
+                text = ChatMacros.Fill(mac.Text, _client.ChatMacroFillers(call), out string missing);
+                if (text == null) { StatusLine.Show($"{what} needs {missing}."); return; }
+            }
+            else return;
+            if (call != null) Picked(call);
+            if (m == ChatModes.Js8 && call != null) _client.Js8Select(call);
+            if (send)
+            {
+                _client.ChatSend(text, why => { if (!IsDisposed && why != null) StatusLine.Show(why); });
+                return;
+            }
+            string now = _compose.Text.Trim();
+            _compose.Text = now.Length == 0 || (call != null && string.Equals(now, call, StringComparison.OrdinalIgnoreCase)) || m == ChatModes.Js8
+                ? text : now + " " + text;
+            FocusMessageEnd();
+        }
+
+        private void EditMacros()
+        {
+            var m = _client.CurrentChatMode;
+            var ini = _client.ctrl?.SettingsIni;
+            if (!ChatMacros.Has(m) || ini == null) return;
+            int set = ChatMacros.CurrentSet(m, Read);
+            var back = ActiveControl;
+            using (var dlg = new ChatMacroEditDlg(m, set, ChatMacros.Load(m, set, Read), ini.Read(ChatMacros.ExchKey)))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    ini.Write(ChatMacros.TextsKey(m, set), ChatMacros.Save(dlg.Macros));
+                    ini.Write(ChatMacros.ExchKey, dlg.Exchange);
+                }
+            }
+            if (back != null && !back.IsDisposed && back.CanFocus) back.Focus();
         }
 
         // Saved messages (Options > Chat Modes, JS8): the one picked goes in the message box,

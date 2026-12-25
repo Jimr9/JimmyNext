@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
@@ -60,7 +60,13 @@ namespace WSJTX_Controller
         internal string ChatSendingText { get; private set; } = "";
         internal string ChatError { get; private set; }
         internal int ChatWpm { get; private set; }
-        internal string ChatLastCall { get; private set; }
+        // The last call heard; each one is noted, with when it was first heard, for logging.
+        private string _chatLastCall;
+        internal string ChatLastCall
+        {
+            get => _chatLastCall;
+            private set { _chatLastCall = value; if (value != null) NoteChatStation(value, DateTime.UtcNow); }
+        }
 
         private string ReadSetting(string key) => ctrl?.SettingsIni?.Read(key);
 
@@ -162,6 +168,7 @@ namespace WSJTX_Controller
                 ChatSending = false;
                 ChatError = null;
                 ChatLastCall = null;
+                _chatStations.Clear();
                 if (!_chatTranscripts.ContainsKey(now.Key)) _chatTranscripts[now.Key] = new StringBuilder();
                 // The mode's dial for this band (Options > Chat Frequencies, or Nexus's), where the
                 // radio is not already there; CW goes to the CW part of the band.
@@ -306,6 +313,10 @@ namespace WSJTX_Controller
                 var nowUtc = DateTime.UtcNow;
                 var heard = new List<string>();
                 if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var h in hl.EnumerateArray()) NoteHeardStation(h);
+                }
+                if (r.TryGetProperty("heard", out hl) && hl.ValueKind == JsonValueKind.Array)
                     foreach (var row in ChatHeardFields.Rows(m, hl.EnumerateArray(), call => LastMessageOf(m, call), ReadSetting, nowUtc, HeardContext(m)))
                         heard.Add(SpaceCallsAndGrids(row, ctrl?.spaceCallsignsAndGrids ?? true));
                 ChatHeard = heard;

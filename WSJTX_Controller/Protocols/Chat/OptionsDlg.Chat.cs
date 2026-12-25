@@ -34,6 +34,10 @@ namespace WSJTX_Controller
         private readonly Dictionary<ChatMode, ComboBox> _chatHeardSort = new Dictionary<ChatMode, ComboBox>();
         private readonly Dictionary<ChatMode, NumericUpDown> _chatHeardAgeOut = new Dictionary<ChatMode, NumericUpDown>();
         private ComboBox _chatJs8LineTime;
+        // Macros (2026-12-25): the set picked per mode, and edits held until OK.
+        private readonly Dictionary<ChatMode, ComboBox> _chatMacroSet = new Dictionary<ChatMode, ComboBox>();
+        private readonly Dictionary<string, List<ChatMacro>> _chatMacroEdits = new Dictionary<string, List<ChatMacro>>();
+        private string _chatMacroExch;
 
         // JS8's other settings, Nexus's (2026-12-24): texts, numbers and check boxes by settings key.
         private readonly Dictionary<string, TextBox> _js8Texts = new Dictionary<string, TextBox>();
@@ -193,6 +197,7 @@ namespace WSJTX_Controller
                 "For JS8, the Show boxes choose which messages appear at all; messages to you always do. " +
                 "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order; the list's order and how long a station stays are below them. " +
                 "For JS8, Time on each message adds the time heard or the age after each message in the lists. " +
+                "RTTY, PSK, JTTY and CW have eight macros each, Shift+F1 to Shift+F8; RTTY, PSK and JTTY an Everyday and a Contest set. " +
                 "JS8 has more below: watch words, groups, CQ and reply texts, saved messages, repeats, auto-reply lists and the receive filter.",
                 font, y, tab++, 96));
             y += 104;
@@ -362,6 +367,43 @@ namespace WSJTX_Controller
             _chatCwPitch = Number(cw, "Pitch, Hz:", "CW pitch, Hz", 300, 1200, ChatModes.Int(ChatRead, ChatModes.CwPitchKey, 300, 1200, 600), 2);
             _chatCwDecoder = Combo(cw, "Decoder:", "CW decoder", ChatModes.CwDecoders, ChatModes.CwDecoderKey, 0, 3);
 
+            // Each mode's macros: its set (RTTY, PSK, JTTY) and Edit macros, saved with OK.
+            void Macros(Panel g, ChatMode m, int row)
+            {
+                int top = row * 32;
+                ComboBox set = null;
+                if (ChatMacros.SetCount(m) > 1)
+                {
+                    g.Controls.Add(new Label { Text = "Macro set:", Location = new Point(8, top + 3), AutoSize = true, Font = font });
+                    set = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(200, top), Width = 150, Font = font,
+                        AccessibleName = $"{m.Label} macro set", TabIndex = row };
+                    set.Items.AddRange(ChatMacros.SetNames);
+                    set.SelectedIndex = ChatMacros.CurrentSet(m, ChatRead);
+                    g.Controls.Add(set);
+                    _chatMacroSet[m] = set;
+                }
+                var edit = new Button { Text = "Edit macros…", AccessibleName = $"Edit {m.Label} macros", Location = new Point(set != null ? 360 : 8, top),
+                    Width = 130, Font = font, TabIndex = row + 1 };
+                edit.Click += (s, e) =>
+                {
+                    int which = set?.SelectedIndex ?? 0;
+                    string key = ChatMacros.TextsKey(m, which);
+                    var now = _chatMacroEdits.TryGetValue(key, out var held) ? held : ChatMacros.Load(m, which, ChatRead);
+                    using (var dlg = new ChatMacroEditDlg(m, which, now, _chatMacroExch ?? ChatRead(ChatMacros.ExchKey)))
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        _chatMacroEdits[key] = dlg.Macros;
+                        _chatMacroExch = dlg.Exchange;
+                    }
+                    edit.Focus();
+                };
+                g.Controls.Add(edit);
+            }
+            Macros(rtty, ChatModes.Rtty, 3);
+            Macros(psk, ChatModes.Psk, 1);
+            Macros(jtty, ChatModes.Jtty, 12);
+            Macros(cw, ChatModes.Cw, 4);
+
             _chatSetMode.SelectedIndexChanged += (s, e) => ShowChatModeSettings(_chatSetMode.SelectedItem as ChatMode);
             _chatSetMode.SelectedIndex = 0;
             return p;
@@ -436,6 +478,10 @@ namespace WSJTX_Controller
                 ctrl.SettingsIni.Write(ChatHeardFields.SortKey(kv.Key), kv.Value.SelectedItem as string ?? ChatHeardFields.Sorts[0]);
             foreach (var kv in _chatHeardAgeOut)
                 ctrl.SettingsIni.Write(ChatHeardFields.AgeOutKey(kv.Key), ((int)kv.Value.Value).ToString());
+            foreach (var kv in _chatMacroSet)
+                if (kv.Value.SelectedIndex >= 0) ctrl.SettingsIni.Write(ChatMacros.SetKey(kv.Key), ChatMacros.SetNames[kv.Value.SelectedIndex]);
+            foreach (var kv in _chatMacroEdits) ctrl.SettingsIni.Write(kv.Key, ChatMacros.Save(kv.Value));
+            if (_chatMacroExch != null) ctrl.SettingsIni.Write(ChatMacros.ExchKey, _chatMacroExch);
             if (_chatJs8LineTime != null)
                 ctrl.SettingsIni.Write(Js8.LineTimeKey, _chatJs8LineTime.SelectedItem as string ?? Js8.LineTimes[0]);
             foreach (var kv in _js8Texts) ctrl.SettingsIni.Write(kv.Key, kv.Value.Text.Trim());

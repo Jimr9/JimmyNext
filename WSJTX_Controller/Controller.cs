@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
@@ -4547,6 +4547,10 @@ namespace WSJTX_Controller
         // Set when "Logbook loading" was announced, so "Logbook ready" is said once, only then.
         private bool _announcedLogbookLoading;
 
+        // The call lookup the Add QSO dialog fills state, country, grid and name from (the chat
+        // window's Log contact uses the same one as the Logbook window).
+        internal LookupRecord LookupForLog(string call) => lookupManager?.Build(call);
+
         public void RefreshStillNeedCache()
         {
             if (wsjtxClient == null) return;
@@ -6630,8 +6634,15 @@ namespace WSJTX_Controller
             sb.Append($"{nl}{nl}Main window keys that work here:");
             foreach (var section in HotkeyHelpReference.Sections)
                 foreach (var item in section.Items)
-                    if (!HotkeyConfig.WindowOf.ContainsKey(item.Action) && HotkeyConfig.WorksIn(item.Action, window))
-                        sb.Append($"{nl}{K(item.Action)}: {(item.Action == HotkeyAction.NavStatus ? "Read the status box at the top of this window." : item.Description)}");
+                {
+                    if (HotkeyConfig.WindowOf.ContainsKey(item.Action) || !HotkeyConfig.WorksIn(item.Action, window)) continue;
+                    // Add Manual QSO logs the station being worked in a chat window; WSPR has no contacts.
+                    if (item.Action == HotkeyAction.AddManualQso && window != HotkeyWindow.Chat) continue;
+                    string what = item.Action == HotkeyAction.NavStatus ? "Read the status box at the top of this window."
+                        : item.Action == HotkeyAction.AddManualQso ? "Log a contact with the station you are on, filled in."
+                        : item.Description;
+                    sb.Append($"{nl}{K(item.Action)}: {what}");
+                }
             return sb.ToString();
         }
 

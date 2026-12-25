@@ -26,6 +26,19 @@ namespace WSJTX_Controller
         private readonly Func<string, LookupRecord> _lookupCallsign;
         private readonly Func<QsoRecord, string> _onSubmit;
         private readonly Action _onLogged;
+        // A chat-mode contact (2026-12-25): one contact, filled in, so the dialog starts on RST
+        // rcvd (the one thing the program cannot know) and closes once it is logged.
+        private readonly bool _oneContact;
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!_oneContact) return;
+            if (_callTb.Text.Trim().Length == 0) { _callTb.Focus(); return; }   // no station known: start with the call
+            CallTb_Leave(this, EventArgs.Empty);   // the call is already in: state, country, grid and name from the lookup
+            _rstRcvdTb.Focus();
+            _rstRcvdTb.SelectAll();
+        }
         private readonly bool _isNewEntry;
 
         // Also used for "Add New QSO" (LogbookWindow's AddQsoBtn_Click) with a mostly-blank
@@ -49,8 +62,9 @@ namespace WSJTX_Controller
         // silently lost.
         public EditQsoDlg(QsoRecord q, string title = "Edit QSO",
             Func<string, LookupRecord> lookupCallsign = null, bool isNewEntry = false,
-            Func<QsoRecord, string> onSubmit = null, Action onLogged = null)
+            Func<QsoRecord, string> onSubmit = null, Action onLogged = null, bool oneContact = false)
         {
+            _oneContact     = oneContact;
             _lookupCallsign = lookupCallsign;
             _isNewEntry     = isNewEntry;
             _onSubmit       = onSubmit;
@@ -266,7 +280,11 @@ namespace WSJTX_Controller
             _statusTb.Text = (_isNewEntry ? "Added " : "Saved ") + callsign + ".";
             _onLogged?.Invoke();
 
-            if (_isNewEntry)
+            if (_isNewEntry && _oneContact)
+            {
+                Close();
+            }
+            else if (_isNewEntry)
             {
                 ResetForNextEntry();
                 _callTb.Focus();
