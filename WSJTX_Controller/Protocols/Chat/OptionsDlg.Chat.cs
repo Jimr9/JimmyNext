@@ -34,6 +34,7 @@ namespace WSJTX_Controller
 
         // JS8's other settings, Nexus's (2026-12-24): texts, numbers and check boxes by settings key.
         private readonly Dictionary<string, TextBox> _js8Texts = new Dictionary<string, TextBox>();
+        private readonly Dictionary<string, TextBox> _js8Lines = new Dictionary<string, TextBox>();
         private readonly Dictionary<string, NumericUpDown> _js8Numbers = new Dictionary<string, NumericUpDown>();
         private readonly Dictionary<string, CheckBox> _js8Checks = new Dictionary<string, CheckBox>();
         private TextBox _js8Saved;
@@ -400,6 +401,7 @@ namespace WSJTX_Controller
             foreach (var kv in _chatHeardLength)
                 ctrl.SettingsIni.Write(ChatHeardFields.LengthKey(kv.Key), ((int)kv.Value.Value).ToString());
             foreach (var kv in _js8Texts) ctrl.SettingsIni.Write(kv.Key, kv.Value.Text.Trim());
+            foreach (var kv in _js8Lines) ctrl.SettingsIni.Write(kv.Key, Js8.WordsFromLines(kv.Value.Text));
             foreach (var kv in _js8Numbers) ctrl.SettingsIni.Write(kv.Key, ((int)kv.Value.Value).ToString());
             foreach (var kv in _js8Checks) ctrl.SettingsIni.Write(kv.Key, kv.Value.Checked ? "1" : "0");
             if (_js8Saved != null)
@@ -426,6 +428,17 @@ namespace WSJTX_Controller
                 _js8Texts[key] = t;
                 y += 32;
             }
+            // A list, one per line (Jim, 2026-12-24): Enter starts a new line, Tab moves on.
+            void Lines(string label, string name, string key)
+            {
+                Label(label);
+                var t = new TextBox { Location = new Point(250, y), Size = new Size(320, 80), Multiline = true, ScrollBars = ScrollBars.Vertical,
+                    AcceptsReturn = true, Font = font, AccessibleName = name, TabIndex = tab++, CharacterCasing = CharacterCasing.Upper,
+                    Text = Js8.LinesFromWords(ChatRead(key)) };
+                g.Controls.Add(t);
+                _js8Lines[key] = t;
+                y += 88;
+            }
             void Number(string label, string name, string key, int min, int max, int fallback)
             {
                 Label(label);
@@ -443,8 +456,8 @@ namespace WSJTX_Controller
                 _js8Checks[key] = c;
                 y += 32;
             }
-            Text("Watch words and calls:", "Watch words and calls, separated by spaces", Js8.WatchKey, "");
-            Text("Groups you join, such as @ARES:", "Groups you join, separated by spaces", Js8.GroupsKey, "");
+            Lines("Watch words and calls:", "Watch words and calls, one per line", Js8.WatchKey);
+            Lines("Groups you join, such as @ARES:", "Groups you join, one per line", Js8.GroupsKey);
             Check("Do not take part in @ALLCALL", Js8.AvoidAllcallKey, false);
             Text("CQ text:", "CQ text", Js8.CqTextKey, Js8.DefaultCqText);
             Text("Reply text:", "Reply text", Js8.ReplyTextKey, Js8.DefaultReplyText);
@@ -459,9 +472,9 @@ namespace WSJTX_Controller
             Number("Heartbeat repeat, minutes:", "Heartbeat repeat, minutes", Js8.HbMinKey, 0, 1440, 0);
             Number("CQ repeat, minutes:", "CQ repeat, minutes", Js8.CqMinKey, 0, 1440, 0);
             Number("Idle watchdog, minutes, 0 is off:", "Idle watchdog, minutes, 0 is off", Js8.IdleMinKey, 0, 1440, 60);
-            Text("Auto-reply only to these calls:", "Auto-reply only to these calls, empty is everyone", Js8.AllowKey, "");
-            Text("Never auto-reply to these calls:", "Never auto-reply to these calls", Js8.DenyKey, "");
-            Text("Blocked stations, hidden:", "Blocked stations, hidden", Js8.BlockKey, "");
+            Lines("Auto-reply only to these calls:", "Auto-reply only to these calls, one per line, empty is everyone", Js8.AllowKey);
+            Lines("Never auto-reply to these calls:", "Never auto-reply to these calls, one per line", Js8.DenyKey);
+            Lines("Blocked stations, hidden:", "Blocked stations, hidden, one per line", Js8.BlockKey);
             Label("Receive speeds:");
             _js8RxSpeeds = new CheckedListBox { Location = new Point(250, y), Size = new Size(160, 90), Font = font, CheckOnClick = true,
                 IntegralHeight = false, AccessibleName = "Receive speeds", TabIndex = tab++ };

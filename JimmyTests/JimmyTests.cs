@@ -23617,6 +23617,8 @@ static class JimmyTests
         CheckStr("chat line spaced", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17 SNR? RR73 73", true), "K D 0 L S E: E M 17 SNR? RR73 73");
         CheckStr("chat line compact when off", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17", false), "KD0LSE: EM17");
         CheckStr("spaced Heard row still gives the call", Js8.CallOf("K D 0 L S E, -2, E M 17"), "KD0LSE");
+        CheckStr("one-per-line list saves as words", Js8.WordsFromLines("w1abc\r\n@ares\r\n\r\nw1abc"), "W1ABC @ARES");
+        CheckStr("saved words show one per line", Js8.LinesFromWords("W1ABC @ARES"), "W1ABC" + Environment.NewLine + "@ARES");
         CheckStr("number key spoken as the number", HotkeyConfig.FormatKeysForHelp(System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.D1), "Ctrl, 1");
         CheckStr("number key shown as the number", HotkeyConfig.FormatKeys(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.D4), "Alt+4");
         {

@@ -537,6 +537,9 @@ namespace WSJTX_Controller
             var menu = new NativeMenu();
             menu.Add("Edit watch words", () => EditJs8Words(Js8.WatchKey, "Watch words", "Watch words and calls, one per line:"));
             menu.Add("Edit groups", () => EditJs8Words(Js8.GroupsKey, "Groups", "Groups you join, one per line, such as @ARES:"));
+            menu.Add("Edit allow list", () => EditJs8Words(Js8.AllowKey, "Allow list", "Auto-reply only to these calls, one per line, empty is everyone:"));
+            menu.Add("Edit deny list", () => EditJs8Words(Js8.DenyKey, "Deny list", "Never auto-reply to these calls, one per line:"));
+            menu.Add("Edit block list", () => EditJs8Words(Js8.BlockKey, "Block list", "Blocked stations, hidden, one per line:"));
             menu.Show(_compose, at);
         }
 

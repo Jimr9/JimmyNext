@@ -59,6 +59,11 @@ namespace WSJTX_Controller
             (text ?? "").ToUpperInvariant().Split(new[] { ' ', ',', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries)
                 .Distinct().ToList();
 
+        // A list typed one per line (the Options boxes and the message box's editor), saved as the
+        // words with spaces between, as before.
+        internal static string WordsFromLines(string text) => string.Join(" ", Words((text ?? "").Replace("\r", " ").Replace("\n", " ")));
+        internal static string LinesFromWords(string saved) => string.Join(Environment.NewLine, Words(saved));
+
         private static string Esc(string s) => (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
         private static string List(IEnumerable<string> items) => "[" + string.Join(",", items.Select(i => $"\"{Esc(i)}\"")) + "]";
 
