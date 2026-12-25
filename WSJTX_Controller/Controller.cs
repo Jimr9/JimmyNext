@@ -3068,6 +3068,17 @@ namespace WSJTX_Controller
             base.WndProc(ref m);
             if (ModalElsewhere.IsDisable(ref m) && IsHandleCreated && !IsDisposed)
                 BeginInvoke(new Action(() => ModalElsewhere.KeepUsable(this)));
+            // Jimmy Next active again from another program or the desktop (Alt+Tab, Windows+D, the
+            // taskbar, a restore) with a chat or WSPR window open: that window gets the focus, not
+            // this one (Jim, 2026-12-24). Only when this window took it -- a dialog keeps it -- and
+            // never while moving around inside Jimmy Next.
+            const int WM_ACTIVATEAPP = 0x001C;
+            if (m.Msg == WM_ACTIVATEAPP && m.WParam != IntPtr.Zero && formLoaded && IsHandleCreated && !IsDisposed)
+                BeginInvoke(new Action(() =>
+                {
+                    if (wsjtxClient?.OpenProtocolWindow is Form pw && !pw.IsDisposed && pw.Visible && pw.Enabled && Form.ActiveForm == this)
+                        pw.Activate();
+                }));
         }
 
         private void Controller_FormClosing(object sender, FormClosingEventArgs e)
@@ -4229,15 +4240,8 @@ namespace WSJTX_Controller
         }
 
         private bool _inResize;
-        private bool _wasMinimized;
         private void Controller_Resize(object sender, EventArgs e)
         {
-            // Back from minimized with a chat or WSPR window open: that window, not the main one,
-            // gets the focus again (Jim, 2026-12-24). Only on restore, never at any other time.
-            bool minimized = WindowState == FormWindowState.Minimized;
-            if (_wasMinimized && !minimized && formLoaded && wsjtxClient?.OpenProtocolWindow is Form pw)
-                BeginInvoke((Action)(() => { if (!pw.IsDisposed && pw.Visible) pw.Activate(); }));
-            _wasMinimized = minimized;
             if (!formLoaded || _inResize) return;
             _inResize = true;
             try { ApplyAdvancedLayout(); } finally { _inResize = false; }
