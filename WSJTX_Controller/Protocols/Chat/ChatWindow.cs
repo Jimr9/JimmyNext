@@ -346,8 +346,7 @@ namespace WSJTX_Controller
             if (_shownMode == m.Label) return;
             _shownMode = m.Label;
             BuildKeyTargets(m);
-            Text = m.Label;
-            AccessibleName = m.Label;
+            Text = AccessibleName = WsjtxClient.WindowTitle(_client.pgmName, m.Label);
             _updatingBand = true;
             _band.Items.Clear();
             Func<string, string> read = k => _client.ctrl?.SettingsIni?.Read(k);

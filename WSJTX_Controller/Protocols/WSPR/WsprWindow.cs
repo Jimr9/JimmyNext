@@ -30,8 +30,8 @@ namespace WSJTX_Controller
         public WsprWindow(WsjtxClient client)
         {
             _client = client;
-            Text = "WSPR";
-            AccessibleName = "WSPR";
+            Text = WsjtxClient.WindowTitle(client.pgmName, "WSPR");
+            AccessibleName = Text;
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(620, 520);
             MinimumSize = new Size(480, 400);

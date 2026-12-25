@@ -2356,6 +2356,7 @@ namespace WSJTX_Controller
             }
             if (InWspr) _wsprWindow?.RefreshStatus();
             if (InChat) _chatWindow?.RefreshStatus();
+            UpdateMainTitle();
 
             // Root-caused live, 2026-08-09: this method built smsg.Transmitting from the radio
             // but never actually copied it into the class-level `transmitting` field ShowStatus()
@@ -3964,6 +3965,18 @@ namespace WSJTX_Controller
         // Announces only a real change, shows HOUND in the window title while active, re-sends
         // the operator's choice once after an engine restart (Nexus launches with Hound off), and
         // drops the choice when the engine turned it off for leaving FT8.
+        // Every window's title says the program and the mode (Jim, 2026-12-24): Alt+Tab and the
+        // taskbar read "Jimmy Next - FT8", "Jimmy Next - JS8", "Jimmy Next - WSPR".
+        internal static string WindowTitle(string program, string mode) =>
+            string.IsNullOrEmpty(mode) ? program : $"{program} - {mode}";
+
+        private void UpdateMainTitle()
+        {
+            if (ctrl == null || ctrl.IsDisposed) return;
+            string t = WindowTitle(pgmName, InChat || InWspr ? null : mode) + (HoundActive ? " - HOUND" : "");
+            if (ctrl.Text != t) ctrl.Text = t;
+        }
+
         private void ApplyEngineSpecialOp(string engineState)
         {
             if (engineState == null) return;   // older EngineHost: no specialOp in its snapshot
@@ -3974,7 +3987,7 @@ namespace WSJTX_Controller
             }
             if (engineState == _engineSpecialOp) return;
             _engineSpecialOp = engineState;
-            ctrl.Text = pgmName + (HoundActive ? " - HOUND" : "");
+            UpdateMainTitle();
             DebugOutput($"{Time()} [DIRECT] Hound {(HoundActive ? "ON" : "OFF")} (engine specialOp:'{engineState}', requested:{_houndRequested}, mode:{mode})");
             StatusView.ShowMessage(Wording.Get(HoundActive ? "Msg.HoundOn" : "Msg.HoundOff"), false);
         }
