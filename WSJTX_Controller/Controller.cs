@@ -5504,7 +5504,12 @@ namespace WSJTX_Controller
             // ShowMsg's own comment for the 2026-08-19 root cause (SendKeys.Send targets whatever
             // Windows currently considers foreground; firing it while that isn't this window can
             // leave keyboard input going nowhere for the rest of the session).
-            bool foreground = this.statusText.Focused && Form.ActiveForm == this && GetForegroundWindow() == this.Handle;
+            // A chat or WSPR window open: its Status box is the status line in use (Jim, 2026-12-24).
+            // The message shows there, and it is said when THAT box has the focus, by the same rule.
+            var ps = ActiveProtocolStatus;
+            if (ps != null && !isDeliberateRepeat) ps.StatusLine.Show(text);
+            var speakBox = ps?.StatusLine.Box ?? (Control)this.statusText;
+            bool foreground = ps != null ? StatusBoxForeground(ps) : this.statusText.Focused && Form.ActiveForm == this && GetForegroundWindow() == this.Handle;
             // Suppress the nudge for a near-immediate repeat of the exact same text -- root-caused
             // live from a real QSO with W4MAA (a decode arriving ~269ms after a transmit-start
             // event produced two RenderStatus() calls with identical "Transmitting, W4MAA,
@@ -5526,7 +5531,7 @@ namespace WSJTX_Controller
                     // Queued: the screen reader says it after what it is saying now.
                     try
                     {
-                        statusText.AccessibilityObject.RaiseAutomationNotification(
+                        speakBox.AccessibilityObject.RaiseAutomationNotification(
                             System.Windows.Forms.Automation.AutomationNotificationKind.Other,
                             System.Windows.Forms.Automation.AutomationNotificationProcessing.All, text);
                     }
@@ -5591,7 +5596,16 @@ namespace WSJTX_Controller
         // notification (connection lost, CAT link lost, high-SWR halt, clock out of sync) was
         // announced through NEITHER path -- a genuinely lost notification. Only reachable with
         // "Announce important notifications when focus is elsewhere" enabled (off by default).
-        public bool WouldAnnounce => statusText.Focused && Form.ActiveForm == this && IsJimmyForegrounded();
+        public bool WouldAnnounce => ActiveProtocolStatus is IProtocolStatusWindow ps
+            ? StatusBoxForeground(ps)
+            : statusText.Focused && Form.ActiveForm == this && IsJimmyForegrounded();
+
+        // The chat or WSPR window now open, as the status line in use; null while the main window is.
+        private IProtocolStatusWindow ActiveProtocolStatus => wsjtxClient?.OpenProtocolWindow as IProtocolStatusWindow;
+
+        // That window's Status box has the focus and the window is really in front.
+        private static bool StatusBoxForeground(IProtocolStatusWindow ps) =>
+            ps is Form f && !f.IsDisposed && ps.StatusLine.Box.Focused && Form.ActiveForm == f && GetForegroundWindow() == f.Handle;
 
         // See IJimmyStatusView.RaiseAccessibleAlert's own comment. AutomationNotificationKind.
         // Other / AutomationNotificationProcessing.ImportantMostRecent are a reasonable starting
@@ -5603,7 +5617,9 @@ namespace WSJTX_Controller
         {
             try
             {
-                statusText.AccessibilityObject.RaiseAutomationNotification(
+                // From the window in use: a hidden main window's status line would not be heard.
+                Control box = ActiveProtocolStatus?.StatusLine.Box ?? (Control)statusText;
+                box.AccessibilityObject.RaiseAutomationNotification(
                     System.Windows.Forms.Automation.AutomationNotificationKind.Other,
                     System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
                     text);

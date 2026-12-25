@@ -8,7 +8,7 @@ namespace WSJTX_Controller
     // WSPR (2026-12-22): read top to bottom -- what it is doing now, the band, Transmit, the
     // stations heard, who heard me, and Close (back to the FT mode it came from). Escape closes.
     // Its lists are its own, never the FT station list, and read one station per line.
-    internal sealed class WsprWindow : Form
+    internal sealed class WsprWindow : Form, IProtocolStatusWindow
     {
         private readonly WsjtxClient _client;
         private readonly TextBox _status;
@@ -48,6 +48,7 @@ namespace WSJTX_Controller
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             };
             Controls.Add(_status);
+            StatusLine = new ProtocolStatusLine(_status, () => _client.WsprStatusText());
             y += 42;
 
             Controls.Add(new Label { Text = "Band:", AutoSize = true, Location = new Point(8, y + 3), TabIndex = tab++ });
@@ -181,11 +182,12 @@ namespace WSJTX_Controller
             RefreshHeardMe();
         }
 
+        public ProtocolStatusLine StatusLine { get; }
+
         internal void RefreshStatus()
         {
             if (IsDisposed) return;
-            string text = _client.WsprStatusText();
-            if (_status.Text != text) _status.Text = text;
+            StatusLine.Refresh();
             _freq.Refresh();
             _updatingTx = true;
             if (_transmit.Checked != _client.WsprTxOn) _transmit.Checked = _client.WsprTxOn;

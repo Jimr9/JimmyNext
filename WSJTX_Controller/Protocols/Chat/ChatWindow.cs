@@ -14,7 +14,7 @@ namespace WSJTX_Controller
     // JS8 (2026-12-24, Jerry's ideas): Speed and the JS8 switches after Band, and lists in place of
     // the received text: All activity, Watch, CQ, Heard and Conversation, newest first. Enter on a
     // call starts the message with it; the Applications key on a call gives the JS8 commands.
-    internal sealed class ChatWindow : Form
+    internal sealed class ChatWindow : Form, IProtocolStatusWindow
     {
         private readonly WsjtxClient _client;
         private readonly TextBox _status, _goTo, _received, _compose;
@@ -57,6 +57,7 @@ namespace WSJTX_Controller
                 BorderStyle = BorderStyle.None, BackColor = SystemColors.Control,
             };
             Controls.Add(_status);
+            StatusLine = new ProtocolStatusLine(_status, () => _client.ChatStatusText());
 
             _bandLabel = L("Band:");
             _band = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, TabIndex = tab++, AccessibleName = "Band" };
@@ -220,6 +221,8 @@ namespace WSJTX_Controller
 
         // Each control's name with its key after it when Prompts is on (Options > Hotkeys keys).
         // In JS8, Clear empties the lists, and an empty list says so (Jim, 2026-12-24).
+        public ProtocolStatusLine StatusLine { get; }
+
         internal void ApplyKeyNames()
         {
             if (_keyTargets == null || _client.ctrl == null) return;
@@ -390,8 +393,7 @@ namespace WSJTX_Controller
         internal void RefreshStatus()
         {
             if (IsDisposed) return;
-            string text = _client.ChatStatusText();
-            if (_status.Text != text) _status.Text = text;
+            StatusLine.Refresh();
             _freq.Refresh();
             var heard = _client.ChatHeard;
             if (_heard.Visible && !_heard.Items.Cast<string>().SequenceEqual(heard))
