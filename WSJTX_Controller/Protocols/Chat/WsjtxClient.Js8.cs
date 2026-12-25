@@ -37,6 +37,7 @@ namespace WSJTX_Controller
         {
             internal long Id;
             internal string From, To, Text, State;
+            internal List<string> Path;
             internal DateTime AtUtc;
             public override string ToString() =>
                 $"From {From} to {To}, {(State == "Unread" ? "unread" : State == "Read" ? "read" : State == "Store" ? "held for them" : "handed over")}, {AtUtc:HH:mm} UTC: {Text}";
@@ -178,6 +179,8 @@ namespace WSJTX_Controller
                         To = e.GetProperty("to").GetString() ?? "",
                         Text = e.GetProperty("text").GetString() ?? "",
                         State = e.GetProperty("state").GetString() ?? "",
+                        Path = e.TryGetProperty("path", out var pv) && pv.ValueKind == JsonValueKind.Array
+                            ? pv.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToList() : new List<string>(),
                         AtUtc = DateTimeOffset.FromUnixTimeMilliseconds(e.GetProperty("atMs").GetInt64()).UtcDateTime,
                     });
             if (inbox.Count != Js8Inbox.Count || inbox.Zip(Js8Inbox, (a, b) => a.Id != b.Id || a.State != b.State).Any(x => x))

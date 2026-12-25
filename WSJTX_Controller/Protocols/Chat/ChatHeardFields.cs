@@ -27,13 +27,19 @@ namespace WSJTX_Controller
                 new HeardField("grid", "Grid", true),
                 new HeardField("freq", "Frequency", false),
                 new HeardField("band", "Band", false),
+                new HeardField("age", "Age", false),
                 new HeardField("time", "Time last heard", false),
+                new HeardField("distance", "Distance", false),
+                new HeardField("bearing", "Bearing", false),
                 new HeardField("msg", "Last message", true),
             },
             ["js8"] = new[]
             {
                 new HeardField("report", "Signal report", true),
+                new HeardField("age", "Age", true),
                 new HeardField("grid", "Grid", true),
+                new HeardField("distance", "Distance", false),
+                new HeardField("bearing", "Bearing", false),
                 new HeardField("offset", "Frequency offset", false),
                 new HeardField("speed", "Speed", false),
                 new HeardField("time", "Time last heard", false),
@@ -41,6 +47,8 @@ namespace WSJTX_Controller
                 new HeardField("cq", "Calling CQ", true),
                 new HeardField("ack", "Hearing you", true),
                 new HeardField("stored", "Messages held", false),
+                new HeardField("blocked", "Blocked", true),
+                new HeardField("relay", "Heard through a relay", true),
                 new HeardField("msg", "Last message", true),
             },
         };
@@ -48,6 +56,79 @@ namespace WSJTX_Controller
         internal static bool Has(ChatMode m) => m != null && ByMode.ContainsKey(m.Key);
         internal static string FieldsKey(ChatMode m) => $"chatHeardFields.{m.Key}";
         internal static string LengthKey(ChatMode m) => $"chatHeardMsgLen.{m.Key}";
+        internal static string SortKey(ChatMode m) => $"chatHeardSort.{m.Key}";
+        internal static string AgeOutKey(ChatMode m) => $"chatHeardAgeOut.{m.Key}";
+
+        // The Heard list's order (Nexus's Sort By), newest first unless the operator picks another.
+        internal static readonly string[] Sorts = { "Newest first", "Call sign", "Strongest first", "Frequency" };
+        internal static string Sort(ChatMode m, Func<string, string> read) => ChatModes.Pick(read, SortKey(m), Sorts, 0);
+
+        // Stations not heard for this many minutes leave the list (Nexus's aging); 0 keeps them all.
+        internal static int AgeOutMinutes(ChatMode m, Func<string, string> read) =>
+            ChatModes.Int(read, AgeOutKey(m), 0, 1440, 0);
+
+        // What a row can know beyond the station itself: our grid (distance and bearing), the
+        // JS8 block list, the stations a relayed message to us named (call to its relay and when),
+        // and the calls kept whatever their age (an unread message from them).
+        internal sealed class Context
+        {
+            internal string MyGrid;
+            internal List<string> Blocked = new List<string>();
+            internal Dictionary<string, (string Through, long AtMs)> Relayed = new Dictionary<string, (string, long)>();
+            internal HashSet<string> Keep = new HashSet<string>();
+        }
+
+        // A call's base, without a prefix or suffix ("VE3/K1ABC/P" is K1ABC): the longest part.
+        internal static string BaseCall(string call)
+        {
+            string c = (call ?? "").Trim().ToUpperInvariant();
+            return c.Split('/').OrderByDescending(x => x.Length).FirstOrDefault() ?? c;
+        }
+
+        // Nexus's call-list match: the call itself or its base.
+        internal static bool OnList(List<string> list, string call)
+        {
+            if (list == null || list.Count == 0 || string.IsNullOrEmpty(call)) return false;
+            string c = call.Trim().ToUpperInvariant(), b = BaseCall(c);
+            return list.Any(x => x == c || x == b);
+        }
+
+        // "now", "5 min ago", "2 h 10 min ago", "3 days ago".
+        internal static string Age(DateTime nowUtc, DateTime atUtc)
+        {
+            int min = (int)Math.Floor((nowUtc - atUtc).TotalMinutes);
+            if (min < 1) return "now";
+            if (min < 60) return $"{min} min ago";
+            if (min < 24 * 60) return min % 60 == 0 ? $"{min / 60} h ago" : $"{min / 60} h {min % 60} min ago";
+            return min / (24 * 60) == 1 ? "1 day ago" : $"{min / (24 * 60)} days ago";
+        }
+
+        // The whole list: aged out by the operator's minutes, in the operator's order, one row each.
+        internal static List<string> Rows(ChatMode m, IEnumerable<JsonElement> stations, Func<string, string> lastMessageOf,
+            Func<string, string> read, DateTime nowUtc, Context ctx)
+        {
+            int ageOut = AgeOutMinutes(m, read);
+            var list = stations.Where(h => !string.IsNullOrEmpty(Str(h, "call"))).ToList();
+            if (ageOut > 0)
+                list = list.Where(h => ctx?.Keep.Contains(Str(h, "call")) == true
+                    || !(Num(h, "atMs") is long at && at > 0)
+                    || (nowUtc - DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime).TotalMinutes < ageOut).ToList();
+            long At(JsonElement h) => Num(h, "atMs") ?? 0;
+            switch (Sort(m, read))
+            {
+                case "Call sign": list = list.OrderBy(h => Str(h, "call"), StringComparer.OrdinalIgnoreCase).ToList(); break;
+                case "Strongest first": list = list.OrderByDescending(h => Num(h, "snr") ?? long.MinValue).ThenByDescending(At).ToList(); break;
+                case "Frequency": list = list.OrderBy(h => Num(h, "offsetHz") ?? Num(h, "freqHz") ?? long.MaxValue).ToList(); break;
+                default: list = list.OrderByDescending(At).ToList(); break;
+            }
+            var rows = new List<string>();
+            foreach (var h in list)
+            {
+                string row = Row(m, h, lastMessageOf?.Invoke(Str(h, "call")), read, nowUtc, ctx);
+                if (row != null) rows.Add(row);
+            }
+            return rows;
+        }
 
         // The fields in the operator's order, each on or off. Saved as "report:1,grid:0,...";
         // a field missing from what was saved comes after the rest, as it is by default.
@@ -76,7 +157,7 @@ namespace WSJTX_Controller
             ChatModes.Int(read, LengthKey(m), 0, 1000, 0);
 
         // One row: the call, then each chosen field that has something to say.
-        internal static string Row(ChatMode m, JsonElement h, string lastMessage, Func<string, string> read, DateTime nowUtc)
+        internal static string Row(ChatMode m, JsonElement h, string lastMessage, Func<string, string> read, DateTime nowUtc, Context ctx = null)
         {
             string call = Str(h, "call");
             if (string.IsNullOrEmpty(call)) return null;
@@ -84,14 +165,16 @@ namespace WSJTX_Controller
             foreach (var (f, on) in Load(m, read))
             {
                 if (!on) continue;
-                string v = Value(m, f.Key, h, lastMessage, read, nowUtc);
+                string v = Value(m, f.Key, h, lastMessage, read, nowUtc, ctx);
                 if (!string.IsNullOrEmpty(v)) parts.Add(v);
             }
             return string.Join(", ", parts);
         }
 
-        private static string Value(ChatMode m, string key, JsonElement h, string lastMessage, Func<string, string> read, DateTime nowUtc)
+        private static string Value(ChatMode m, string key, JsonElement h, string lastMessage, Func<string, string> read, DateTime nowUtc, Context ctx)
         {
+            DateTime? atUtc = Num(h, "atMs") is long ms && ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime : (DateTime?)null;
+            string call = Str(h, "call");
             switch (key)
             {
                 case "report": return Num(h, "snr")?.ToString(CultureInfo.InvariantCulture);
@@ -100,10 +183,25 @@ namespace WSJTX_Controller
                 case "band": return Str(h, "band");
                 case "offset": return Num(h, "offsetHz") is long off ? $"{off} Hz" : null;
                 case "speed": return Str(h, "speed");
-                case "time":
-                    return Num(h, "atMs") is long at && at > 0
-                        ? "heard " + DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture) + " UTC"
-                        : null;
+                case "age": return atUtc.HasValue ? Age(nowUtc, atUtc.Value) : null;
+                // In the time zone Options shows times in, as the other windows.
+                case "time": return atUtc.HasValue ? "heard " + WsprHeardList.Clock(atUtc.Value) : null;
+                case "distance":
+                case "bearing":
+                    {
+                        string grid = Str(h, "grid");
+                        if (string.IsNullOrEmpty(grid) || string.IsNullOrEmpty(ctx?.MyGrid)) return null;
+                        var da = GeoMath.DistanceAndAzimuth(ctx.MyGrid, grid);
+                        if (!da.HasValue) return null;
+                        if (key == "distance") return $"{DistanceUnits.FromKm(da.Value.distanceKm)} {DistanceUnits.ShortName}";
+                        int az = (int)Math.Round(da.Value.azimuthDeg) % 360;
+                        return $"bearing {(az < 0 ? az + 360 : az)}";
+                    }
+                case "blocked": return OnList(ctx?.Blocked, call) ? "blocked" : null;
+                case "relay":
+                    // Nexus's mark: a relayed message named them after they were last heard directly.
+                    return call != null && ctx != null && ctx.Relayed.TryGetValue(BaseCall(call), out var rl)
+                        && rl.AtMs > (Num(h, "atMs") ?? 0) ? $"via {rl.Through}" : null;
                 case "kind": return Bool(h, "lastHb") ? "heartbeat" : Bool(h, "lastCq") ? "CQ" : "message";
                 case "cq":
                     // JS8Call shows "Calling CQ" for five minutes after one.

@@ -401,15 +401,27 @@ namespace WSJTX_Controller
                 string sel = _heard.SelectedItem as string;
                 string key = sel?.Split(',')[0];
                 _heard.BeginUpdate();
-                _heard.Items.Clear();
-                foreach (var h in heard) _heard.Items.Add(h);
-                int keep = key == null ? -1 : heard.FindIndex(h => h.Split(',')[0] == key);
-                if (keep >= 0) _heard.SelectedIndex = keep;
+                var shownCalls = _heard.Items.Cast<string>().Select(h => h.Split(',')[0]);
+                if (shownCalls.SequenceEqual(heard.Select(h => h.Split(',')[0])))
+                {
+                    // The same stations in the same order: only the rows that changed (an age, a
+                    // report) are rewritten, so the place in the list stays put.
+                    for (int i = 0; i < heard.Count; i++)
+                        if ((string)_heard.Items[i] != heard[i]) _heard.Items[i] = heard[i];
+                }
+                else
+                {
+                    _heard.Items.Clear();
+                    foreach (var h in heard) _heard.Items.Add(h);
+                    int keep = key == null ? -1 : heard.FindIndex(h => h.Split(',')[0] == key);
+                    if (keep >= 0) _heard.SelectedIndex = keep;
+                }
                 _heard.EndUpdate();
                 _heardLabel.Text = heard.Count == 0 ? "Heard: none yet" : $"Heard: {heard.Count}";
                 ApplyKeyNames();
             }
             if (_switches.Visible) RefreshSwitches();
+            RefreshLineTimes();
             int? idx = _client.CurrentBandIndex;
             if (_chosenBand.HasValue && (idx == _chosenBand || DateTime.UtcNow - _chosenAt > TimeSpan.FromSeconds(15)))
                 _chosenBand = null;
@@ -460,6 +472,33 @@ namespace WSJTX_Controller
             ApplyKeyNames();
         }
 
+        // "Time on each message": an age changes as the minutes pass, and every line changes when
+        // the setting does. The line being read keeps its text until the focus leaves it.
+        private string _timesShownAs = Js8Line.TimeShown;
+        private int _timesMinute = -1;
+        private void RefreshLineTimes()
+        {
+            int minute = (int)(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMinute);
+            if (_timesShownAs == Js8Line.TimeShown && (Js8Line.TimeShown != Js8.LineTimes[2] || minute == _timesMinute)) return;
+            _timesShownAs = Js8Line.TimeShown;
+            _timesMinute = minute;
+            foreach (var lb in new[] { _activity, _watch, _cqList, _conversation })
+            {
+                if (!lb.Visible) continue;
+                lb.BeginUpdate();
+                for (int i = 0; i < lb.Items.Count; i++)
+                {
+                    if (lb.Focused && i == lb.SelectedIndex) continue;
+                    if (!(lb.Items[i] is Js8Line l)) continue;
+                    string t = l.ToString();
+                    if (t == l.Drawn) continue;
+                    l.Drawn = t;
+                    lb.Items[i] = l;
+                }
+                lb.EndUpdate();
+            }
+        }
+
         private static void Sync(ListBox lb, List<Js8Line> items)
         {
             var want = new HashSet<Js8Line>(items);
@@ -481,6 +520,7 @@ namespace WSJTX_Controller
                 foreach (var l in items) lb.Items.Add(l);
                 if (sel != null && lb.Items.Contains(sel)) lb.SelectedItem = sel;
             }
+            foreach (var l in items) if (l.Drawn == null) l.Drawn = l.ToString();
             lb.EndUpdate();
         }
 

@@ -31,6 +31,9 @@ namespace WSJTX_Controller
         // Heard list fields and last-message length, JTTY and JS8 (2026-12-24).
         private readonly Dictionary<ChatMode, CheckedListBox> _chatHeardFields = new Dictionary<ChatMode, CheckedListBox>();
         private readonly Dictionary<ChatMode, NumericUpDown> _chatHeardLength = new Dictionary<ChatMode, NumericUpDown>();
+        private readonly Dictionary<ChatMode, ComboBox> _chatHeardSort = new Dictionary<ChatMode, ComboBox>();
+        private readonly Dictionary<ChatMode, NumericUpDown> _chatHeardAgeOut = new Dictionary<ChatMode, NumericUpDown>();
+        private ComboBox _chatJs8LineTime;
 
         // JS8's other settings, Nexus's (2026-12-24): texts, numbers and check boxes by settings key.
         private readonly Dictionary<string, TextBox> _js8Texts = new Dictionary<string, TextBox>();
@@ -188,7 +191,8 @@ namespace WSJTX_Controller
                 "Reading is how received text is spoken: by word is usual; the text stays in the chat window to review with the arrow keys. " +
                 "Speak picks what is spoken: everything, only text with your call in it, or nothing. " +
                 "For JS8, the Show boxes choose which messages appear at all; messages to you always do. " +
-                "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order. " +
+                "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order; the list's order and how long a station stays are below them. " +
+                "For JS8, Time on each message adds the time heard or the age after each message in the lists. " +
                 "JS8 has more below: watch words, groups, CQ and reply texts, saved messages, repeats, auto-reply lists and the receive filter.",
                 font, y, tab++, 96));
             y += 104;
@@ -317,12 +321,40 @@ namespace WSJTX_Controller
                     AccessibleName = "Last message length, characters, 0 is the whole message", TabIndex = row + 3,
                 };
                 g.Controls.Add(len);
+                g.Controls.Add(new Label { Text = "Heard list order:", Location = new Point(8, top + 239), AutoSize = true, Font = font });
+                var sort = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(400, top + 236), Width = 160, Font = font,
+                    AccessibleName = "Heard list order", TabIndex = row + 4,
+                };
+                sort.Items.AddRange(ChatHeardFields.Sorts);
+                sort.SelectedItem = ChatHeardFields.Sort(m, ChatRead);
+                g.Controls.Add(sort);
+                g.Controls.Add(new Label { Text = "Remove stations not heard for, minutes, 0 keeps them:", Location = new Point(8, top + 271), AutoSize = true, Font = font });
+                var ageOut = new NumericUpDown
+                {
+                    Minimum = 0, Maximum = 1440, Value = ChatHeardFields.AgeOutMinutes(m, ChatRead), Location = new Point(400, top + 268), Width = 80, Font = font,
+                    AccessibleName = "Remove stations not heard for, minutes, 0 keeps them", TabIndex = row + 5,
+                };
+                g.Controls.Add(ageOut);
                 _chatHeardFields[m] = list;
                 _chatHeardLength[m] = len;
+                _chatHeardSort[m] = sort;
+                _chatHeardAgeOut[m] = ageOut;
             }
             HeardFields(jtty, ChatModes.Jtty, 2);
             HeardFields(js8, ChatModes.Js8, 5);
-            Js8Settings(js8, font, 400, 20);
+            // The time after each line of the All activity, Watch, CQ and Conversation lists.
+            js8.Controls.Add(new Label { Text = "Time on each message:", Location = new Point(8, 463), AutoSize = true, Font = font });
+            _chatJs8LineTime = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(400, 460), Width = 160, Font = font,
+                AccessibleName = "Time on each message", TabIndex = 11,
+            };
+            _chatJs8LineTime.Items.AddRange(Js8.LineTimes);
+            _chatJs8LineTime.SelectedItem = Js8.LineTime(ChatRead);
+            js8.Controls.Add(_chatJs8LineTime);
+            Js8Settings(js8, font, 500, 20);
 
             var cw = Group(ChatModes.Cw);
             _chatCwKeyer = Combo(cw, "Keyer:", "CW keyer", ChatModes.CwKeyers, ChatModes.CwKeyerKey, 0, 0);
@@ -400,6 +432,12 @@ namespace WSJTX_Controller
             }
             foreach (var kv in _chatHeardLength)
                 ctrl.SettingsIni.Write(ChatHeardFields.LengthKey(kv.Key), ((int)kv.Value.Value).ToString());
+            foreach (var kv in _chatHeardSort)
+                ctrl.SettingsIni.Write(ChatHeardFields.SortKey(kv.Key), kv.Value.SelectedItem as string ?? ChatHeardFields.Sorts[0]);
+            foreach (var kv in _chatHeardAgeOut)
+                ctrl.SettingsIni.Write(ChatHeardFields.AgeOutKey(kv.Key), ((int)kv.Value.Value).ToString());
+            if (_chatJs8LineTime != null)
+                ctrl.SettingsIni.Write(Js8.LineTimeKey, _chatJs8LineTime.SelectedItem as string ?? Js8.LineTimes[0]);
             foreach (var kv in _js8Texts) ctrl.SettingsIni.Write(kv.Key, kv.Value.Text.Trim());
             foreach (var kv in _js8Lines) ctrl.SettingsIni.Write(kv.Key, Js8.WordsFromLines(kv.Value.Text));
             foreach (var kv in _js8Numbers) ctrl.SettingsIni.Write(kv.Key, ((int)kv.Value.Value).ToString());

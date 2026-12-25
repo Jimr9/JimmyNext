@@ -13,7 +13,17 @@ namespace WSJTX_Controller
         internal Js8Line(string call, string text, DateTime atUtc) { Call = call ?? ""; Text = text ?? ""; AtUtc = atUtc; }
         // Shown with "Space callsigns and grids" (Options > General); Call and Text stay compact.
         internal static bool Spaced = true;
-        public override string ToString() => WsjtxClient.SpaceCallsAndGrids(Text, Spaced);
+        // "Time on each message" (Options > Chat Modes, JS8): Off, Time heard or Age, after the text.
+        internal static string TimeShown = Js8.LineTimes[0];
+        // The text the list box was last given, so a list can refresh the age when it changes.
+        internal string Drawn;
+        public override string ToString()
+        {
+            string t = WsjtxClient.SpaceCallsAndGrids(Text, Spaced);
+            if (TimeShown == Js8.LineTimes[1]) return t + ", " + WsprHeardList.Clock(AtUtc);
+            if (TimeShown == Js8.LineTimes[2]) return t + ", " + ChatHeardFields.Age(DateTime.UtcNow, AtUtc);
+            return t;
+        }
     }
 
     // JS8 the Nexus way, made easy to reach (2026-12-24, Jerry's ideas and Jim's "have what Nexus
@@ -53,6 +63,10 @@ namespace WSJTX_Controller
         }
 
         internal static string Text(Func<string, string> read, string key, string fallback) => read?.Invoke(key) ?? fallback;
+
+        internal const string LineTimeKey = "chatJs8LineTime";
+        internal static readonly string[] LineTimes = { "Off", "Time heard", "Age" };
+        internal static string LineTime(Func<string, string> read) => ChatModes.Pick(read, LineTimeKey, LineTimes, 0);
 
         // Calls, groups or words separated by spaces or commas, upper-cased, no repeats.
         internal static List<string> Words(string text) =>

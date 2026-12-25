@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -23543,7 +23543,26 @@ static class JimmyTests
             var saved = new Dictionary<string, string> { ["chatHeardFields.js8"] = "msg:1,report:1,grid:0", ["chatHeardMsgLen.js8"] = "6" };
             CheckStr("JS8 Heard row in the operator's order, grid off, message cut to 6 characters",
                 ChatHeardFields.Row(ChatModes.Js8, js8Row, "KC7FAT HEY GLEN", k => saved.TryGetValue(k, out var v) ? v : null, DateTime.UtcNow), "KD0RQU, KC7FAT, -7, hearing you");
-            CheckStr("Heard fields saved in order", ChatHeardFields.Save(ChatHeardFields.Load(ChatModes.Jtty, k => null)), "report:1,grid:1,freq:0,band:0,time:0,msg:1");
+            CheckStr("Heard fields saved in order", ChatHeardFields.Save(ChatHeardFields.Load(ChatModes.Jtty, k => null)), "report:1,grid:1,freq:0,band:0,age:0,time:0,distance:0,bearing:0,msg:1");
+            // Age, order, age-out, blocked and relay (2026-12-25, Nexus's columns, sort and aging).
+            var now = new DateTime(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc);
+            CheckStr("Age in minutes", ChatHeardFields.Age(now, now.AddMinutes(-5)), "5 min ago");
+            CheckStr("Age in hours and minutes", ChatHeardFields.Age(now, now.AddMinutes(-130)), "2 h 10 min ago");
+            long Ms(int minAgo) => new DateTimeOffset(now.AddMinutes(-minAgo)).ToUnixTimeMilliseconds();
+            var three = System.Text.Json.JsonDocument.Parse(
+                $"[{{\"call\":\"K1AAA\",\"snr\":-20,\"atMs\":{Ms(1)}}},{{\"call\":\"K2BBB\",\"snr\":5,\"atMs\":{Ms(30)}}},{{\"call\":\"K3CCC\",\"snr\":-3,\"atMs\":{Ms(40)}}}]").RootElement;
+            var only = new Dictionary<string, string> { ["chatHeardFields.js8"] = "report:1,age:0,grid:0,ack:0,cq:0,blocked:0,relay:0,msg:0", ["chatHeardSort.js8"] = "Strongest first", ["chatHeardAgeOut.js8"] = "20" };
+            var ctx = new ChatHeardFields.Context();
+            ctx.Keep.Add("K3CCC");
+            CheckStr("Heard list strongest first, older than 20 minutes gone, an unread message keeps one",
+                string.Join(" | ", ChatHeardFields.Rows(ChatModes.Js8, three.EnumerateArray(), c => null, k => only.TryGetValue(k, out var v) ? v : null, now, ctx)),
+                "K3CCC, -3 | K1AAA, -20");
+            var marks = new ChatHeardFields.Context { Blocked = new List<string> { "K2BBB" } };
+            marks.Relayed["K1AAA"] = ("W9RLY", Ms(0));
+            var none = new Dictionary<string, string> { ["chatHeardFields.js8"] = "report:0,age:0,grid:0,ack:0,cq:0,blocked:1,relay:1,msg:0" };
+            CheckStr("Blocked and heard-through-a-relay marks",
+                string.Join(" | ", ChatHeardFields.Rows(ChatModes.Js8, three.EnumerateArray(), c => null, k => none.TryGetValue(k, out var v) ? v : null, now, marks)),
+                "K1AAA, via W9RLY | K2BBB, blocked | K3CCC");
             CheckStr("JTTY sender after CQ", ChatModes.JttySender("CQ K1ABC FN42"), "K1ABC");
             CheckStr("JTTY sender of <to> <from>", ChatModes.JttySender("W9XYZ K1ABC hello"), "K1ABC");
             Check("JTTY text naming no sender gives none", ChatModes.JttySender("hello there") == null, true);

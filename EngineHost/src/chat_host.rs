@@ -425,7 +425,7 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                 "pending": s.pending_reply.as_ref().map(|p| serde_json::json!({
                     "to": p.to, "display": p.display, "firesAtMs": p.fires_at_ms })),
                 "inbox": s.inbox.iter().map(|e| serde_json::json!({
-                    "id": e.id, "from": e.from, "to": e.to, "text": e.text,
+                    "id": e.id, "from": e.from, "to": e.to, "text": e.text, "path": e.path,
                     "state": format!("{:?}", e.state), "atMs": e.at_ms })).collect::<Vec<_>>(),
                 "lastError": s.last_error,
             }));

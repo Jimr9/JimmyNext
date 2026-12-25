@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
@@ -299,27 +299,47 @@ namespace WSJTX_Controller
                         }
                         if (ChatModes.LastCall(text, myCall) is string lc) ChatLastCall = lc;
                     }
-                // The Heard list, built after this poll's messages so each row has its newest one:
-                // the call, then the fields chosen on Options > Chat Modes.
-                var heard = new List<string>();
-                var nowUtc = DateTime.UtcNow;
-                if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
-                    foreach (var h in hl.EnumerateArray())
-                    {
-                        string call = h.TryGetProperty("call", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
-                        string row = ChatHeardFields.Row(m, h, LastMessageOf(m, call), ReadSetting, nowUtc);
-                        if (row != null) heard.Add(SpaceCallsAndGrids(row, ctrl?.spaceCallsignsAndGrids ?? true));
-                    }
-                ChatHeard = heard;
-                Js8Line.Spaced = ctrl?.spaceCallsignsAndGrids ?? true;
                 bool js8StateChanged = m == ChatModes.Js8 && r.TryGetProperty("js8", out var j8) && j8.ValueKind == JsonValueKind.Object
                     && Js8State(j8, r.TryGetProperty("heard", out var hl2) ? hl2 : default);
+                // The Heard list, built after this poll's messages and inbox so each row has its newest:
+                // the call, then the fields chosen on Options > Chat Modes, aged and sorted as chosen there.
+                var nowUtc = DateTime.UtcNow;
+                var heard = new List<string>();
+                if (r.TryGetProperty("heard", out var hl) && hl.ValueKind == JsonValueKind.Array)
+                    foreach (var row in ChatHeardFields.Rows(m, hl.EnumerateArray(), call => LastMessageOf(m, call), ReadSetting, nowUtc, HeardContext(m)))
+                        heard.Add(SpaceCallsAndGrids(row, ctrl?.spaceCallsignsAndGrids ?? true));
+                ChatHeard = heard;
+                Js8Line.Spaced = ctrl?.spaceCallsignsAndGrids ?? true;
+                Js8Line.TimeShown = Js8.LineTime(ReadSetting);
                 if (js8Changed) _chatWindow?.RefreshJs8Lists();
                 // The window keeps the last 20,000 characters.
                 if (transcript.Length > 24000) transcript.Remove(0, transcript.Length - 20000);
                 if (added) _chatWindow?.RefreshTranscript();
                 if (added || js8Changed || js8StateChanged || errChanged || wasSending != ChatSending || heard.Count > 0) _chatWindow?.RefreshStatus();
             }
+        }
+
+        // What a Heard row can know beyond the station: our grid, and for JS8 the block list, the
+        // stations named by relayed messages to us (Nexus's mark) and those with an unread message.
+        private ChatHeardFields.Context HeardContext(ChatMode m)
+        {
+            var ctx = new ChatHeardFields.Context { MyGrid = myGrid };
+            if (m != ChatModes.Js8) return ctx;
+            ctx.Blocked = Js8.Words(ReadSetting(Js8.BlockKey));
+            foreach (var e in Js8Inbox)
+            {
+                if (e.State != "Unread" && e.State != "Read") continue;
+                if (e.State == "Unread" && !string.IsNullOrEmpty(e.From)) ctx.Keep.Add(e.From.Trim().ToUpperInvariant());
+                if (e.Path == null || e.Path.Count < 2) continue;
+                long at = new DateTimeOffset(DateTime.SpecifyKind(e.AtUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds();
+                foreach (var c in System.Linq.Enumerable.Skip(e.Path, 1))
+                {
+                    string b = ChatHeardFields.BaseCall(c);
+                    if (b.Length == 0) continue;
+                    if (!ctx.Relayed.TryGetValue(b, out var was) || was.AtMs < at) ctx.Relayed[b] = (e.Path[0].Trim().ToUpperInvariant(), at);
+                }
+            }
+            return ctx;
         }
 
         // Received text as it arrives (RTTY, PSK31, JTTY, CW), by the Speak choice.
