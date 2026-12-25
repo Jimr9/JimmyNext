@@ -2348,7 +2348,7 @@ namespace WSJTX_Controller
                 // own comment and this method's startup-restore block below for where these get
                 // applied on the NEXT connection.
                 // Never a WSPR dial or tier: the next start comes back on the FT mode, not beaconing.
-                if (!InWspr && !InChat)
+                if (!InWspr && !InChat && FtDialMaySave(newDialFrequency, bandIdx))
                 {
                     ctrl.Radio.LastDialFrequencyHz = newDialFrequency;
                     if (!string.IsNullOrEmpty(this.mode)) ctrl.Radio.LastTier = this.mode;

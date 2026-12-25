@@ -176,10 +176,11 @@ namespace WSJTX_Controller
             {
                 StopChatPoll();
                 CloseChatWindowQuietly();
-                if (_chatReturnPending && newMode == _chatReturnMode && bandIdx is int b
+                bool retune = _chatReturnPending && newMode == _chatReturnMode && bandIdx is int b
                     && b == _chatReturnBandIdx && _chatReturnDialHz > 0
-                    && bandToFreq(b) is int homeKHz && (ulong)homeKHz * 1000UL != _chatReturnDialHz)
-                    RetuneBand(b, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband(b));
+                    && bandToFreq(b) is int homeKHz && (ulong)homeKHz * 1000UL != _chatReturnDialHz;
+                if (retune) RetuneBand((int)bandIdx, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband((int)bandIdx));
+                if (newMode != WsprMode) HoldFtDialForReturn(retune ? _chatReturnDialHz : 0);
                 _chatReturnPending = false;
             }
         }
@@ -539,5 +540,38 @@ namespace WSJTX_Controller
         }
 
         internal bool ChatSelectBand(int idx) => SelectBand(idx);
+
+        // Back on an FT mode from a chat mode or WSPR (Jim, 2026-12-24): for a moment the engine is on
+        // the FT mode while the radio is still on the chat or WSPR dial, and that dial was saved as the
+        // last FT dial -- closing in JS8 made the next start's FT2 sit on JS8's 7.078. The dial going
+        // back to is saved now, and the radio's readings are not until it is there (or the band changes).
+        private ulong _ftDialHoldHz;
+        private int? _ftDialHoldBand;
+        private void HoldFtDialForReturn(ulong returnHz)
+        {
+            if (!(bandIdx is int b)) return;
+            ulong hz = returnHz > 0 ? returnHz : bandToFreq(b) is int kHz ? (ulong)kHz * 1000UL : 0;
+            if (hz == 0) return;
+            _ftDialHoldHz = hz;
+            _ftDialHoldBand = b;
+            if (ctrl?.Radio != null)
+            {
+                ctrl.Radio.LastBandIdx = b;
+                ctrl.Radio.LastDialFrequencyHz = hz;
+            }
+        }
+
+        // The status tick's question: may this dial be saved as the last FT dial?
+        internal bool FtDialMaySave(ulong dialHz, int? band)
+        {
+            if (_ftDialHoldHz == 0) return true;
+            if (band != _ftDialHoldBand || (dialHz > _ftDialHoldHz ? dialHz - _ftDialHoldHz : _ftDialHoldHz - dialHz) < 50)
+            {
+                _ftDialHoldHz = 0;
+                _ftDialHoldBand = null;
+                return true;
+            }
+            return false;
+        }
     }
 }
