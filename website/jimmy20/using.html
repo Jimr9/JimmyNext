@@ -93,6 +93,61 @@
 
   <h2>DX Spot Watch</h2>
   <p>Press <kbd>Ctrl</kbd>+<kbd>4</kbd> to open a small, personal watch list of specific callsigns. For each one, Jimmy Next shows when and where it was last heard on the air in near real time — even stations you haven't decoded yourself — pulled from PSK Reporter's live spot feed. It's ideal for tracking a specific chase target: a DXpedition, a special-event station, or a POTA/SOTA activator you're waiting for. Spot Watch is intentionally separate from Wanted Calls — adding a callsign here doesn't change queue priority, it's purely "is this station even active right now, and where."</p>
+  <h2 id="other-protocols">Other protocols (experimental)</h2>
+  <p>Besides FT8, FT4 and FT2, Jimmy Next can work RTTY, PSK31, JTTY, JS8, CW and WSPR, through the Nexus engine. These are new and experimental: they work, but expect rough edges, and please send a support report when something seems wrong.</p>
+
+  <h3>Getting there and back</h3>
+  <ul>
+    <li><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> opens the protocol menu. Arrow to a protocol and press <kbd>Enter</kbd>. Jimmy Next moves the radio to that protocol's band, frequency and mode.</li>
+    <li>Each protocol opens its own window, which takes the main window's place, with its own taskbar button. The title says the mode, such as "Jimmy Next - JS8". Alt+Tab and restoring from the taskbar come back to it.</li>
+    <li>The Close button, <kbd>Alt</kbd>+<kbd>F4</kbd> or <kbd>Alt</kbd>+<kbd>M</kbd> takes you back to FT, on your FT frequency for that band.</li>
+  </ul>
+
+  <h3>The same keys as the main window</h3>
+  <ul>
+    <li>The Status box at the top is the status line while the window is open: the mode, band and frequency, sending or receiving, and any problem with the radio or engine. <kbd>Ctrl</kbd>+<kbd>S</kbd> goes to it, and messages are spoken there, as in the main window.</li>
+    <li>Your own hotkeys work here: Halt (<kbd>Alt</kbd>+<kbd>H</kbd>), Tune (<kbd>Alt</kbd>+<kbd>T</kbd>), antenna tuner, power and SWR (<kbd>Alt</kbd>+<kbd>Q</kbd>), the clock (<kbd>Alt</kbd>+<kbd>Y</kbd>), audio level (<kbd>F11</kbd> and <kbd>F12</kbd>), band up and down, Options (<kbd>Alt</kbd>+<kbd>O</kbd>), help (<kbd>Alt</kbd>+<kbd>K</kbd>) and Prompts (<kbd>Alt</kbd>+<kbd>P</kbd>).</li>
+    <li>Keys that do the same job use the same key: <kbd>Alt</kbd>+<kbd>J</kbd> is where you type, <kbd>Alt</kbd>+<kbd>E</kbd> sends, <kbd>Alt</kbd>+<kbd>L</kbd> or <kbd>Escape</kbd> stops sending, <kbd>Alt</kbd>+<kbd>C</kbd> calls CQ, <kbd>Alt</kbd>+<kbd>D</kbd> clears, <kbd>Alt</kbd>+<kbd>V</kbd> is the frequency, <kbd>Alt</kbd>+<kbd>W</kbd> the audio tone. Lists go by position: <kbd>Ctrl</kbd>+<kbd>1</kbd> is the first, <kbd>Ctrl</kbd>+<kbd>2</kbd> the second, and so on.</li>
+    <li>In any list, <kbd>Ctrl</kbd>+<kbd>C</kbd> copies the call on that line, your Look up station key looks it up, and <kbd>Enter</kbd> puts the call at the start of your message.</li>
+    <li>Every window key can be changed in Options, Hotkeys, where each window has its own group. Each band of each protocol can have its own hotkey too (Options, Chat Frequencies and Options, WSPR). A band key works only in that protocol's window, so the same keys, such as <kbd>Alt</kbd>+<kbd>1</kbd>, can be used in FT and in each protocol.</li>
+    <li>The Frequency box (<kbd>Alt</kbd>+<kbd>V</kbd>) shows where the radio is. Type a frequency in MHz and press <kbd>Enter</kbd> to go there, or step it with the arrow keys.</li>
+  </ul>
+
+  <h3>RTTY, PSK31, JTTY and CW</h3>
+  <p>These are live keyboard modes: text arrives as it is sent, and you type your side. Received (<kbd>Ctrl</kbd>+<kbd>1</kbd>) holds everything heard and what you sent; read it back with the arrow keys. Speak what chooses Everything, only text with your call, or Nothing, and Reading chooses word, character, line or sentence. JTTY also has a Heard list of the stations on the band.</p>
+  <ul>
+    <li>RTTY: if you hear RTTY but get nonsense, turn on Reverse in Options, Chat Modes.</li>
+    <li>PSK31: narrow and slow. Set the Audio tone to the station you want, then press <kbd>Enter</kbd>.</li>
+    <li>CW: type plain text and press <kbd>Enter</kbd>, and it is sent in Morse, through the radio's keyer or a sound card tone. The AI decoder copies weak signals best.</li>
+  </ul>
+
+  <h3>JS8</h3>
+  <p>JS8 is a keyboard chat mode with whole messages, sent to one station, a group or everyone. Jimmy Next does it the Nexus way, laid out in lists:</p>
+  <ul>
+    <li>Watch (<kbd>Ctrl</kbd>+<kbd>1</kbd>): messages with your call, a group you joined, or one of your watch words. These are always spoken.</li>
+    <li>All activity (<kbd>Ctrl</kbd>+<kbd>2</kbd>): every message heard, newest first.</li>
+    <li>CQ (<kbd>Ctrl</kbd>+<kbd>3</kbd>): stations calling CQ.</li>
+    <li>Heard (<kbd>Ctrl</kbd>+<kbd>4</kbd>): the stations, each row saying what you choose in Options, Chat Modes, in the order you choose: signal report, age, grid, distance, bearing, calling CQ, hearing you, the last message and more. You also choose how the list is sorted and how long a station stays.</li>
+    <li>Conversation (<kbd>Ctrl</kbd>+<kbd>5</kbd>): what you sent, and what came back.</li>
+  </ul>
+  <p>Start a message with who it is for: <code>W1ABC HELLO JIM</code> for one station, or <code>@ALLCALL CQ CQ</code> for everyone. On a station in any list, the Applications key, <kbd>Shift</kbd>+<kbd>F10</kbd> or a right-click opens its menu: Log contact, Insert macro, Send macro, Edit macros, then the JS8 commands such as SNR?, GRID? and HEARING?. A command goes in your message with the call, so you can hear it before <kbd>Enter</kbd> sends it.</p>
+  <p>Options, Chat Modes, with JS8 picked, has the speed, which messages show, your watch words and groups (one per line), the allow, deny and block lists, the heartbeat and CQ repeat, the idle watchdog, and the time shown on each message. The watch, group and other lists can also be edited from the message box's menu.</p>
+
+  <h3>Macros</h3>
+  <p>Each chat mode has eight ready-made messages, with your call, their call and the report filled in for you.</p>
+  <ul>
+    <li><kbd>Shift</kbd>+<kbd>F1</kbd> to <kbd>Shift</kbd>+<kbd>F8</kbd> put that macro in your message for the station you are on, so you hear it before <kbd>Enter</kbd> sends it.</li>
+    <li>On a station's menu, or the message box's menu, Insert macro puts one in your message, and Send macro sends it at once. Each line reads the name and the filled-in text; a part not known yet is said in words, such as "their call".</li>
+    <li>RTTY, PSK31 and JTTY have an Everyday set and a Contest set; pick one in the Macro set box.</li>
+    <li>Edit macros (in the menu, or Options, Chat Modes) changes the names and texts. The fill-in words are <code>{MYCALL}</code>, <code>{CALL}</code>, <code>{RST}</code>, <code>{MYGRID}</code> and <code>{EXCH}</code>, the contest exchange. Restore defaults brings the original texts back.</li>
+  </ul>
+
+  <h3>Logging a contact</h3>
+  <p>These modes have no fixed end to a contact, so you log it yourself. On a station, open its menu and pick Log contact, or press your Add Manual QSO key (set it in Options, Hotkeys). The Add QSO dialog opens filled in: call, date and times, band, frequency, mode, report sent, grids, and state, country and name from your lookup. You start on RST rcvd. <kbd>Enter</kbd> logs it, and it goes to your logbook and uploads exactly as an FT8 contact does.</p>
+
+  <h3>WSPR</h3>
+  <p>WSPR is beacons only: there is nothing to type. The WSPR window lists the stations you hear (<kbd>Ctrl</kbd>+<kbd>1</kbd>), with distance and signal report, and who heard your beacon (<kbd>Ctrl</kbd>+<kbd>2</kbd>), from WSPRnet. Check Transmit beacon (<kbd>Alt</kbd>+<kbd>E</kbd>) to send your beacon now and then. Options, WSPR sets how often it sends and the power you report.</p>
+
 </main>
 
 <footer class="site-footer">
