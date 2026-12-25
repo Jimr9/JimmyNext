@@ -4229,8 +4229,15 @@ namespace WSJTX_Controller
         }
 
         private bool _inResize;
+        private bool _wasMinimized;
         private void Controller_Resize(object sender, EventArgs e)
         {
+            // Back from minimized with a chat or WSPR window open: that window, not the main one,
+            // gets the focus again (Jim, 2026-12-24). Only on restore, never at any other time.
+            bool minimized = WindowState == FormWindowState.Minimized;
+            if (_wasMinimized && !minimized && formLoaded && wsjtxClient?.OpenProtocolWindow is Form pw)
+                BeginInvoke((Action)(() => { if (!pw.IsDisposed && pw.Visible) pw.Activate(); }));
+            _wasMinimized = minimized;
             if (!formLoaded || _inResize) return;
             _inResize = true;
             try { ApplyAdvancedLayout(); } finally { _inResize = false; }

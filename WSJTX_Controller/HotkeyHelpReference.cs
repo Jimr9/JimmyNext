@@ -177,6 +177,7 @@ namespace WSJTX_Controller
             {
                 "Escape key: Stop sending, a tune and the antenna tuner.",
                 "Applications key or Shift+F10 on a call in a JS8 list: the JS8 commands, such as SNR? or GRID?, to put in the message box.",
+                "Applications key or Shift+F10 in the JS8 message box: Edit watch words, or Edit groups, one per line.",
                 "Band hotkeys you set on Options, Chat Frequencies: go straight to that band, for the protocol showing.",
                 "Ctrl+C on a list line copies its call; your Look up station key looks it up.",
             }),

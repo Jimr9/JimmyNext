@@ -146,6 +146,7 @@ namespace WSJTX_Controller
             _composeLabel = L("Type a message, Enter sends:");
             _compose = new TextBox { TabIndex = tab++, AccessibleName = "Message" };
             _compose.KeyDown += Compose_KeyDown;
+            _compose.MouseUp += Compose_MouseUp;
             Controls.Add(_compose);
 
             _send = MakeButton("Send", "Send", tab++);
@@ -524,8 +525,42 @@ namespace WSJTX_Controller
             });
         }
 
+        // JS8: the message box's own menu edits the watch words and groups (the same
+        // settings as Options > Chat Modes, JS8), saved and sent to the engine at once (Jim, 2026-12-24).
+        private void Compose_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Right && _client.CurrentChatMode == ChatModes.Js8) ShowMessageMenu(e.Location);
+        }
+
+        private void ShowMessageMenu(Point at)
+        {
+            var menu = new NativeMenu();
+            menu.Add("Edit watch words", () => EditJs8Words(Js8.WatchKey, "Watch words", "Watch words and calls, one per line:"));
+            menu.Add("Edit groups", () => EditJs8Words(Js8.GroupsKey, "Groups", "Groups you join, one per line, such as @ARES:"));
+            menu.Show(_compose, at);
+        }
+
+        private void EditJs8Words(string key, string title, string prompt)
+        {
+            var ini = _client.ctrl?.SettingsIni;
+            if (ini == null) return;
+            using (var dlg = new Js8WordListDlg(title, prompt, ini.Read(key)))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                ini.Write(key, dlg.Value);
+            }
+            _client.ApplyChatSettings();
+            _compose.Focus();
+        }
+
         private void Compose_KeyDown(object sender, KeyEventArgs e)
         {
+            if (_client.CurrentChatMode == ChatModes.Js8 && (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift)))
+            {
+                e.Handled = e.SuppressKeyPress = true;
+                ShowMessageMenu(new Point(20, _compose.Height));
+                return;
+            }
             if (e.KeyCode == Keys.Enter && !e.Shift && !e.Control && !e.Alt)
             {
                 e.SuppressKeyPress = true;
