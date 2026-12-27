@@ -16,7 +16,8 @@
 //!   LOG_COPY_NOW                  -> copy now
 //!
 //! Each answers one line: {"ok":true,"view":{...}} or {"ok":false,"why":"...","detail":"..."}.
-//! Off (the default) is off: no thread runs and nothing is written.
+//! Off (the default) is off: nothing is written. The 5-minute look still runs once the log is
+//! open, so a copy turned on another way is noticed.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};

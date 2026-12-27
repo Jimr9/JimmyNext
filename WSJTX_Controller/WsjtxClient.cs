@@ -664,7 +664,6 @@ namespace WSJTX_Controller
         internal void TestReleaseLiveLoggedQso(string key) => ReleaseFailedLiveLoggedQsoClaim(key);
         internal void TestCommitLiveLoggedQso(string key) => MarkLiveLoggedQsoCommitted(key);
         internal int TestLiveLoggedQsoKeyCount => _liveLoggedQsoKeys.Count;
-        private static uint defaultAudioOffset = 1500;
 
         public const int maxQueueLines = 8, maxQueueWidth = 19, maxLogWidth = 9;
         private Random rnd = new Random();
@@ -731,8 +730,6 @@ namespace WSJTX_Controller
         private int lastConsecTxCountDebug = 0;
         private bool lastPausedDebug = true;
         private const int maxConsecTxCount = 12;
-        private const uint tuningAudioOffset = 3200;
-        private uint prevOffset = defaultAudioOffset;
 
         public NotificationSounds Sounds;
         // Notification/accessibility architecture (see WSJTX_Controller/Notify/): the ONLY
@@ -1582,31 +1579,6 @@ namespace WSJTX_Controller
             }
 
             return false;
-        }
-
-        // The native engine re-enabled its own "Enable Tx" without Jimmy having asked -- most
-        // likely its "wait and reply" cooperation resuming a stalled QSO after the other station
-        // finally replied (see StatusMessage.TxEnableClk handling above). Mirrors EnableMode()'s
-        // resume bookkeeping for the stalled callInProg, but skips re-sending EnableTx() since
-        // the engine already enabled itself -- and publishes the AutoTxResume notification so a
-        // blind operator can tell transmission restarted automatically, not by their own action.
-        private void HandleUnsolicitedTxResume()
-        {
-            if (callInProg == null) return;      //nothing Jimmy was waiting on to resume
-
-            txTimeout = false;
-            xmitCycleCount = 0;
-            timedOutCall = null;
-            ClearCallTimeout(callInProg);
-            txEnabled = true;         //sync belief to match WSJT-X's actual state (no EnableTx() resend needed)
-            cqPaused = false;
-            UpdateMaxTxRepeat();
-            StartStatusTimer();
-            Sounds.PlaySoundEvent(ctrl.soundEnabled_TxEnabled, ctrl.soundFile_TxEnabled);
-            // "Space callsigns and grids" (2026-09-12): extended to Notifications -- see SC()'s
-            // own comment (WsjtxClient.StationWatch.cs) for scope/rationale.
-            Notify?.Publish(new AutoTxResumeEvent(SC(callInProg)));
-            DebugOutput($"{Time()} HandleUnsolicitedTxResume, callInProg:'{callInProg}' cqPaused:{cqPaused} txMode:{txMode}");
         }
 
         public void RankMethodIdxChanged(int idx)
@@ -2828,7 +2800,6 @@ namespace WSJTX_Controller
                 }
                 else
                 {
-                    //LogBeep();
                     DebugOutput($"{spacer}CheckNextXmit(4) end, callInProg:{callInProg}");
                 }
             }
@@ -3156,10 +3127,6 @@ namespace WSJTX_Controller
         // now classify via EffectiveSemantic -- Nexus's parse when the cutover is on, the
         // same WsjtxMessage.* result otherwise. Stage 5 proved every one of these facts
         // identical across the shadow corpus.
-        private bool Rogers(EnqueueDecodeMessage msg)
-        {
-            return msg.EffectiveSemantic(myCall).IsRrr;
-        }
 
         private bool RogerReport(EnqueueDecodeMessage msg)
         {
@@ -4582,13 +4549,6 @@ namespace WSJTX_Controller
             });
         }
 
-        private void LogBeep()
-        {
-            if (!debug) return;
-            Console.Beep();
-            DebugOutput($"{spacer}BEEP");
-        }
-
         // T8 fix, 2026-08-23 (CONFIRMED bug, HIGH): used to be GetCall(idx), which REMOVED the
         // call from the queue immediately, before REPLY was even attempted -- if EngineHost
         // rejected/timed out the reply, the station was permanently gone with no rollback (the
@@ -4863,18 +4823,6 @@ namespace WSJTX_Controller
             }
 
         }
-        private bool IsCorrectTimePeriod(EnqueueDecodeMessage dmsg, DateTime dtNow)
-        {
-            bool res = true;
-            bool evenCall = IsEvenCall(dmsg);
-            bool evenPeriod = txFirst;          //CQ mode can only xmit on txFirst setting
-                                                //"dtNow" will be shortly before the tx period following the decode period, at least once per cycle;
-                                                //add 2 seconds to dtNow to assure that decision to reply is based on the tx period's time
-            if (txMode == TxModes.LISTEN) evenPeriod = IsEvenPeriod((dtNow.Minute * 60) + dtNow.Second + 2);       //listen mode can xmit on either period depending on current time
-            if (!dmsg.UseStdReply) res = evenCall != evenPeriod;      //reply is in opposite time period from msg
-            DebugOutput($"{spacer}IsCorrectTimePeriod:{res} evenCall:{evenCall} evenPeriod:{evenPeriod} UseStdReply:{dmsg.UseStdReply}");
-            return res;
-        }
 
         private void UpdateDblClkTip()
         {
@@ -4999,15 +4947,6 @@ namespace WSJTX_Controller
 
             }
             return sb.ToString().Trim();
-        }
-
-        private string SpacifyMsg(string msg)
-        {
-            var sa = msg.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            if (sa.Length < 2) return "";
-
-            string pl = sa.Length >= 3 ? $", {Spacify(sa[2])}" : "";
-            return $"{Spacify(sa[0])}, {Spacify(sa[1])}{pl}";
         }
 
         // ORIGINAL behavior, restored -- also NOT preference-aware. 73 / RR73 / RRR, roger

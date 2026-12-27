@@ -307,8 +307,8 @@ namespace WSJTX_Controller
                            "Check that the radio is on and the CAT connection is available.",
             },
 
-            // Added 2026-09-04: replaces the bare ShowMessage("WSJT-X resumed calling {call}
-            // automatically") in WsjtxClient.HandleUnsolicitedTxResume. Important (audible cue /
+            // Added 2026-09-04 for WSJT-X resuming a call by itself. Nexus never does, so nothing
+            // raises it now (2026-12-27); kept so saved settings and Options stay. Important (audible cue /
             // off-focus alert) because a blind operator needs to know transmission restarted on
             // its own; spoken immediately, whether or not other routine speech is pending, but
             // NOT Critical -- it is not a safety fault. Only ever fires with a QSO in progress.

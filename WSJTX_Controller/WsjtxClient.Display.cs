@@ -448,27 +448,6 @@ namespace WSJTX_Controller
         internal static string ParkRowTextOf(string reference) =>
             string.IsNullOrWhiteSpace(reference) ? "" : $", park {reference.Trim().ToUpperInvariant()}";
 
-        private void UpdateListIfChanged(ListBox lb, List<string> newItems)
-        {
-            bool changed = lb.Items.Count != newItems.Count;
-            if (!changed)
-            {
-                for (int i = 0; i < newItems.Count; i++)
-                {
-                    if ((string)lb.Items[i] != newItems[i]) { changed = true; break; }
-                }
-            }
-            if (!changed) return;
-
-            lb.BeginUpdate();
-            try
-            {
-                lb.Items.Clear();
-                lb.Items.AddRange(newItems.ToArray());
-            }
-            finally { lb.EndUpdate(); }
-        }
-
         // Raw Decodes tags, by wording-file key (Wording, 2026-09-30) -- the same entry as the
         // main list's tag wherever both show one ("New DXCC on band"; was "New DXCC band" here).
         private static readonly Dictionary<CallCategory, string> RawTagLabels =
@@ -693,24 +672,6 @@ namespace WSJTX_Controller
         }
 
         // ===== Advanced list index helpers =====
-
-        private string GetFilteredCall(bool evenSide, int listIdx, out int queueIdx)
-        {
-            queueIdx = -1;
-            var arr = callQueue.ToArray();
-            int count = 0;
-            for (int i = 0; i < arr.Length; i++)
-            {
-                EnqueueDecodeMessage d;
-                if (!callDict.TryGetValue(arr[i], out d)) continue;
-                if (IsEvenCall(d) == evenSide)
-                {
-                    if (count == listIdx) { queueIdx = i; return arr[i]; }
-                    count++;
-                }
-            }
-            return null;
-        }
 
         // Return call sign from the retained TX1 display snapshot at the given list index.
         // The call may or may not still be in the live callQueue (snapshot persists across removes).
@@ -1014,12 +975,7 @@ namespace WSJTX_Controller
         // True when a composed status / speech string carries at least one letter or digit --
         // i.e. real words, not just separators or sentence punctuation left behind when every
         // configurable routine clause on a render is turned off.
-        internal static bool HasSpeakableContent(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return false;
-            foreach (char c in s) if (char.IsLetterOrDigit(c)) return true;
-            return false;
-        }
+        internal static bool HasSpeakableContent(string s) => SpeechCoordinator.HasSpeakableContent(s);
 
         // Split the composed visible status line into ordered SpeechCoordinator fragments: the
         // "_base" skeleton (global routine timing/condition) plus one fragment per configurable

@@ -8442,18 +8442,6 @@ namespace WSJTX_Controller
             UpdateVisibility();
         }
 
-        private static System.Windows.Forms.GroupBox MakeGroupBox(string text, int x, int y, int w, int h, System.Drawing.Font font)
-        {
-            return new System.Windows.Forms.GroupBox
-            {
-                Text     = text,
-                Location = new System.Drawing.Point(x, y),
-                Size     = new System.Drawing.Size(w, h),
-                TabStop  = false,
-                Font     = font,
-            };
-        }
-
         private static System.Windows.Forms.Label MakeLabel(string text, int x, int y, System.Drawing.Font font)
         {
             return new System.Windows.Forms.Label
@@ -9009,8 +8997,6 @@ namespace WSJTX_Controller
             _appearanceRowSpacingCombo.SelectedIndex = 0;
             _appearanceLoggedPercentNumeric.Value = 0;
         }
-
-        private static bool ColorsEqual(Color a, Color b) => a.ToArgb() == b.ToArgb();
 
         private WsjtxClient.CallCategory SelectedAlertCategory()
         {

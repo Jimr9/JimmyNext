@@ -73,19 +73,6 @@ namespace WSJTX_Controller
             DebugOutput($"(update)   {CurrentStatus()}");
         }
 
-        private string DatagramString(byte[] datagram)
-        {
-            var sb = new StringBuilder();
-            string delim = "";
-            for (int i = 0; i < datagram.Length; i++)
-            {
-                sb.Append(delim);
-                sb.Append(datagram[i].ToString("X2"));
-                delim = " ";
-            }
-            return sb.ToString();
-        }
-
         // Independent audit finding 10, 2026-08-23 (CLEANUP / OPERATIONAL BUG, MEDIUM/LOW
         // PRIORITY): diagnostic logs had no retention or size bound at all -- one date-named
         // file per day, AutoFlush, no rollover, no age cap. Real evidence: a single day's log

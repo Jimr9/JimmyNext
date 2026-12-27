@@ -2838,10 +2838,5 @@ namespace WSJTX_Controller
             DateTime dt;
             return DateTime.TryParse(iso, out dt) ? dt.ToLocalTime().ToString("g") : "never";
         }
-
-        private static int SrcCount(Dictionary<string, int> d, string k)
-        {
-            int v; return d.TryGetValue(k, out v) ? v : 0;
-        }
     }
 }

@@ -714,8 +714,6 @@ namespace WSJTX_Controller
         // Whole-folder copy (2.0.80)
         // -----------------------------------------------------------------------
 
-        private const long MaxFolderFileBytes = 25L * 1024 * 1024;
-
         // Downloadable lookup data (re-downloadable, large, and other stations' details): listed only.
         private static readonly string[] LookupFolders = { "Data/FccUls", "Data/LoTW", "Data/ClubLog", "Data/QRZ", "Data/HamQTH", "Data/Temp" };
 

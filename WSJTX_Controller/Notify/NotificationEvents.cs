@@ -271,9 +271,9 @@ namespace WSJTX_Controller
         };
     }
 
-    // Jimmy's transmit was resumed automatically for a stalled QSO (the native engine's own
-    // wait-and-reply cooperation, seen via StatusMessage.TxEnableClk). Published from
-    // WsjtxClient.HandleUnsolicitedTxResume. Callsign is the station Jimmy is now back to
+    // Jimmy's transmit was resumed automatically for a stalled QSO (WSJT-X's own wait-and-reply
+    // cooperation). Nexus never does this, so nothing publishes it now (2026-12-27); the type is
+    // kept so saved notification settings and Options stay. Callsign is the station Jimmy is now back to
     // working. DedupKey = Callsign so two different stalled QSOs resuming don't dedup each
     // other, but a rapid double-fire for the same one does.
     public sealed class AutoTxResumeEvent : INotificationEvent
@@ -954,13 +954,5 @@ namespace WSJTX_Controller
             ["Connection"] = ConnectionPhrase,
             ["Detail"] = Detail,
         };
-    }
-
-    // Shared empty-token-dictionary singleton for events with nothing to substitute --
-    // avoids allocating a fresh empty Dictionary on every ToTokens() call for these.
-    internal static class EmptyTokens
-    {
-        public static readonly IReadOnlyDictionary<string, string> Instance =
-            new Dictionary<string, string>();
     }
 }

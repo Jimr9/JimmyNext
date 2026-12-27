@@ -5,10 +5,10 @@ using System.Text.Json;
 
 namespace WSJTX_Controller
 {
-    // JS8 in the chat window (2026-12-24): its own lists in place of the received text (All
-    // activity, Watch, CQ, Conversation; Heard as before), the switches, a reply waiting for the
-    // operator's yes, the inbox, and its sounds. Newest lines first; the window keeps the
-    // operator's place when lines arrive.
+    // JS8 in the chat window (2026-12-24): its own lists in place of the received text (Watch,
+    // Activity and Conversation; Activity has CQs too, each line with the station's details), the
+    // switches, a reply waiting for the operator's yes, the inbox, and its sounds. Newest lines
+    // first; the window keeps the operator's place when lines arrive.
     public partial class WsjtxClient
     {
         internal const int Js8ActivityMax = 500, Js8WatchMax = 200, Js8ConversationMax = 300;

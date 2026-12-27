@@ -4493,36 +4493,6 @@ namespace WSJTX_Controller
         internal const string TqslNoLocation = "(none)";
         internal const string TqslLocationMissing = "(not found)";
 
-        private void BackfillMissingDxccWhenReady()
-        {
-            if (!NexusLogbook.Active) return;
-            System.Threading.Tasks.Task.Run(() =>
-            {
-                try
-                {
-                    for (int i = 0; i < 60 && NexusLogbook.Client.StatusJson() == null; i++)
-                        System.Threading.Thread.Sleep(1000);
-                    var nexus = new NexusLogbookService();
-                    int n = nexus.BackfillMissingEntities();
-                    if (n > 0) nexus.SetMeta("dxcc_backfill_last_fixed", $"{DateTime.UtcNow:o} ({n} rows)");
-                    int s = nexus.BackfillMissingStates(call => lookupManager?.Build(call)?.State);
-                    if (s > 0) nexus.SetMeta("state_backfill_last_fixed", $"{DateTime.UtcNow:o} ({s} rows)");
-                    // Our own state as LoTW takes it, on contacts logged before it was (2026-10-31).
-                    var own = nexus.RepairOwnStates();
-                    if (own.Fixed > 0)
-                    {
-                        nexus.SetMeta("own_state_repair_last_fixed", $"{DateTime.UtcNow:o} ({own.Fixed} rows: {string.Join(", ", own.Was)})");
-                        string said = $"Your own state was corrected to its two-letter code on {NotificationTemplateEngine.Pluralize(own.Fixed, "contact")} " +
-                            $"(was {string.Join(" or ", own.Was)}), so LoTW can take them.";
-                        SafeBeginInvoke(() => wsjtxClient?.Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "Logbook", said)));
-                    }
-                    if (n > 0 || s > 0 || own.Fixed > 0)
-                        SafeBeginInvoke(() => { RefreshStillNeedCache(); RefreshLogbookWindowIfOpen(); });
-                }
-                catch { /* best-effort repair -- must never affect operation */ }
-            });
-        }
-
         // Rebuilds WsjtxClient's live-tag cache from every Rule Definition currently checked
         // in activeAwardRuleIds -- the ONE engine behind every live award tag now (WAS/DXCC/WAZ
         // included; see Controller's activeAwardRuleIds migration and AwardTagger.DeriveCategory,
@@ -6851,20 +6821,6 @@ namespace WSJTX_Controller
             e.Handled = true;
         }
 
-        private void msgTextBox_MouseUp(object sender, MouseEventArgs e)
-        {
-            if (!formLoaded || Control.ModifierKeys != Keys.Control) return;
-
-            if (e.Button == MouseButtons.Left)
-            {
-                //available for ctrl/left-click action
-            }
-            else
-            {
-                //available for ctrl/right-click action
-            }
-        }
-
         private void callCqDxCheckBox_CheckedChanged(object sender, EventArgs e)
         {
             ignoreNonDxCheckBox.Enabled = callCqDxCheckBox.Checked;
@@ -7636,27 +7592,11 @@ namespace WSJTX_Controller
             WsjtxClient.CallCategory.DEFAULT,
         };
 
-        // Serialize wantedCalls to a comma-separated list of callsigns.
-        private static string FormatWantedCalls(HashSet<string> calls)
-        {
-            if (calls == null || calls.Count == 0) return string.Empty;
-            var sorted = new List<string>(calls);
-            sorted.Sort(StringComparer.OrdinalIgnoreCase);
-            return string.Join(",", sorted);
-        }
-
-        // Parse a wantedCalls INI string into a HashSet (uppercase, trimmed, no duplicates).
-        private static HashSet<string> ParseWantedCalls(string s)
-        {
-            var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrWhiteSpace(s)) return result;
-            foreach (var tok in s.Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
-            {
-                string call = tok.Trim().ToUpperInvariant();
-                if (!string.IsNullOrEmpty(call)) result.Add(call);
-            }
-            return result;
-        }
+        // wantedCalls is read and written exactly as spotWatchCalls is (a comma-separated list of
+        // callsigns, uppercase, trimmed, no duplicates), so it shares that code; the two lists and
+        // their settings stay separate.
+        private static string FormatWantedCalls(HashSet<string> calls) => FormatSpotWatchCalls(calls);
+        private static HashSet<string> ParseWantedCalls(string s) => ParseSpotWatchCalls(s);
 
         // A tracked Still Need award's Rule Definition file can be deleted out from under
         // it (individually via the Rule Definition Manager, or in bulk via Restore Default

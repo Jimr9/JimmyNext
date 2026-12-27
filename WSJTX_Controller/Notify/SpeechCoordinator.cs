@@ -995,7 +995,10 @@ namespace WSJTX_Controller
             return HasSpeakableContent(s) ? s : "";
         }
 
-        private static bool HasSpeakableContent(string s)
+        // True when text carries at least one letter or digit -- real words, not separators or
+        // punctuation left behind when every clause is turned off. The one copy: the status line
+        // (WsjtxClient.HasSpeakableContent) uses it too.
+        internal static bool HasSpeakableContent(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;
             foreach (char c in s) if (char.IsLetterOrDigit(c)) return true;

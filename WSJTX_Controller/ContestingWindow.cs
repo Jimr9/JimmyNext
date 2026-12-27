@@ -76,10 +76,7 @@ namespace WSJTX_Controller
         private ListBox _categoryListBox;
         private Panel   _categoryDetailHost;
 
-        private const int PAGE_SELECT = 0;
         private const int PAGE_ACTIVE = 1;
-        private const int PAGE_MANUAL = 2;
-        private const int PAGE_EXPORT = 3;
 
         // ── Select & Configure ────────────────────────────────────────────────────
         private Panel _selectConfigPanel;
