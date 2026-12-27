@@ -10,7 +10,12 @@ namespace WSJTX_Controller
         internal readonly string Call;
         internal readonly string Text;
         internal readonly DateTime AtUtc;
-        internal Js8Line(string call, string text, DateTime atUtc) { Call = call ?? ""; Text = text ?? ""; AtUtc = atUtc; }
+        // Activity's lines: the station's details as they were when the message came (2026-12-26).
+        internal readonly string Details;
+        internal Js8Line(string call, string text, DateTime atUtc, string details = null)
+        {
+            Call = call ?? ""; Text = text ?? ""; AtUtc = atUtc; Details = string.IsNullOrEmpty(details) ? null : details;
+        }
         // Shown with "Space callsigns and grids" (Options > General); Call and Text stay compact.
         internal static bool Spaced = true;
         // "Time on each message" (Options > Chat Modes, JS8): Off, Time heard or Age, after the text.
@@ -19,7 +24,7 @@ namespace WSJTX_Controller
         internal string Drawn;
         public override string ToString()
         {
-            string t = WsjtxClient.SpaceCallsAndGrids(Text, Spaced);
+            string t = WsjtxClient.SpaceCallsAndGrids(Details == null ? Text : Text + ", " + Details, Spaced);
             if (TimeShown == Js8.LineTimes[1]) return t + ", " + WsprHeardList.Clock(AtUtc);
             if (TimeShown == Js8.LineTimes[2]) return t + ", " + ChatHeardFields.Age(DateTime.UtcNow, AtUtc);
             return t;

@@ -66,6 +66,7 @@ namespace WSJTX_Controller
             CancelButton = cancel;
             ClientSize = new Size(660, y + 40);
             Shown += (s, e) => _names[0].Focus();
+            AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
     }
 }

@@ -254,5 +254,20 @@ static class LookShots
         yield return ("CallCq", () => { var c = new Controller(); Bring(c); return new CallCqDlg(c, typeof(Controller).GetField("wsjtxClient", Any)?.GetValue(c) as WsjtxClient); });
         yield return ("RxTxFreq", () => { var c = new Controller(); Bring(c); return new RxTxFreqDlg(c, typeof(Controller).GetField("wsjtxClient", Any)?.GetValue(c) as WsjtxClient); });
         yield return ("SupportInstall", () => new SupportInstallDlg("Install settings from support", new List<string> { "Radio: IC-7300", "Audio in: USB Audio CODEC" }, "Home", new List<SupportLocalChoice>()));
+        // The protocol windows, each in the mode it is laid out for.
+        WsjtxClient InMode(string mode)
+        {
+            var c = new Controller(); Bring(c);
+            var wc = typeof(Controller).GetField("wsjtxClient", Any)?.GetValue(c) as WsjtxClient ?? new WsjtxClient(c, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.TestSetMode(mode);
+            return wc;
+        }
+        yield return ("ChatJs8", () => new ChatWindow(InMode("JS8")));
+        yield return ("ChatRtty", () => new ChatWindow(InMode("RTTY")));
+        yield return ("ChatJtty", () => new ChatWindow(InMode("JTTY")));
+        yield return ("Wspr", () => new WsprWindow(InMode("WSPR")));
+        yield return ("Js8Inbox", () => new Js8InboxDlg(InMode("JS8")));
+        yield return ("ChatMacroEdit", () => new ChatMacroEditDlg(ChatModes.Rtty, 0, ChatMacros.Load(ChatModes.Rtty, 0, k => null), ""));
+        yield return ("Js8WordList", () => new Js8WordListDlg("Watch words", "Words to watch for, one per line:", "QRP|POTA"));
     }
 }

@@ -132,6 +132,7 @@ namespace WSJTX_Controller
                 (HotkeyAction.WsprClose, close, "Close, back to FT"),
             };
             ApplyKeyNames();
+            AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
 
         private (HotkeyAction Action, Control Target, string Name)[] _keyTargets;

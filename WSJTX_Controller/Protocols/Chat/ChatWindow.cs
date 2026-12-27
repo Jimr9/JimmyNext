@@ -12,8 +12,10 @@ namespace WSJTX_Controller
     // type in (Enter sends), and the buttons. Escape stops sending at once; Close goes back to FT.
     // Its keys are set in Options > Hotkeys (Chat Window group, 2026-12-24), as the main window's are.
     // JS8 (2026-12-24, Jerry's ideas): Speed and the JS8 switches after Band, and lists in place of
-    // the received text: All activity, Watch, CQ, Heard and Conversation, newest first. Enter on a
-    // call starts the message with it; the Applications key on a call gives the JS8 commands.
+    // the received text: Watch, Activity and Conversation, newest first. Activity is every message
+    // heard, CQs included, each line with the station's details (2026-12-26, Jim: one list in place
+    // of All activity, CQ and Heard; a line never changes once it is there). Enter on a call starts
+    // the message with it; the Applications key on a call gives the JS8 commands.
     internal sealed class ChatWindow : Form, IProtocolStatusWindow
     {
         private readonly WsjtxClient _client;
@@ -21,8 +23,8 @@ namespace WSJTX_Controller
         private readonly ComboBox _band, _reading, _speak, _speed, _macroSet;
         private readonly NumericUpDown _tone;
         private readonly Label _bandLabel, _goToLabel, _toneLabel, _readingLabel, _speakLabel, _speedLabel, _switchesLabel,
-            _receivedLabel, _activityLabel, _watchLabel, _cqLabel, _heardLabel, _convLabel, _composeLabel, _macroSetLabel;
-        private readonly ListBox _heard, _activity, _watch, _cqList, _conversation;
+            _receivedLabel, _activityLabel, _watchLabel, _heardLabel, _convLabel, _composeLabel, _macroSetLabel;
+        private readonly ListBox _heard, _activity, _watch, _conversation;
         private readonly CheckedListBox _switches;
         private readonly Button _send, _stop, _clear, _close, _callCq, _heartbeat, _saved, _inbox;
         private bool _leaving, _updatingBand, _updatingReading, _updatingSpeak, _updatingSpeed, _updatingSwitches;
@@ -138,18 +140,17 @@ namespace WSJTX_Controller
             };
             Controls.Add(_received);
 
-            // Watch first: it sits beside the switches, All activity under them (Jim, 2026-12-24).
+            // Watch first: it sits beside the switches, Activity under them (Jim, 2026-12-24).
+            // Heard is JTTY's (JS8's stations are in Activity).
             _watchLabel = L("Watch:");
             _watch = List("Watch");
-            _activityLabel = L("All activity:");
-            _activity = List("All activity");
-            _cqLabel = L("CQ:");
-            _cqList = List("CQ");
+            _activityLabel = L("Activity:");
+            _activity = List("Activity");
             _heardLabel = L("Heard:");
             _heard = List("Heard");
             _convLabel = L("Conversation:");
             _conversation = List("Conversation");
-            foreach (var lb in new[] { _activity, _watch, _cqList, _heard, _conversation })
+            foreach (var lb in new[] { _activity, _watch, _heard, _conversation })
             {
                 lb.KeyDown += CallList_KeyDown;
                 lb.MouseUp += CallList_MouseUp;
@@ -177,6 +178,10 @@ namespace WSJTX_Controller
             _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
             _close = MakeButton("Close", "Close, back to FT", tab++);
             _close.Click += (s, e) => Close();
+            // The shared look (theme, text size, list colours). The layout below is in pixels at
+            // normal text size, so it is laid out again whenever the text size changes.
+            AppLook.Attach(this);
+            AppLook.AfterChange(this, () => { if (!IsDisposed && _client.CurrentChatMode is ChatMode lm) LayoutFor(lm); });
             ModeChanged();
         }
 
@@ -188,11 +193,9 @@ namespace WSJTX_Controller
                 ? new (HotkeyAction, Control, string)[]
                 {
                     (HotkeyAction.ChatList1, _watch, "Watch"),
-                    (HotkeyAction.ChatList2, _activity, "All activity"),
-                    (HotkeyAction.ChatList3, _cqList, "CQ"),
-                    (HotkeyAction.ChatList4, _heard, "Heard"),
-                    (HotkeyAction.ChatList5, _conversation, "Conversation"),
-                    (HotkeyAction.ChatList6, _switches, "JS8 switches"),
+                    (HotkeyAction.ChatList2, _activity, "Activity"),
+                    (HotkeyAction.ChatList3, _conversation, "Conversation"),
+                    (HotkeyAction.ChatList4, _switches, "JS8 switches"),
                 }
                 : m.HasHeardList
                     ? new (HotkeyAction, Control, string)[] { (HotkeyAction.ChatList1, _received, "Received text"), (HotkeyAction.ChatList2, _heard, "Heard") }
@@ -319,12 +322,13 @@ namespace WSJTX_Controller
             Close();
         }
 
-        // ── Layout: JS8 has its own; the other modes keep the received text.
+        // ── Layout: JS8 has its own; the other modes keep the received text. Every number is in
+        // pixels at normal text size; AppLook.Px makes it larger with Options' text size.
         private static void Place(Control c, int x, int y, int w = -1, int h = -1)
         {
-            c.Location = new Point(x, y);
-            if (w > 0 && h > 0) c.Size = new Size(w, h);
-            else if (w > 0) c.Width = w;
+            c.Location = AppLook.Px(new Point(x, y));
+            if (w > 0 && h > 0) c.Size = new Size(AppLook.Px(w), AppLook.Px(h));
+            else if (w > 0) c.Width = AppLook.Px(w);
         }
 
         private void LayoutFor(ChatMode m)
@@ -332,7 +336,7 @@ namespace WSJTX_Controller
             bool js8 = m == ChatModes.Js8;
             SuspendLayout();
             foreach (var c in new Control[] { _speedLabel, _speed, _switchesLabel, _switches, _activityLabel, _activity, _watchLabel, _watch,
-                _cqLabel, _cqList, _convLabel, _conversation, _callCq, _heartbeat, _saved, _inbox })
+                _convLabel, _conversation, _callCq, _heartbeat, _saved, _inbox })
                 c.Visible = js8;
             _receivedLabel.Visible = _received.Visible = !js8;
             _toneLabel.Visible = _tone.Visible = !js8;
@@ -342,11 +346,11 @@ namespace WSJTX_Controller
             _updatingMacroSet = true;
             _macroSet.SelectedIndex = ChatMacros.SetCount(m) > 1 ? ChatMacros.CurrentSet(m, k => _client.ctrl?.SettingsIni?.Read(k)) : -1;
             _updatingMacroSet = false;
-            _heardLabel.Visible = _heard.Visible = m.HasHeardList;
+            _heardLabel.Visible = _heard.Visible = m.HasHeardList && !js8;
             if (js8)
             {
                 MinimumSize = Size.Empty;
-                ClientSize = new Size(780, 744);
+                ClientSize = new Size(AppLook.Px(780), AppLook.Px(744));
                 Place(_status, 8, 8, 764, 36);
                 Place(_bandLabel, 8, 53); Place(_band, 60, 50, 170);
                 Place(_speedLabel, 250, 53); Place(_speed, 300, 50, 100);
@@ -354,23 +358,21 @@ namespace WSJTX_Controller
                 Place(_speakLabel, 8, 85); Place(_speak, 100, 82, 220);
                 Place(_switchesLabel, 8, 114); Place(_switches, 8, 134, 300, 110);
                 Place(_watchLabel, 320, 114); Place(_watch, 320, 134, 452, 110);
-                Place(_activityLabel, 8, 250); Place(_activity, 8, 270, 764, 150);
-                Place(_cqLabel, 8, 426); Place(_cqList, 8, 446, 378, 90);
-                Place(_heardLabel, 394, 426); Place(_heard, 394, 446, 378, 90);
+                Place(_activityLabel, 8, 250); Place(_activity, 8, 270, 764, 266);
                 Place(_convLabel, 8, 542); Place(_conversation, 8, 562, 764, 90);
                 Place(_composeLabel, 8, 658); Place(_compose, 8, 678, 764);
                 int x = 8;
                 foreach (var b in new[] { _send, _stop, _callCq, _heartbeat, _saved, _inbox, _clear, _close })
                 {
                     Place(b, x, 710, 76);
-                    x += b.Width + 8;
+                    x += 76 + 8;
                 }
                 MinimumSize = Size;
             }
             else
             {
                 MinimumSize = Size.Empty;
-                ClientSize = new Size(640, 634);
+                ClientSize = new Size(AppLook.Px(640), AppLook.Px(634));
                 Place(_status, 8, 8, 620, 36);
                 Place(_bandLabel, 8, 53); Place(_band, 70, 50, 170);
                 Place(_goToLabel, 260, 53); Place(_goTo, 370, 50, 110);
@@ -388,6 +390,8 @@ namespace WSJTX_Controller
                 MinimumSize = Size;
             }
             ResumeLayout();
+            // Larger text can make the window taller than the screen: it then fits and scrolls.
+            if (IsHandleCreated && Visible) AppLook.FitToScreen(this);
         }
 
         // A different chat mode in the same window: its title, bands, tone, reading and lists.
@@ -512,11 +516,9 @@ namespace WSJTX_Controller
             _shownJs8Revision = _client.Js8ListsRevision;
             Sync(_activity, _client.Js8Activity);
             Sync(_watch, _client.Js8Watch);
-            Sync(_cqList, _client.Js8Cq);
             Sync(_conversation, _client.Js8Conversation);
-            _activityLabel.Text = $"All activity: {_client.Js8Activity.Count}";
+            _activityLabel.Text = $"Activity: {_client.Js8Activity.Count}";
             _watchLabel.Text = $"Watch: {_client.Js8Watch.Count}";
-            _cqLabel.Text = $"CQ: {_client.Js8Cq.Count}";
             _convLabel.Text = $"Conversation: {_client.Js8Conversation.Count}";
             ApplyKeyNames();
         }
@@ -531,7 +533,7 @@ namespace WSJTX_Controller
             if (_timesShownAs == Js8Line.TimeShown && (Js8Line.TimeShown != Js8.LineTimes[2] || minute == _timesMinute)) return;
             _timesShownAs = Js8Line.TimeShown;
             _timesMinute = minute;
-            foreach (var lb in new[] { _activity, _watch, _cqList, _conversation })
+            foreach (var lb in new[] { _activity, _watch, _conversation })
             {
                 if (!lb.Visible) continue;
                 lb.BeginUpdate();
@@ -553,7 +555,7 @@ namespace WSJTX_Controller
             var want = new HashSet<Js8Line>(items);
             var have = lb.Items.Cast<object>().OfType<Js8Line>().ToList();
             lb.BeginUpdate();
-            // Lines no longer in the list (trimmed, or a station's older CQ).
+            // Lines no longer in the list (trimmed, or cleared).
             for (int i = lb.Items.Count - 1; i >= 0; i--)
                 if (!(lb.Items[i] is Js8Line l) || !want.Contains(l)) lb.Items.RemoveAt(i);
             // New lines are the ones before the first line already shown.

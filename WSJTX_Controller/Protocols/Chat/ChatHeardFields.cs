@@ -156,6 +156,22 @@ namespace WSJTX_Controller
         internal static int MessageLength(ChatMode m, Func<string, string> read) =>
             ChatModes.Int(read, LengthKey(m), 0, 1000, 0);
 
+        // JS8's Activity lines (2026-12-26, Jim): after each message, the station's details from
+        // the same chosen fields, in the same order. What the line already says is left out: the
+        // message itself, its time (Time on each message), what was sent and Calling CQ.
+        private static readonly HashSet<string> NotOnLine = new HashSet<string> { "msg", "age", "time", "kind", "cq" };
+        internal static string LineDetails(ChatMode m, JsonElement h, Func<string, string> read, DateTime nowUtc, Context ctx)
+        {
+            var parts = new List<string>();
+            foreach (var (f, on) in Load(m, read))
+            {
+                if (!on || NotOnLine.Contains(f.Key)) continue;
+                string v = Value(m, f.Key, h, null, read, nowUtc, ctx);
+                if (!string.IsNullOrEmpty(v)) parts.Add(v);
+            }
+            return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+
         // One row: the call, then each chosen field that has something to say.
         internal static string Row(ChatMode m, JsonElement h, string lastMessage, Func<string, string> read, DateTime nowUtc, Context ctx = null)
         {

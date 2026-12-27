@@ -60,6 +60,7 @@ namespace WSJTX_Controller
             _refresh.Tick += (s, e) => Fill();
             Fill();
             _refresh.Start();
+            AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

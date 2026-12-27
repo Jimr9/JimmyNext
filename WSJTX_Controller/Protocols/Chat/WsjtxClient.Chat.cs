@@ -261,6 +261,17 @@ namespace WSJTX_Controller
                     errChanged = err != ChatError;
                     ChatError = err;
                 }
+                // JS8: each station's row in this same poll, for the details on its Activity line.
+                Dictionary<string, JsonElement> js8Stations = null;
+                ChatHeardFields.Context js8Ctx = null;
+                if (m == ChatModes.Js8 && r.TryGetProperty("heard", out var hs) && hs.ValueKind == JsonValueKind.Array)
+                {
+                    js8Stations = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var h in hs.EnumerateArray())
+                        if (h.TryGetProperty("call", out var hc) && hc.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(hc.GetString()))
+                            js8Stations[hc.GetString()] = h;
+                    js8Ctx = HeardContext(m);
+                }
                 if (r.TryGetProperty("new", out var nl) && nl.ValueKind == JsonValueKind.Array)
                     foreach (var n in nl.EnumerateArray())
                     {
@@ -275,7 +286,9 @@ namespace WSJTX_Controller
                             if (!string.IsNullOrEmpty(from) && ChatModes.KindOf(text, false) != Js8Kind.Heartbeat)
                                 KeepLastMessage(m, from, text.StartsWith(from + ":") ? text.Substring(from.Length + 1) : text);
                             // JS8 comes as whole messages, each to its lists (WsjtxClient.Js8.cs).
-                            if (Js8Message(m, from, text, toMe, lowConf)) js8Changed = true;
+                            string details = js8Stations != null && !string.IsNullOrEmpty(from) && js8Stations.TryGetValue(from, out var st)
+                                ? ChatHeardFields.LineDetails(m, st, ReadSetting, DateTime.UtcNow, js8Ctx) : null;
+                            if (Js8Message(m, from, text, toMe, lowConf, details)) js8Changed = true;
                             continue;
                         }
                         else
@@ -420,6 +433,7 @@ namespace WSJTX_Controller
         internal void ProtocolHalt()
         {
             ChatStop();
+            WsprHalt();
             if (tuning) ToggleTuningProcess();
             StopAntennaTunerForHalt();
         }

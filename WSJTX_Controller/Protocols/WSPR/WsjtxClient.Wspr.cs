@@ -134,6 +134,18 @@ namespace WSJTX_Controller
             return null;
         }
 
+        // The Halt key in the WSPR window: the beacon on the air stops now (HALT_TX also turns the
+        // engine's transmit off), and Transmit stays off until the operator checks it again.
+        internal void WsprHalt()
+        {
+            if (!InWspr) return;
+            if (_directConnected) DirectSendHaltTx();
+            _wsprTxOn = false;
+            _wsprWindow?.RefreshStatus();
+        }
+
+        internal void TestSetWsprTxOn(bool on) => _wsprTxOn = on;
+
         // Options OK: the new percent and power reach the engine at once.
         internal void ApplyWsprSettings()
         {

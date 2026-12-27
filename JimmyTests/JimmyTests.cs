@@ -2229,6 +2229,7 @@ static class JimmyTests
         SpotPrepareTests();
         Ft2ModeTests();
         WsprTests();
+        WsprHaltTests();
         ChatTests();
         AppLookTests();
         ProfileLogbookTests();
@@ -11146,7 +11147,7 @@ static class JimmyTests
         try
         {
             string rules = Path.GetDirectoryName(FindRepoFile(Path.Combine("WSJTX_Controller", "RuleDefinitions", "WAS.ini")) ?? "");
-            if (string.IsNullOrEmpty(rules)) { Console.WriteLine("  SKIP  AwardUpdateTests -- repo RuleDefinitions not found"); return; }
+            if (string.IsNullOrEmpty(rules)) { Skip("AwardUpdateTests", "repo RuleDefinitions not found"); return; }
             RuleDefinition Stock(string file) => RuleLoader.ParseAndValidate(Path.Combine(rules, file), out _);
             RuleDefinition Def(string body)
             {
@@ -11331,7 +11332,7 @@ static class JimmyTests
             string wasIniPath = FindRepoFile(Path.Combine("WSJTX_Controller", "RuleDefinitions", "WAS.ini"));
             if (wasIniPath == null)
             {
-                Console.WriteLine("  SKIP  RuleLoaderShippedAwardsParseTests -- repo RuleDefinitions folder not found (out-of-tree build?)");
+                Skip("RuleLoaderShippedAwardsParseTests", "repo RuleDefinitions folder not found (out-of-tree build?)");
                 return;
             }
             string rulesFolder = Path.GetDirectoryName(wasIniPath);
@@ -11631,7 +11632,7 @@ static class JimmyTests
         string path = FindRepoFile(Path.Combine("WSJTX_Controller", "RuleDefinitions", "Lists", "colonies13_roster.txt"));
         if (path == null)
         {
-            Console.WriteLine("  SKIP  colonies13_roster.txt not found relative to test binary");
+            Skip("Colonies 13 roster", "colonies13_roster.txt not found relative to test binary");
             return;
         }
 
@@ -17000,18 +17001,32 @@ static class JimmyTests
         string srcRoot = FindRepoFile("WSJTX_Controller");
         if (srcRoot == null || !Directory.Exists(srcRoot))
         {
-            Console.WriteLine("  SKIP  Parked-event-types guard: WSJTX_Controller source tree not found from this binary's location");
+            Skip("Parked-event-types guard", "WSJTX_Controller source tree not found from this binary's location");
             return;
         }
 
         var parkedCtors = new[] { "new QsoStartedEvent(", "new QsoCompletedEvent(", "new TxMessageChangedEvent(", "new AwardsNeededEvent(" };
+        // The one allowed site (Jim, 2026-10-22; kept 2026-12-26): AnnounceOverSwitched in
+        // WsjtxClient.Direct.cs says "Sending ..." once when Nexus switches the over already on
+        // the air, and stays quiet when the status box has focus. Any other site still fails.
+        int allowedTxChanged = 0;
         var offenders = new List<string>();
         foreach (string file in Directory.GetFiles(srcRoot, "*.cs", SearchOption.AllDirectories))
         {
             string text = File.ReadAllText(file);
             foreach (string ctor in parkedCtors)
-                if (text.Contains(ctor)) offenders.Add($"{Path.GetFileName(file)} ({ctor.TrimEnd('(')})");
+            {
+                int count = System.Text.RegularExpressions.Regex.Matches(text, System.Text.RegularExpressions.Regex.Escape(ctor)).Count;
+                if (ctor == "new TxMessageChangedEvent(" && Path.GetFileName(file) == "WsjtxClient.Direct.cs" && count == 1
+                    && text.Contains("private void AnnounceOverSwitched("))
+                {
+                    allowedTxChanged++;
+                    continue;
+                }
+                if (count > 0) offenders.Add($"{Path.GetFileName(file)} ({ctor.TrimEnd('(')})");
+            }
         }
+        Check("The over-switched announcement is the only TxMessageChanged site", allowedTxChanged <= 1, true);
         Check("No production WSJTX_Controller source file constructs a parked event type " +
               (offenders.Count > 0 ? $"(found: {string.Join(", ", offenders)})" : ""),
               offenders.Count == 0, true);
@@ -18423,7 +18438,7 @@ static class JimmyTests
             // The initial-focus fact this test exists to guard is already independently
             // confirmed via `git diff bb1a7a0` (see this method's own comment); recommend a
             // quick manual keyboard check of Options as a supplement, not a replacement.
-            Console.WriteLine("  SKIP  OptionsDlgKeyboardTraversalBaselineTests: OptionsDlg_Load's BuildRadioTab needs SerialPort.GetPortNames(), unavailable in this test context -- verify manually with a keyboard/JAWS check instead.");
+            Skip("OptionsDlgKeyboardTraversalBaselineTests", "OptionsDlg_Load's BuildRadioTab needs SerialPort.GetPortNames(), unavailable in this test context -- verify manually with a keyboard/JAWS check instead.");
         }
         catch (Exception ex)
         {
@@ -21990,7 +22005,7 @@ static class JimmyTests
         try
         {
             string was = FindRepoFile(Path.Combine("WSJTX_Controller", "RuleDefinitions", "WAS.ini"));
-            if (was == null) { Console.WriteLine("  SKIP  AwardNamesTests -- repo RuleDefinitions not found"); return; }
+            if (was == null) { Skip("AwardNamesTests", "repo RuleDefinitions not found"); return; }
             var legacy = RuleLoader.ParseAndValidate(was, out _);
             Check("an older file: no short or status name, shown in status, list uses Name",
                 string.IsNullOrEmpty(legacy.ShortName) && string.IsNullOrEmpty(legacy.StatusName) && legacy.ShowInStatus && legacy.ListName == legacy.Name, true);
@@ -23411,6 +23426,19 @@ static class JimmyTests
             CheckStr("JS8 Heard row in the operator's order, grid off, message cut to 6 characters",
                 ChatHeardFields.Row(ChatModes.Js8, js8Row, "KC7FAT HEY GLEN", k => saved.TryGetValue(k, out var v) ? v : null, DateTime.UtcNow), "KD0RQU, KC7FAT, -7, hearing you");
             CheckStr("Heard fields saved in order", ChatHeardFields.Save(ChatHeardFields.Load(ChatModes.Jtty, k => null)), "report:1,grid:1,freq:0,band:0,age:0,time:0,distance:0,bearing:0,msg:1");
+            // JS8 Activity lines (2026-12-26): the station's details after the message, without
+            // what the line already says (the message, its time, CQ).
+            CheckStr("JS8 Activity line details by default: report, grid, hearing you",
+                ChatHeardFields.LineDetails(ChatModes.Js8, js8Row, k => null, DateTime.UtcNow, null), "-7, EN34, hearing you");
+            CheckStr("JS8 Activity line details leave out the last message",
+                ChatHeardFields.LineDetails(ChatModes.Js8, js8Row, k => saved.TryGetValue(k, out var v) ? v : null, DateTime.UtcNow, null), "-7, hearing you");
+            bool wasSpaced = Js8Line.Spaced; string wasTime = Js8Line.TimeShown;
+            Js8Line.Spaced = false; Js8Line.TimeShown = Js8.LineTimes[0];
+            CheckStr("a JS8 Activity line: the message, then the details",
+                new Js8Line("KD0RQU", "KD0RQU: HELLO", DateTime.UtcNow, "-7, EN34").ToString(), "KD0RQU: HELLO, -7, EN34");
+            CheckStr("a JS8 line with no details is the message alone",
+                new Js8Line("KD0RQU", "KD0RQU: HELLO", DateTime.UtcNow).ToString(), "KD0RQU: HELLO");
+            Js8Line.Spaced = wasSpaced; Js8Line.TimeShown = wasTime;
             // Age, order, age-out, blocked and relay (2026-12-25, Nexus's columns, sort and aging).
             var now = new DateTime(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc);
             CheckStr("Age in minutes", ChatHeardFields.Age(now, now.AddMinutes(-5)), "5 min ago");
@@ -23623,6 +23651,45 @@ static class JimmyTests
 
         var hk = new HotkeyConfig();
         Check("the protocol menu is Alt+Shift+M", hk[HotkeyAction.ProtocolMenu] == (System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.Shift | System.Windows.Forms.Keys.M), true);
+    }
+
+    // The Halt key in the WSPR window (2026-12-26 audit F1): it used to reach only the chat
+    // stop, which does nothing outside a chat mode, so a WSPR beacon kept going.
+    static void WsprHaltTests()
+    {
+        Console.WriteLine("\n── WSPR: the Halt key stops the beacon ──");
+        string tmpDb = Path.Combine(Path.GetTempPath(), "JimmyTest_WsprHalt_" + Guid.NewGuid().ToString("N") + ".db");
+        string prevDb = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", tmpDb);
+        var host = new StubEngineHost(_ => "OK");
+        WsjtxClient wc = null;
+        try
+        {
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
+            var _ = ctrl.Handle;
+            wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.TestSetDirectConnected(true);
+            wc.TestSetMode("WSPR");
+            wc.TestSetWsprTxOn(true);
+            wc.ProtocolHalt();
+            PumpUntil(() => host.SawCommand(c => c == "HALT_TX"));
+            Check("Halt in WSPR sends HALT_TX", host.SawCommand(c => c == "HALT_TX"), true);
+            Check("Halt in WSPR turns Transmit off", wc.WsprTxOn, false);
+            Check("Halt in WSPR never turns transmit on", host.SawCommand(c => c == "SET_TX_ENABLED 1"), false);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  FAIL  WsprHaltTests threw: {ex.GetType().Name}: {ex.Message}");
+            failed++;
+        }
+        finally
+        {
+            wc?.TestQuiesceDirectTransport();
+            host.Stop();
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prevDb);
+        }
     }
 
     static void Ft2ModeTests()
@@ -25073,7 +25140,7 @@ static class JimmyTests
                 Check("No Profiles folder yet -- returns an empty list, not an exception",
                     Controller.ListNamedProfiles().Count == 0, true);
             else
-                Console.WriteLine("  SKIP  'no Profiles folder yet' case -- this machine already has real profiles saved (fine, real machine state)");
+                Skip("'no Profiles folder yet' case", "this machine already has real profiles saved (fine, real machine state)");
         }
         catch (Exception ex)
         {
@@ -27701,8 +27768,8 @@ static class JimmyTests
     }
 
     // Walks up from the test binary's directory looking for Jimmy.sln, then
-    // resolves relativePath from there. Returns null if not found (keeps this
-    // test a soft SKIP rather than a hard failure if run from an unusual layout).
+    // resolves relativePath (a file or a folder) from there. Returns null if not found
+    // (keeps this test a soft SKIP rather than a hard failure if run from an unusual layout).
     static string FindRepoFile(string relativePath)
     {
         var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
@@ -27712,7 +27779,7 @@ static class JimmyTests
             if (File.Exists(candidateSln))
             {
                 string full = Path.Combine(dir.FullName, relativePath);
-                return File.Exists(full) ? full : null;
+                return File.Exists(full) || Directory.Exists(full) ? full : null;
             }
         }
         return null;
@@ -30914,7 +30981,7 @@ static class JimmyTests
         string srcRoot = FindRepoFile("WSJTX_Controller");
         if (srcRoot == null || !Directory.Exists(srcRoot))
         {
-            Console.WriteLine("  SKIP  Deliberate-repeat bypass guard: WSJTX_Controller source tree not found from this binary's location");
+            Skip("Deliberate-repeat bypass guard", "WSJTX_Controller source tree not found from this binary's location");
         }
         else
         {

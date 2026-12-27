@@ -11,11 +11,10 @@ namespace WSJTX_Controller
     // operator's place when lines arrive.
     public partial class WsjtxClient
     {
-        internal const int Js8ActivityMax = 500, Js8WatchMax = 200, Js8CqMax = 50, Js8ConversationMax = 300;
+        internal const int Js8ActivityMax = 500, Js8WatchMax = 200, Js8ConversationMax = 300;
 
         internal readonly List<Js8Line> Js8Activity = new List<Js8Line>();
         internal readonly List<Js8Line> Js8Watch = new List<Js8Line>();
-        internal readonly List<Js8Line> Js8Cq = new List<Js8Line>();
         internal readonly List<Js8Line> Js8Conversation = new List<Js8Line>();
         internal int Js8ListsRevision { get; private set; }
 
@@ -51,7 +50,7 @@ namespace WSJTX_Controller
 
         private void Js8ResetSession()
         {
-            Js8Activity.Clear(); Js8Watch.Clear(); Js8Cq.Clear(); Js8Conversation.Clear();
+            Js8Activity.Clear(); Js8Watch.Clear(); Js8Conversation.Clear();
             Js8ListsRevision++;
             Js8Pending = null;
             Js8Inbox = new List<Js8InboxItem>();
@@ -77,8 +76,9 @@ namespace WSJTX_Controller
         }
 
         // One whole JS8 message from the engine: which lists it goes in, what is spoken and played.
-        // Returns true when the lists changed.
-        private bool Js8Message(ChatMode m, string from, string text, bool toMe, bool lowConf)
+        // details: the station's details for its Activity line (null: none). Returns true when the
+        // lists changed.
+        private bool Js8Message(ChatMode m, string from, string text, bool toMe, bool lowConf, string details = null)
         {
             var now = DateTime.UtcNow;
             string line = string.IsNullOrEmpty(from) || text.StartsWith(from) ? text : $"{from}: {text}";
@@ -89,14 +89,9 @@ namespace WSJTX_Controller
             bool talk = Js8.IsConversation(from, text, toMe, myCall, _js8Worked);
             var kind = ChatModes.KindOf(text, false);
             bool cq = kind == Js8Kind.Cq && !string.IsNullOrEmpty(from);
-            if (shown) PushFront(Js8Activity, item, Js8ActivityMax);
+            if (shown) PushFront(Js8Activity, details == null ? item : new Js8Line(from, line, now, details), Js8ActivityMax);
             if (watched) PushFront(Js8Watch, item, Js8WatchMax);
             if (talk) PushFront(Js8Conversation, item, Js8ConversationMax);
-            if (cq)
-            {
-                Js8Cq.RemoveAll(x => string.Equals(x.Call, from, StringComparison.OrdinalIgnoreCase));
-                PushFront(Js8Cq, item, Js8CqMax);
-            }
             if (!string.IsNullOrEmpty(from)) ChatLastCall = from;
 
             // Speech: Watch and Conversation lines are what the operator asked to hear; the rest
@@ -113,7 +108,7 @@ namespace WSJTX_Controller
             if (toMe && (" " + text.ToUpperInvariant() + " ").Contains(" ACK ")) Js8Sound("chatJs8SoundAck");
             else if (cq) Js8Sound("chatJs8SoundCq");
             else if (kind == Js8Kind.Heartbeat) Js8Sound("chatJs8SoundHb");
-            bool changed = shown || watched || talk || cq;
+            bool changed = shown || watched || talk;
             if (changed) Js8ListsRevision++;
             return changed;
         }
@@ -266,7 +261,7 @@ namespace WSJTX_Controller
         internal void Js8InboxDelete(long id) => Js8Verb($"DELETE {id}", "Message not deleted");
         internal void Js8Store(string to, string text) => Js8Verb($"STORE {to.Trim().ToUpperInvariant()} {text.Trim()}", "Message not stored");
 
-        // What I sent goes in All activity and Conversation; the call it is to joins Conversation.
+        // What I sent goes in Activity and Conversation; the call it is to joins Conversation.
         private void Js8Sent(string text)
         {
             string mine = string.IsNullOrEmpty(myCall) ? "Me" : myCall;
@@ -279,7 +274,7 @@ namespace WSJTX_Controller
 
         private void Js8Clear()
         {
-            Js8Activity.Clear(); Js8Watch.Clear(); Js8Cq.Clear(); Js8Conversation.Clear();
+            Js8Activity.Clear(); Js8Watch.Clear(); Js8Conversation.Clear();
             Js8ListsRevision++;
         }
     }

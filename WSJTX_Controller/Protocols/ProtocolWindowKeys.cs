@@ -70,7 +70,7 @@ namespace WSJTX_Controller
                 if (k == Keys.None || k != keyData) continue;
                 matched = true;
                 // A box this mode does not show (JS8's Audio tone): try the next one with the
-                // same key (in JS8 the Received key goes to All activity).
+                // same key.
                 if (!t.Target.Visible || !t.Target.Enabled) continue;
                 if (t.Target is Button b) b.PerformClick();
                 else t.Target.Focus();

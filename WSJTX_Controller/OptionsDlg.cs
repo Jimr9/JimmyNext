@@ -6935,7 +6935,7 @@ namespace WSJTX_Controller
             HotkeyAction.ChatFocusBand, HotkeyAction.ChatFocusGoTo, HotkeyAction.ChatFocusTone,
             HotkeyAction.ChatFocusReading, HotkeyAction.ChatFocusSpeak, HotkeyAction.ChatFocusSpeed,
             HotkeyAction.ChatList1, HotkeyAction.ChatList2, HotkeyAction.ChatList3,
-            HotkeyAction.ChatList4, HotkeyAction.ChatList5, HotkeyAction.ChatList6,
+            HotkeyAction.ChatList4,
             HotkeyAction.ChatFocusMessage, HotkeyAction.ChatSend,
             HotkeyAction.ChatStopSend, HotkeyAction.ChatClear, HotkeyAction.ChatClose, HotkeyAction.ChatCallCq,
             HotkeyAction.ChatHeartbeat, HotkeyAction.ChatInbox, HotkeyAction.ChatSavedMessages,

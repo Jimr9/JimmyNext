@@ -195,7 +195,8 @@ namespace WSJTX_Controller
                 "Reading is how received text is spoken: by word is usual; the text stays in the chat window to review with the arrow keys. " +
                 "Speak picks what is spoken: everything, only text with your call in it, or nothing. " +
                 "For JS8, the Show boxes choose which messages appear at all; messages to you always do. " +
-                "For JTTY and JS8, Heard list fields choose what each station's row says, and in what order; the list's order and how long a station stays are below them. " +
+                "For JTTY, Heard list fields choose what each station's row says, and in what order; the list's order and how long a station stays are below them. " +
+                "For JS8, Activity line details choose what follows each message in the Activity list, and in what order. " +
                 "For JS8, Time on each message adds the time heard or the age after each message in the lists. " +
                 "RTTY, PSK, JTTY and CW have eight macros each, Shift+F1 to Shift+F8; RTTY, PSK and JTTY an Everyday and a Contest set. " +
                 "JS8 has more below: watch words, groups, CQ and reply texts, macros, repeats, auto-reply lists and the receive filter.",
@@ -285,15 +286,24 @@ namespace WSJTX_Controller
             _chatJs8Others = Check(js8, "Show messages between other stations", ChatModes.Js8OthersKey, true, 3);
             _chatJs8LowConf = Check(js8, "Show weak, uncertain decodes", ChatModes.Js8LowConfKey, false, 4);
             // The Heard list: which fields each row has, in order, and how much of the last message.
+            // JS8 has no Heard list (2026-12-26): the same fields are the details after each message
+            // in Activity, so its list order, ageing and message length are not shown.
             void HeardFields(Panel g, ChatMode m, int row)
             {
                 int top = row * 32;
-                g.Controls.Add(new Label { Text = "Heard list fields, checked are shown, in this order:", Location = new Point(8, top + 3), AutoSize = true, Font = font });
+                bool lineDetails = m == ChatModes.Js8;
+                g.Controls.Add(new Label
+                {
+                    Text = lineDetails ? "Activity line details, checked are shown, in this order:" : "Heard list fields, checked are shown, in this order:",
+                    Location = new Point(8, top + 3), AutoSize = true, Font = font,
+                });
                 var list = new CheckedListBox
                 {
                     Location = new Point(8, top + 24), Size = new Size(260, 170), Font = font, CheckOnClick = true, IntegralHeight = false,
-                    AccessibleName = $"{m.Label} Heard list fields", TabIndex = row,
-                    AccessibleDescription = "Space shows or hides a field. Ctrl+Up and Ctrl+Down, or the Move buttons, change the order. The call sign is always first.",
+                    AccessibleName = lineDetails ? $"{m.Label} Activity line details" : $"{m.Label} Heard list fields", TabIndex = row,
+                    AccessibleDescription = lineDetails
+                        ? "Space shows or hides a detail. Ctrl+Up and Ctrl+Down, or the Move buttons, change the order. Last message, Age, Time last heard, What they last sent and Calling CQ are not shown after a message."
+                        : "Space shows or hides a field. Ctrl+Up and Ctrl+Down, or the Move buttons, change the order. The call sign is always first.",
                 };
                 foreach (var (f, on) in ChatHeardFields.Load(m, ChatRead)) list.Items.Add(f, on);
                 if (list.Items.Count > 0) list.SelectedIndex = 0;
@@ -319,14 +329,16 @@ namespace WSJTX_Controller
                 var down = new Button { Text = "Move down", AccessibleName = "Move down", Location = new Point(280, top + 56), Width = 100, Font = font, TabIndex = row + 2 };
                 down.Click += (s, e) => { Move(1); list.Focus(); };
                 g.Controls.Add(down);
-                g.Controls.Add(new Label { Text = "Last message length, characters, 0 is the whole message:", Location = new Point(8, top + 204), AutoSize = true, Font = font });
+                var lenLabel = new Label { Text = "Last message length, characters, 0 is the whole message:", Location = new Point(8, top + 204), AutoSize = true, Font = font };
+                g.Controls.Add(lenLabel);
                 var len = new NumericUpDown
                 {
                     Minimum = 0, Maximum = 1000, Value = ChatHeardFields.MessageLength(m, ChatRead), Location = new Point(400, top + 201), Width = 80, Font = font,
                     AccessibleName = "Last message length, characters, 0 is the whole message", TabIndex = row + 3,
                 };
                 g.Controls.Add(len);
-                g.Controls.Add(new Label { Text = "Heard list order:", Location = new Point(8, top + 239), AutoSize = true, Font = font });
+                var sortLabel = new Label { Text = "Heard list order:", Location = new Point(8, top + 239), AutoSize = true, Font = font };
+                g.Controls.Add(sortLabel);
                 var sort = new ComboBox
                 {
                     DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(400, top + 236), Width = 160, Font = font,
@@ -335,13 +347,16 @@ namespace WSJTX_Controller
                 sort.Items.AddRange(ChatHeardFields.Sorts);
                 sort.SelectedItem = ChatHeardFields.Sort(m, ChatRead);
                 g.Controls.Add(sort);
-                g.Controls.Add(new Label { Text = "Remove stations not heard for, minutes, 0 keeps them:", Location = new Point(8, top + 271), AutoSize = true, Font = font });
+                var ageLabel = new Label { Text = "Remove stations not heard for, minutes, 0 keeps them:", Location = new Point(8, top + 271), AutoSize = true, Font = font };
+                g.Controls.Add(ageLabel);
                 var ageOut = new NumericUpDown
                 {
                     Minimum = 0, Maximum = 1440, Value = ChatHeardFields.AgeOutMinutes(m, ChatRead), Location = new Point(400, top + 268), Width = 80, Font = font,
                     AccessibleName = "Remove stations not heard for, minutes, 0 keeps them", TabIndex = row + 5,
                 };
                 g.Controls.Add(ageOut);
+                if (lineDetails)
+                    foreach (Control c in new Control[] { lenLabel, len, sortLabel, sort, ageLabel, ageOut }) c.Visible = false;
                 _chatHeardFields[m] = list;
                 _chatHeardLength[m] = len;
                 _chatHeardSort[m] = sort;
@@ -349,7 +364,7 @@ namespace WSJTX_Controller
             }
             HeardFields(jtty, ChatModes.Jtty, 2);
             HeardFields(js8, ChatModes.Js8, 5);
-            // The time after each line of the All activity, Watch, CQ and Conversation lists.
+            // The time after each line of the Watch, Activity and Conversation lists.
             js8.Controls.Add(new Label { Text = "Time on each message:", Location = new Point(8, 463), AutoSize = true, Font = font });
             _chatJs8LineTime = new ComboBox
             {

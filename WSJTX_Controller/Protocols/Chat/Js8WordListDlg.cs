@@ -44,6 +44,7 @@ namespace WSJTX_Controller
             CancelButton = cancel;
             _box.TabIndex = 0; ok.TabIndex = 1; cancel.TabIndex = 2;
             Shown += (s, e) => { _box.Focus(); _box.SelectionStart = _box.Text.Length; };
+            AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
     }
 }
