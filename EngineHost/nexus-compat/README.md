@@ -624,7 +624,16 @@ Since 2026-11-18 there is a tenth, `tempo-app-cq-none.patch` (below). It touches
 as `tempo-app-engine.patch` but is made against clean Nexus and applies first (patches apply in
 name order), so it can be deleted on its own.
 
-### Nexus 1.27 fixes copied early -- three `*-v127-*` patches left (added 2026-12-21, operator's request)
+### Nexus 1.27 fixes copied early -- all retired at the v1.27.0-beta.1 pin (added 2026-12-21, operator's request)
+
+**2026-12-26, pin v1.27.0-beta.1:** the last three, `tempo-app-v127-decoder`, `tempo-base-v127-applog` and
+`tempo-audio-v127-cat`, are deleted with their `$PatchTargets` lines: all upstream (the decoder patch's only
+leftover lines were comments). At the same pin `tempo-app-engine.patch`'s same-slot accumulation was
+re-derived: beta 1 keeps a period's earlier passes in `earlier_decodes` beside `last_decodes`
+(`show_decodes(decodes, slot, continues)`), so the patch's multi-answer and counted flags now follow both
+lists (`earlier_decodes_multiplexed()` / `earlier_decodes_counted()`), and EngineHost main.rs
+(`hand_on_earlier_rows`) puts the earlier rows first in `recent_decodes`. **How to check:**
+`grep -n "fn earlier_decodes_multiplexed" crates/tempo-app/src/engine.rs`.
 
 **2026-12-23, pin v1.26.4:** `libtempo-v127-ft8var`, `ft8-v127-decoder` and `modes-v127-jtdx` retired (the
 ft8var lock and the automatic thread count are in 1.26.3). `tempo-app-v127-decoder` regenerated on 1.26.4:

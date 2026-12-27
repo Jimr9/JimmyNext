@@ -318,6 +318,10 @@ namespace WSJTX_Controller
 
         public string Shutdown(string sessionToken) => Send("SHUTDOWN " + sessionToken, WriteTimeoutMs);
 
+        // Nexus 1.27's automatic log copy (EngineHost log_copy_host.rs): LOG_COPY_VIEW, LOG_COPY_ON <0|1>,
+        // LOG_COPY_FOLDER <path>, LOG_COPY_NOW. One JSON line, or null with no answer.
+        public string LogCopy(string command) => Send(command, WriteTimeoutMs);
+
         // null = no whole reply (connect failed, timed out, or cut off before the newline).
         private string Send(string command, int timeoutMs)
         {

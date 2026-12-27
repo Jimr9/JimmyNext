@@ -323,6 +323,7 @@ mod decode_semantics;
 mod external_data;
 mod live_feeds;
 mod logbook_host;
+mod log_copy_host;
 mod log_tools;
 mod lotw_batch;
 mod lotw_users;
@@ -1105,6 +1106,40 @@ fn apply_decoder_spec(s: &mut tempo_app::settings::Settings, spec: &str) -> Resu
 /// decodes), keeping `split` in step with `rows`. `counted` is the engine's per-row verdict
 /// (`Engine::last_decodes_counted`, Jimmy compat patch) for the first rows; a row past it
 /// (our own TX) or with no verdict is kept only when it is not unchecked.
+/// Nexus 1.27 keeps a period's earlier passes beside the last one (`AppSnapshot::earlier_decodes`)
+/// instead of in `recent_decodes`, so an early-pass reply would leave Jimmy's rows when the full
+/// pass folds -- the reply Jimmy's QSO progress and auto-logging read. Jimmy gets them first, in
+/// `recent_decodes`, as one period, and `earlier_decodes` is sent empty. The flags follow
+/// (`earlier_decodes_*`, Jimmy compat patch): when either list's flags are out of step, the
+/// joined flags are empty, as `drop_uncounted_rows` and the split flags already expect.
+fn hand_on_earlier_rows(
+    snap: &mut tempo_app::dto::AppSnapshot,
+    split: &mut Vec<bool>,
+    counted: &mut Vec<bool>,
+    (earlier_split, earlier_counted): (Vec<bool>, Vec<bool>),
+    last_rows: usize,
+) {
+    let earlier = std::mem::take(&mut snap.earlier_decodes);
+    if earlier.is_empty() {
+        return;
+    }
+    let n = earlier.len();
+    let join = |first: Vec<bool>, then: &mut Vec<bool>| {
+        if first.len() == n && then.len() == last_rows {
+            let mut all = first;
+            all.append(then);
+            *then = all;
+        } else {
+            then.clear();
+        }
+    };
+    join(earlier_split, split);
+    join(earlier_counted, counted);
+    let last = std::mem::take(&mut snap.recent_decodes);
+    snap.recent_decodes = earlier;
+    snap.recent_decodes.extend(last);
+}
+
 fn drop_uncounted_rows<T>(rows: &mut Vec<T>, split: &mut Vec<bool>, counted: &[bool], unchecked: impl Fn(&T) -> bool) {
     if !rows.iter().any(&unchecked) {
         return;
@@ -1868,7 +1903,10 @@ fn handle_control_connection(
                         // its "What taking part sends" question was answered Yes (OsnTextDlg,
                         // 2026-12-10), so a switch on here is the consent; never withdrawn here.
                         let consented = s.osn.consented || take_part || show_scores;
-                        s.osn = tempo_app::settings::OsnSettings { take_part, show_scores, consented };
+                        // Nexus 1.27's band figures, notices and "share what my radio decodes"
+                        // have their own yes on Nexus's own screens; Jimmy offers none of them,
+                        // so they stay as the settings have them (off).
+                        s.osn = tempo_app::settings::OsnSettings { take_part, show_scores, consented, ..s.osn.clone() };
                         eng.apply_settings(s);
                     }
                     if take_part || show_scores {
@@ -1904,6 +1942,36 @@ fn handle_control_connection(
                 .unwrap_or_default();
             drop(eng);
             let _ = writeln!(stream, "OK {text}");
+        } else if line == "FT_BANDPLAN" {
+            // Nexus's own FT8/FT4/FT2 dial for each band, so Jimmy's band keys tune where Nexus
+            // would (2026-12-26): "OK FT8:40m=7.074000;...|FT4:...|FT2:...". Stock tables only --
+            // Jimmy's own Options > Frequencies entries win on its side. The 60 m FT8 row
+            // follows the station's call as Engine::band_plan_for_tier does (#175): the US
+            // channel for a US call, the worldwide dial otherwise.
+            let mycall = engine.lock().unwrap_or_else(|e| e.into_inner()).settings().mycall.clone();
+            let us = tempo_app::bandplan::is_us_callsign(&mycall);
+            let rows: Vec<String> = [
+                ("FT8", tempo_app::dto::Tier::Ft8),
+                ("FT4", tempo_app::dto::Tier::Ft4),
+                ("FT2", tempo_app::dto::Tier::Ft2),
+            ]
+            .iter()
+            .map(|(name, tier)| {
+                let dials: Vec<String> = tempo_app::bandplan::band_plan_for(*tier)
+                    .iter()
+                    .map(|c| {
+                        let mhz = if *name == "FT8" && c.band == "60m" && !us {
+                            tempo_app::bandplan::SIXTY_M_FT8_WORLDWIDE_MHZ
+                        } else {
+                            c.dial_mhz
+                        };
+                        format!("{}={:.6}", c.band, mhz)
+                    })
+                    .collect();
+                format!("{name}:{}", dials.join(";"))
+            })
+            .collect();
+            let _ = writeln!(stream, "OK {}", rows.join("|"));
         } else if let Some(v) = line.strip_prefix("SET_TIER ") {
             // Jimmy's own Alt+M (Toggle Mode FT8/FT4) hotkey -- root-caused live, 2026-08-09:
             // under classic WSJT-X/UDP mode, mode switching was ALWAYS just "halt Tx, then the
@@ -2373,7 +2441,7 @@ fn handle_control_connection(
                     // G3VSH; Nexus #730): elsewhere TQSL reads it as a US county and refuses the
                     // contact ("'US County State' set to value 'ENGLAND'"). The profile keeps it.
                     let my_cnty = profile
-                        .my_cnty(entity)
+                        .my_cnty(a.call.trim(), entity)
                         .filter(|_| info.as_ref().and_then(|i| i.dxcc).is_some_and(entity_has_county_list));
                     let _ = writeln!(stream, "OK {}", serde_json::json!({ "myState": my_state, "myCnty": my_cnty }));
                 }
@@ -2615,6 +2683,9 @@ fn handle_control_connection(
                 (Some(_), Err(e)) => { let _ = writeln!(stream, "ERR bad LOTW_BATCH_RESULT args: {e}"); }
                 (Some(host), Ok(a)) => { let _ = writeln!(stream, "{}", lotw_batch::result(host, &engine, a)); }
             }
+        } else if let Some(reply) = line.starts_with("LOG_COPY_").then(|| log_copy_host::command(&engine, line)).flatten() {
+            // Nexus 1.27's automatic log copy (log_copy_host.rs).
+            let _ = writeln!(stream, "{reply}");
         } else if line == "SHUTDOWN" || line.starts_with("SHUTDOWN ") {
             // Graceful exit (logbook migration plan 6.1; Jimmy starts using it in Phase 4), in the
             // order Nexus's own quit uses (src-tauri quit.rs, `prepare_quit` + `stop_the_radio`):
@@ -2655,6 +2726,8 @@ fn handle_control_connection(
                     Some(host) => {
                         let mut v = serde_json::to_value(logbook_host::close(host, &engine, logbook_host::DURABLE_WAIT))
                             .unwrap_or_default();
+                        // The quit's log copy, when one is due (Nexus's order: after the save).
+                        log_copy_host::at_exit(&engine);
                         v["unkeyed"] = serde_json::Value::Bool(unkeyed);
                         v.to_string()
                     }
@@ -2972,7 +3045,7 @@ fn snapshot_line(
     // ability to report state down with it.
     // split_provenance is read under the SAME lock as the snapshot, so its flags line up
     // with this snapshot's recent_decodes rows (built 1:1, in order, from last_decodes).
-    let (mut snap, special_op, mut split_provenance, counted, all_txt, band, mode) = {
+    let (mut snap, special_op, mut split_provenance, counted, earlier_flags, last_rows, all_txt, band, mode) = {
         let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
         // Nexus-owned logbook only (logbook_host.rs): Nexus's own resend of a change the
         // disk refused for a reason that can pass -- where the Nexus desktop makes the same
@@ -2985,6 +3058,8 @@ fn snapshot_line(
             special_op_wire(&eng),
             eng.last_decodes_multiplexed().to_vec(),
             eng.last_decodes_counted().to_vec(),
+            (eng.earlier_decodes_multiplexed().to_vec(), eng.earlier_decodes_counted().to_vec()),
+            eng.last_decodes().len(),
             // ALL.TXT, as Nexus desktop's get_snapshot drains it: taken under the lock,
             // written after it is released so the poll never waits on the disk.
             eng.take_all_txt_pending(),
@@ -2996,6 +3071,8 @@ fn snapshot_line(
     // Nexus 1.25 JTDX-style decoder: Jimmy gets only the rows Nexus's own automation acts
     // on. An unchecked `^` row is dropped unless Nexus counted it (a repeat of a checked
     // message); with no verdict in step, every unchecked row is dropped.
+    let mut counted = counted;
+    hand_on_earlier_rows(&mut snap, &mut split_provenance, &mut counted, earlier_flags, last_rows);
     drop_uncounted_rows(&mut snap.recent_decodes, &mut split_provenance, &counted, |r| r.unchecked);
     // 2026-12-07: Jimmy never reads Nexus's Stations roster (DirectSnapshot has no field for
     // it), and Nexus clears it only on a band or mode change, so after a night on one band it
@@ -3662,6 +3739,10 @@ fn main() {
         }
     };
     let engine = Arc::new(Mutex::new(engine_value));
+    // Nexus 1.27's automatic log copy (#700): looks for changes from now on, while it is on.
+    if let (Some(_), Some(dir)) = (&log_host, args.log_dir.as_deref()) {
+        log_copy_host::log_open(&engine, dir);
+    }
     // TEST ONLY (logbook migration Phase 3): a crash point for the recovery tests, honoured only
     // in a logbook-only start (--no-radio) and armed BEFORE the control server can take a
     // command -- see logbook_host.rs's "Phase 3 crash testing".

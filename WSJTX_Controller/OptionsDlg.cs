@@ -2248,6 +2248,7 @@ namespace WSJTX_Controller
         private List<FrequencyEntry> _freqListBoxEntries;      // parallel to _freqListBox.Items
         private List<int> _freqListBoxBandIdx;                 // parallel to _freqListBox.Items -- which band each row belongs to
         private System.Windows.Forms.NumericUpDown _freqValueUpDown;
+        private System.Windows.Forms.CheckBox _freqMainCheck;   // "Main frequency for this band" (2026-12-26)
         // T18 fix, 2026-08-23: lets the operator configure FrequencyEntry.Sideband per row --
         // previously RetuneBand hardcoded "USB" for every entry with no way to change it.
         private System.Windows.Forms.ComboBox _freqSidebandCombo;
@@ -4164,6 +4165,9 @@ namespace WSJTX_Controller
             {
                 Minimum = 1800,
                 Maximum = 54000,
+                // Tenths of a kHz (2026-12-26): Nexus's 40 m FT4 dial is 7047.5.
+                DecimalPlaces = 1,
+                Increment = 0.1m,
                 Location = new System.Drawing.Point(356, 70),
                 Size = new System.Drawing.Size(100, 22),
                 TabIndex = tabIdx++,
@@ -4172,6 +4176,21 @@ namespace WSJTX_Controller
             };
             _freqValueUpDown.Leave += (s, e) => CommitFreqValue();
             frequenciesPanel.Controls.Add(_freqValueUpDown);
+
+            // Where band keys, band up and down and a return from another protocol go when the
+            // band has more than one frequency of this mode (2026-12-26); else the default row,
+            // else the lowest.
+            _freqMainCheck = new System.Windows.Forms.CheckBox
+            {
+                Text = "Main frequency for this band",
+                Location = new System.Drawing.Point(466, 71),
+                AutoSize = true,
+                TabIndex = tabIdx++,
+                Font = font,
+                AccessibleName = "Main frequency for this band",
+            };
+            _freqMainCheck.CheckedChanged += (s, e) => CommitFreqMain();
+            frequenciesPanel.Controls.Add(_freqMainCheck);
 
             frequenciesPanel.Controls.Add(new System.Windows.Forms.Label
             {
@@ -4270,23 +4289,43 @@ namespace WSJTX_Controller
             _freqRemoveButton.Click += FreqRemoveButton_Click;
             frequenciesPanel.Controls.Add(_freqRemoveButton);
 
-            var restoreButton = new System.Windows.Forms.Button
+            // Nexus's frequencies back (2026-12-26): each band and mode keeps one row, a default
+            // one that follows Nexus from then on, with the hotkey and sideband of its main row.
+            // Extra frequencies are removed. Only this page; applied with OK, as every edit here.
+            var resetBandButton = new System.Windows.Forms.Button
             {
-                Text = "Restore All to Defaults",
+                Text = "Reset this band",
                 Location = new System.Drawing.Point(356, 242),
-                Size = new System.Drawing.Size(160, 27),
+                Size = new System.Drawing.Size(120, 27),
                 TabIndex = tabIdx++,
                 Font = font,
-                AccessibleName = "Restore all frequencies to defaults",
+                AccessibleName = "Reset this band",
+            };
+            resetBandButton.Click += (s, e) =>
+            {
+                if (_freqListBox.SelectedIndex < 0) return;
+                int bandIdx = _freqListBoxBandIdx[_freqListBox.SelectedIndex];
+                ResetFreqBand(bandIdx);
+                BuildFreqList();
+                SelectFirstFreqRowOf(bandIdx);
+                _freqListBox.Focus();
+            };
+            frequenciesPanel.Controls.Add(resetBandButton);
+
+            var restoreButton = new System.Windows.Forms.Button
+            {
+                Text = "Reset all frequencies",
+                Location = new System.Drawing.Point(482, 242),
+                Size = new System.Drawing.Size(140, 27),
+                TabIndex = tabIdx++,
+                Font = font,
+                AccessibleName = "Reset all frequencies",
             };
             restoreButton.Click += (s, e) =>
             {
-                for (int i = 0; i < _pendingFreqBands.Length; i++)
-                {
-                    _pendingFreqBands[i].Clear();
-                    EnsureBandHasEntries(i);
-                }
+                for (int i = 0; i < _pendingFreqBands.Length; i++) ResetFreqBand(i);
                 BuildFreqList();
+                _freqListBox.Focus();
             };
             frequenciesPanel.Controls.Add(restoreButton);
 
@@ -4306,8 +4345,49 @@ namespace WSJTX_Controller
             // bandToFreq falls back to for a mode with no row.
             var defaults = wsjtxClient.FreqsDictDefaults;
             foreach (string m in new[] { "FT8", "FT4", "FT2" })
-                if (!_pendingFreqBands[bandIdx].Exists(e => e.Mode == m) && defaults.ContainsKey(m))
-                    _pendingFreqBands[bandIdx].Add(new FrequencyEntry { Mode = m, FreqKHz = defaults[m][bandIdx] });
+                if (!_pendingFreqBands[bandIdx].Exists(e => e.Mode == m) && defaults.ContainsKey(m) && defaults[m][bandIdx] > 0)
+                    _pendingFreqBands[bandIdx].Add(new FrequencyEntry { Mode = m, FreqKHz = defaults[m][bandIdx], IsDefault = true });
+        }
+
+        // One default row per mode, carrying the main row's hotkey and sideband (2026-12-26).
+        private void ResetFreqBand(int bandIdx)
+        {
+            var defaults = wsjtxClient.FreqsDictDefaults;
+            var band = _pendingFreqBands[bandIdx];
+            var fresh = new List<FrequencyEntry>();
+            foreach (string m in new[] { "FT8", "FT4", "FT2" })
+            {
+                if (!defaults.ContainsKey(m) || defaults[m][bandIdx] <= 0) continue; // no dial (FT4 160 m, 60 m)
+                var main = FrequencySettings.MainFor(band, m);
+                Keys key = main != null && main.Hotkey != Keys.None ? main.Hotkey
+                    : band.Find(x => x.Mode == m && x.Hotkey != Keys.None)?.Hotkey ?? Keys.None;
+                fresh.Add(new FrequencyEntry { Mode = m, FreqKHz = defaults[m][bandIdx], IsDefault = true,
+                    Hotkey = key, Sideband = main?.Sideband ?? "USB" });
+            }
+            band.Clear();
+            band.AddRange(fresh);
+            band.Sort((a, b) => a.FreqKHz.CompareTo(b.FreqKHz));
+        }
+
+        private void SelectFirstFreqRowOf(int bandIdx)
+        {
+            int at = _freqListBoxBandIdx.IndexOf(bandIdx);
+            if (at >= 0) _freqListBox.SelectedIndex = at;
+        }
+
+        // Main frequency for this band: one per band and mode, so checking one unchecks the others.
+        private void CommitFreqMain()
+        {
+            if (_freqUpdatingFields || _freqListBox.SelectedIndex < 0) return;
+            var entry = _freqListBoxEntries[_freqListBox.SelectedIndex];
+            int bandIdx = _freqListBoxBandIdx[_freqListBox.SelectedIndex];
+            if (entry.IsMain == _freqMainCheck.Checked) return;
+            if (_freqMainCheck.Checked)
+                foreach (var other in _pendingFreqBands[bandIdx]) if (other.Mode == entry.Mode) other.IsMain = false;
+            entry.IsMain = _freqMainCheck.Checked;
+            int selectedIdx = _freqListBox.SelectedIndex;
+            BuildFreqList();
+            _freqListBox.SelectedIndex = selectedIdx;
         }
 
         // Rebuilds the flat list from every band's _pendingFreqBands entries -- each band's
@@ -4360,7 +4440,10 @@ namespace WSJTX_Controller
             // (Hotkey, similarly, is shown only in the separate capture box below once selected,
             // not folded in here); an LSB row is the exception worth flagging at a glance.
             string sidebandSuffix = entry.Sideband == "LSB" ? " (LSB)" : "";
-            return $"{entry.Mode} — {entry.FreqKHz:N0} kHz{sidebandSuffix}";
+            // ", main" when the operator chose it as the band's main one; ", default" when it
+            // follows Nexus's frequency (2026-12-26).
+            string marks = (entry.IsMain ? ", main" : "") + (entry.IsDefault ? ", default" : "");
+            return $"{entry.Mode} — {entry.FreqKHz.ToString("#,0.###", System.Globalization.CultureInfo.CurrentCulture)} kHz{sidebandSuffix}{marks}";
         }
 
         private void LoadSelectedFreqEntry()
@@ -4368,6 +4451,7 @@ namespace WSJTX_Controller
             bool hasSelection = _freqListBoxEntries != null
                 && _freqListBox.SelectedIndex >= 0 && _freqListBox.SelectedIndex < _freqListBoxEntries.Count;
             _freqValueUpDown.Enabled = hasSelection;
+            _freqMainCheck.Enabled = hasSelection;
             _freqSidebandCombo.Enabled = hasSelection;
             _freqHotkeyCaptureBox.Enabled = hasSelection;
             _freqClearHotkeyButton.Enabled = hasSelection;
@@ -4380,6 +4464,7 @@ namespace WSJTX_Controller
             {
                 _freqValueUpDown.Value = Math.Max(_freqValueUpDown.Minimum, Math.Min(_freqValueUpDown.Maximum, entry.FreqKHz));
                 _freqSidebandCombo.SelectedItem = entry.Sideband == "LSB" ? "LSB" : "USB";
+                _freqMainCheck.Checked = entry.IsMain;
                 _freqHotkeyCaptureBox.SetValue(entry.Hotkey);
             }
             finally
@@ -4408,10 +4493,11 @@ namespace WSJTX_Controller
         {
             if (_freqUpdatingFields || _freqListBox.SelectedIndex < 0) return;
             var entry = _freqListBoxEntries[_freqListBox.SelectedIndex];
-            int newVal = (int)_freqValueUpDown.Value;
+            decimal newVal = Math.Round(_freqValueUpDown.Value, 1);
             if (entry.FreqKHz == newVal) return;
             int bandIdx = _freqListBoxBandIdx[_freqListBox.SelectedIndex];
             entry.FreqKHz = newVal;
+            entry.IsDefault = false;   // typed in: it keeps this frequency (2026-12-26)
             _pendingFreqBands[bandIdx].Sort((a, b) => a.FreqKHz.CompareTo(b.FreqKHz));
             BuildFreqList();
             int idx = _freqListBoxEntries.IndexOf(entry);
@@ -8033,6 +8119,7 @@ namespace WSJTX_Controller
                 "HRDLog.net keeps an online copy of your log, using your HRDLog.net upload code.", font, "HRDLog.net"));
             Add("N3FJP", WithIntro(_svcN3fjp,
                 "N3FJP's Amateur Contact Log gets each contact as you log it, through its TCP API.", font, "N3FJP"));
+            Add("Automatic log copy", LogCopyEntry(font));
             Add("HamQTH", WithIntro(_svcHamQth,
                 "HamQTH is a free alternative to QRZ for looking up callsigns.", font, "HamQTH"));
             // The data that downloads by itself.

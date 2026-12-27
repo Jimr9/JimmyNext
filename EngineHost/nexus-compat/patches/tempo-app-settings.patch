@@ -1,8 +1,8 @@
 diff --git a/src/settings.rs b/src/settings.rs
-index a85bf15..a0e41b5 100644
+index 2c4fe5c..785235b 100644
 --- a/src/settings.rs
 +++ b/src/settings.rs
-@@ -2306,6 +2306,14 @@ pub struct Settings {
+@@ -2457,6 +2457,14 @@ pub struct Settings {
      /// (flat mirror — see [`RadioProfile::data_modes_plain_ssb`]). Default off.
      #[serde(default)]
      pub data_modes_plain_ssb: bool,
@@ -17,11 +17,11 @@ index a85bf15..a0e41b5 100644
      /// RUNTIME ONLY, never saved, never compared: the DATA words the active radio's CAT link has
      /// shown it does not take, judged by the radio loop from what happened on the wire
      /// ([`crate::rig_modes`]). Read by [`Self::plain_ssb_if_configured`].
-@@ -6849,6 +6857,7 @@ impl Default for Settings {
+@@ -7994,6 +8002,7 @@ impl Default for Settings {
              native_scope: default_native_scope(),
              tx_audio_source: default_tx_audio_source(),
              data_modes_plain_ssb: false,
 +            dont_set_mode: false,
              link_refusals: crate::rig_modes::LinkRefusals::default(),
+             rtty_run: Default::default(),
              sstv_hold_data_submode: false,
-             aprs_data_fm: false,

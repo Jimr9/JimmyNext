@@ -6,7 +6,16 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# Upgraded 2026-12-23 (operator's request) to STABLE v1.26.4 (2026-12-23, an ANNOTATED tag, object
+# TESTER BUILD 2026-12-26 (operator's request): pinned PRE-RELEASE v1.27.0-beta.1 (2026-12-26, an
+# ANNOTATED tag, commit f4ac894d) from v1.26.4. Retired, all upstream in 1.27: tempo-base-v127-applog,
+# tempo-app-v127-decoder (#583 kept preset, auto threads; only comments differ) and tempo-audio-v127-cat.
+# tempo-app-engine.patch re-derived: 1.27 keeps a period's earlier passes beside the last one
+# (`earlier_decodes`, `show_decodes`), so the same-slot join is upstream's now; our multi-answer and
+# counted flags follow both lists, and EngineHost hands Jimmy the earlier rows before the last ones.
+# The other eight apply as they were (settings hunk 2 checked: Settings' Default; station hunk 2:
+# StationCore's constructor). EQSL_PROGRAM_VERSION 1.27.0-beta.1. Move to v1.27.0 stable when it ships.
+# Rollback: tag checkpoint-before-nexus127b1 (2.1.0, v1.26.4).
+# Was: upgraded 2026-12-23 (operator's request) to STABLE v1.26.4 (2026-12-23, an ANNOTATED tag, object
 # 5f4eddd7, commit b738aecc) from v1.26.2, through 1.26.3: #742 W1AW/5AR-style calls are their US state
 # (our propagation-dxcc-state-suffix.patch retired), the ft8var subtract lock and the automatic
 # thread count on 4 or fewer threads (libtempo-v127-ft8var, ft8-v127-decoder and modes-v127-jtdx
@@ -131,10 +140,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.26.4
-NEXUS_COMMIT=b738aecc686a55fad84c7b7948a5d253ef62d257
+NEXUS_TAG=v1.27.0-beta.1
+NEXUS_COMMIT=f4ac894d9188d3a3029d0bc25e3b375304b2c1c2
 
-# DISPOSITION: 2026-12-23 -- pinned AT stable v1.26.4 (operator asked), plus the 1.27 backports above.
+# DISPOSITION: 2026-12-26 -- pinned AT pre-release v1.27.0-beta.1 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-23 -- pinned AT stable v1.26.4 (operator asked), plus the 1.27 backports above.
 # Was: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.
 # Was: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.
 # Was: 2026-12-09 -- pinned AT pre-release v1.26.0-beta.8 for a tester build (operator asked), nothing from main.

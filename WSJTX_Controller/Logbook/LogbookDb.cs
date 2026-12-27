@@ -1010,9 +1010,12 @@ namespace WSJTX_Controller
         // dateFrom/dateTo are inclusive, expected in qso_date's own YYYYMMDD form.
         // searchText (optional): found anywhere in searchField (a SearchFields column), or in the
         // callsign or any SearchFields column when searchField is null. Capitals do not matter.
+        // madeAs (optional, Nexus 1.27's "My call"): only the contacts made under this call -- the
+        // station call a contact records, or its operator when it records none; exact, so KD9TAW is
+        // not KD9TAW/P. "" = the contacts that record neither ("None recorded").
         public List<QsoRecord> SearchQsos(string callsignPattern, string source,
             string dateFrom, string dateTo, int limit = 500, string searchField = null, string searchText = null,
-            int uploadFilter = -1)
+            int uploadFilter = -1, string madeAs = null)
         {
             lock (_lock)
             {
@@ -1055,6 +1058,11 @@ namespace WSJTX_Controller
                         where.Add("(" + string.Join(" OR ", cols.Select(c => $"IFNULL({c},'') LIKE @text ESCAPE '\\'")) + ")");
                         string t = searchText.Trim().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
                         cmd.Parameters.AddWithValue("@text", "%" + t + "%");
+                    }
+                    if (madeAs != null)
+                    {
+                        where.Add(MadeAsSql + " = @madeas");
+                        cmd.Parameters.AddWithValue("@madeas", madeAs.Trim().ToUpperInvariant());
                     }
                     if (uploadFilter >= 0)
                     {
@@ -1341,6 +1349,28 @@ namespace WSJTX_Controller
                 }
                 return result;
             }
+        }
+
+        // The call a contact was made under, as Nexus 1.27 counts it (tempo_core worked_under): its
+        // station call, else its operator; "" when it records neither.
+        private const string MadeAsSql =
+            "UPPER(CASE WHEN TRIM(IFNULL(station_call,''))!='' THEN TRIM(station_call) ELSE TRIM(IFNULL(operator_call,'')) END)";
+
+        // Every call contacts were made under, most first, with how many each; Call "" = none
+        // recorded (Nexus 1.27's My call list, MyCallCounts).
+        public List<(string Call, int Count)> MadeAsCounts()
+        {
+            var result = new List<(string, int)>();
+            lock (_lock)
+            {
+                using (var cmd = _conn.CreateCommand())
+                {
+                    cmd.CommandText = $"SELECT {MadeAsSql}, COUNT(*) FROM qso GROUP BY 1 ORDER BY 2 DESC, 1;";
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) result.Add((Str(r, 0) ?? "", Convert.ToInt32(r.GetValue(1))));
+                }
+            }
+            return result;
         }
 
         // The station calls contacts record, with how many each (LogbookBooks.OwnerFrom).

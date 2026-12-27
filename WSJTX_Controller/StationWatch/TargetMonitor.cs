@@ -23,8 +23,7 @@ namespace WSJTX_Controller
     // Direct snapshot when SemanticCutover.UseNexusSemantics is on; WsjtxMessage otherwise /
     // on the UDP path). Stage 5 proved those facts byte-identical to the WsjtxMessage
     // equivalents across the shadow corpus. The observation Value strings still come from
-    // WsjtxMessage.Payload (narration formatting, migrated separately at Stage 7b) and F/H
-    // detection stays d.IsFoxHound() (a heuristic). No new FT8/FT4 grammar is invented here.
+    // WsjtxMessage.Payload (narration formatting, migrated separately at Stage 7b). No new FT8/FT4 grammar is invented here.
     public enum TargetPurpose
     {
         StationWatch,
@@ -620,7 +619,7 @@ namespace WSJTX_Controller
             // whole method exactly like SeedSelectedDecode's own `de` above. The observation
             // Value strings now come from NarrationText.StructuredPayload (Stage 7b, structured
             // Nexus-semantic formatting, falling back to residual free text only for
-            // fieldDay/other) -- IsFoxHound stays on the DTO, a heuristic unrelated to this.
+            // fieldDay/other).
             var sem = d.EffectiveSemantic(myCall);
             string de = sem.From;
             if (de == null) return;
@@ -680,7 +679,7 @@ namespace WSJTX_Controller
         private void IngestTargetDecode(EnqueueDecodeMessage d, bool evenSlot, string myCall, bool live, DateTime decodeUtc)
         {
             // Stage 7a: classify on EffectiveSemantic (see ObserveDecode's note). Payload
-            // strings + IsFoxHound stay as-is.
+            // strings stay as-is.
             var sem = d.EffectiveSemantic(myCall);
 
             // Any confidently attributed decode from the target -- including an ambiguous one --
@@ -759,7 +758,7 @@ namespace WSJTX_Controller
             {
                 // The target rogered OUR callsign -- becoming available; the deliberate
                 // one-extra-opportunity rule for RR73-to-us is unchanged.
-                _rr73AwaitingOneMoreOpportunity = Purpose == TargetPurpose.SmartStart && !d.IsFoxHound();
+                _rr73AwaitingOneMoreOpportunity = Purpose == TargetPurpose.SmartStart;
                 Raise(TargetObservationKind.TargetRr73, TargetCall, peer, payload, d.Message);
                 return;
             }

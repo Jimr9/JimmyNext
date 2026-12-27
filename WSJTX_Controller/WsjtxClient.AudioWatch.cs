@@ -11,6 +11,10 @@ namespace WSJTX_Controller
     //  - PTT not accepted / not confirmed: Nexus's sentence says what to check first and what the
     //    radio answered. A refused FT over is already said ("Radio did not transmit"); the two are
     //    merged so one failure is said once, with Nexus's advice in it.
+    //  - Radio may still be transmitting (Nexus 1.27, #706, kind unkeyUnconfirmed): the radio did not
+    //    confirm an unkey within 2 s, or refused it. A blind operator cannot see the TX light, so it
+    //    is said once when it starts and once when the radio confirms ("Radio stopped
+    //    transmitting."). Nexus keeps sending the unkey by itself meanwhile.
     // Nexus's own words are used as the detail. Nothing here takes focus.
     public partial class WsjtxClient
     {
@@ -18,6 +22,7 @@ namespace WSJTX_Controller
         internal const string KindSoundCard = "soundCard";
         internal const string KindPtt = "ptt";
         internal const string KindPttUnconfirmed = "pttUnconfirmed";
+        internal const string KindUnkeyUnconfirmed = "unkeyUnconfirmed";
         // Nexus's line while a reopened card has not delivered yet: on the way back, not news.
         internal const string ReopenedWaitingPrefix = "Audio device reopened";
         // How close a PTT line and a refused over must be to be the same failure.
@@ -30,6 +35,7 @@ namespace WSJTX_Controller
         private bool _pttLineSaid;
         private DateTime _pttLineSeenUtc;
         private DateTime _keyRefusalSaidUtc = DateTime.MinValue;
+        private bool _unkeyUnconfirmedSaid;
 
         internal static bool IsReceiveAudioKind(string kind) =>
             kind == KindNoReceiveAudio || kind == KindSoundCard;
@@ -84,6 +90,27 @@ namespace WSJTX_Controller
             DebugOutput($"{Time()} [RADIO] {kind}: {line}");
             Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, title, line.Trim()));
             return title + ": " + line.Trim();
+        }
+
+        // The unconfirmed-unkey half, once per poll. Returns what was said (tests), or null.
+        internal string ApplyUnkeyLine(string kind, string line)
+        {
+            if (kind == KindUnkeyUnconfirmed && !string.IsNullOrWhiteSpace(line))
+            {
+                if (_unkeyUnconfirmedSaid) return null;
+                _unkeyUnconfirmedSaid = true;
+                DebugOutput($"{Time()} [RADIO] {kind}: {line}");
+                Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, "Radio may still be transmitting", line.Trim()));
+                return "Radio may still be transmitting: " + line.Trim();
+            }
+            if (_unkeyUnconfirmedSaid)
+            {
+                _unkeyUnconfirmedSaid = false;
+                DebugOutput($"{Time()} [RADIO] unkey confirmed");
+                Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "Radio", "stopped transmitting."));
+                return "Radio: stopped transmitting.";
+            }
+            return null;
         }
 
         // A refused FT over is being said: Nexus's PTT line, when there is one, is its detail, and

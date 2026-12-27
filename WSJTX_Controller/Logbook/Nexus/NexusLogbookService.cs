@@ -1039,8 +1039,9 @@ namespace WSJTX_Controller
         public QsoRecord GetQso(int id) => R(db => db.GetQso(id), null);
         public List<QsoRecord> SearchByCallsign(string pattern, int limit = 200) => R(db => db.SearchByCallsign(pattern, limit), new List<QsoRecord>());
         public List<QsoRecord> SearchQsos(string callsignPattern, string source, string dateFrom, string dateTo, int limit = 500,
-            string searchField = null, string searchText = null, int uploadFilter = -1) =>
-            R(db => db.SearchQsos(callsignPattern, source, dateFrom, dateTo, limit, searchField, searchText, uploadFilter), new List<QsoRecord>());
+            string searchField = null, string searchText = null, int uploadFilter = -1, string madeAs = null) =>
+            R(db => db.SearchQsos(callsignPattern, source, dateFrom, dateTo, limit, searchField, searchText, uploadFilter, madeAs), new List<QsoRecord>());
+        public List<(string Call, int Count)> MadeAsCounts() => R(db => db.MadeAsCounts(), new List<(string, int)>());
         public Dictionary<int, string> GetDxccCountryNames() => R(db => db.GetDxccCountryNames(), new Dictionary<int, string>());
         public List<Dictionary<string, string>> GetAdifFieldDicts(IEnumerable<int> ids, IEnumerable<string> sources = null) =>
             R(db => db.GetAdifFieldDicts(ids, sources), new List<Dictionary<string, string>>());

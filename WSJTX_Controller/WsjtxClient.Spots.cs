@@ -34,21 +34,22 @@ namespace WSJTX_Controller
             public bool Ok;
             public string Reason;          // why not, in plain words
             public string Call, Tier, Band;
-            public int BandIdx, DialKHz;
+            public int BandIdx;
+            public decimal DialKHz;   // kHz, to the tenth (2026-12-26: 40 m FT4 is 7047.5)
             public bool OffUsual;          // not one of the usual FT8/FT4 frequencies for the band
             public double SpotKhz;
             public string Outcome;         // what was done, once PrepareSpot has carried it out
 
             // "K1ABC, FT8 on 20 meters, dial 14.074 megahertz."
             public string Sentence() =>
-                $"{Call}, {Tier} on {Band.TrimEnd('m')} meters, dial {DialKHz / 1000.0:0.000} megahertz" +
+                $"{Call}, {Tier} on {Band.TrimEnd('m')} meters, dial {DialKHz / 1000m:0.000###} megahertz" +
                 (OffUsual ? ". This is not a usual " + Tier + " frequency; the radio will be set to it as it was spotted." : ".");
         }
 
         // bandsMeters: the bands Jimmy operates, in its own order (160, 80, ...). dialsFor: the
         // dial frequencies in kHz Jimmy knows for a band and mode -- the operator's own (Options,
         // Frequencies) first, then the built-in one.
-        internal static SpotPlan PlanSpot(string call, string spotMode, double freqKhz, IList<int> bandsMeters, Func<int, string, IEnumerable<int>> dialsFor)
+        internal static SpotPlan PlanSpot(string call, string spotMode, double freqKhz, IList<int> bandsMeters, Func<int, string, IEnumerable<decimal>> dialsFor)
         {
             var plan = new SpotPlan { Call = (call ?? "").Trim().ToUpperInvariant(), SpotKhz = freqKhz };
             if (plan.Call.Length == 0) { plan.Reason = "The spot has no callsign."; return plan; }
@@ -79,10 +80,10 @@ namespace WSJTX_Controller
             // DXpedition's, say): the radio is set to the spotted frequency itself, in whole
             // kilohertz at or below it, and the plan says so -- never silently moved to the
             // band's usual frequency, where the station is not.
-            var known = (dialsFor?.Invoke(idx, mode) ?? Enumerable.Empty<int>()).Where(d => d > 0).ToList();
-            int usual = known.Where(d => freqKhz >= d - 0.05 && freqKhz <= d + 3.0).OrderByDescending(d => d).FirstOrDefault();
+            var known = (dialsFor?.Invoke(idx, mode) ?? Enumerable.Empty<decimal>()).Where(d => d > 0).ToList();
+            decimal usual = known.Where(d => freqKhz >= (double)d - 0.05 && freqKhz <= (double)d + 3.0).OrderByDescending(d => d).FirstOrDefault();
             if (usual > 0) plan.DialKHz = usual;
-            else { plan.DialKHz = (int)Math.Floor(freqKhz + 0.05); plan.OffUsual = true; }
+            else { plan.DialKHz = (decimal)Math.Floor(freqKhz + 0.05); plan.OffUsual = true; }
             plan.Ok = true;
             return plan;
         }
@@ -91,17 +92,17 @@ namespace WSJTX_Controller
         internal SpotPlan PlanSpot(string call, string spotMode, double freqKhz) =>
             PlanSpot(call, spotMode, freqKhz, bands, (idx, tier) =>
             {
-                var dials = new List<int>();
+                var dials = new List<decimal>();
                 if (idx >= 0 && idx < ctrl.Frequencies.Bands.Length)
                     dials.AddRange(ctrl.Frequencies.Bands[idx].Where(e => e.Mode == tier).Select(e => e.FreqKHz));
-                if (freqsDict.TryGetValue(tier, out var builtIn) && idx >= 0 && idx < builtIn.Count) dials.Add(builtIn[idx]);
+                if (DefaultFtKHz(tier, idx) is decimal d && d > 0) dials.Add(d);
                 return dials;
             });
 
         internal sealed class PreparedSpot
         {
             public string Call, Band, Tier;
-            public int DialKHz;
+            public decimal DialKHz;
             public DateTime PreparedUtc;
             public bool Settled;      // the radio is on the band and mode
             public bool ListOnly;     // Smart Mode is off: listed when heard, never called by Jimmy
@@ -117,7 +118,7 @@ namespace WSJTX_Controller
         internal bool PrepareMovesRadio(SpotPlan plan) =>
             plan == null || !plan.Ok || mode != plan.Tier
             || !string.Equals(CurrentBandStr, plan.Band, StringComparison.OrdinalIgnoreCase)
-            || (long)Math.Round(dialFrequency / 1000.0) != plan.DialKHz;
+            || Math.Abs((decimal)dialFrequency / 1000m - plan.DialKHz) >= 0.05m;
 
         // What moving the radio would interrupt right now, for the question asked first; null = nothing.
         internal string PrepareWouldInterrupt()
@@ -163,7 +164,7 @@ namespace WSJTX_Controller
                 _preparedSpot = null;
                 return "The radio could not be set to that frequency. Transmit is off.";
             }
-            plan.Outcome = $"Setting the radio for {plan.Call}: {plan.Tier}, {plan.Band.TrimEnd('m')} meters, {plan.DialKHz / 1000.0:0.000}. Transmit is off. " +
+            plan.Outcome = $"Setting the radio for {plan.Call}: {plan.Tier}, {plan.Band.TrimEnd('m')} meters, {plan.DialKHz / 1000m:0.000###}. Transmit is off. " +
                            $"Tune if needed, then press {PreparedReadyKeyText()} to wait for it.";
             return null;
         }

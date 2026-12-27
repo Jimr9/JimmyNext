@@ -13,8 +13,7 @@ using WSJTX_Controller;
 
 // Unit tests for Jimmy's WSJT-X message parser.
 //
-// Tests WsjtxMessage static classifier methods and the AP-suffix strip logic
-// that runs inside DecodeMessage.Parse() / EnqueueDecodeMessage.Parse().
+// Tests WsjtxMessage static classifier methods.
 // No UDP, no network, no WSJT-X or Jimmy process needed.
 //
 // Run via test.bat (builds Jimmy.exe first, then builds and runs this).
@@ -1762,24 +1761,6 @@ static class JimmyTests
         return new NotificationCenter(settings, delivery, recordHistory, scheduler, clock);
     }
 
-    // Replicates the AP-suffix stripping from DecodeMessage.Parse() and
-    // EnqueueDecodeMessage.Parse() — tested here independently so failures
-    // are caught before checking downstream classifiers.
-    static string StripApSuffix(string msg)
-    {
-        if (msg == null) return null;
-        // Old WSJT-X 2.x AP format: " ?"
-        int idx = msg.IndexOf(" ?");
-        if (idx != -1)
-            msg = msg.Substring(0, idx).TrimEnd();
-        // WSJT-X 3.0 AP format: trailing " a<digits>" e.g. " a35"
-        int i = msg.Length - 1;
-        while (i >= 0 && char.IsDigit(msg[i])) i--;
-        if (i < msg.Length - 1 && i >= 1 && msg[i] == 'a' && msg[i - 1] == ' ')
-            msg = msg.Substring(0, i - 1).TrimEnd();
-        return msg;
-    }
-
     [STAThread]
     static void Main(string[] args)
     {
@@ -1980,7 +1961,6 @@ static class JimmyTests
         Console.WriteLine($"  myCall in examples = {MY_CALL}");
         Console.WriteLine();
 
-        ApStripTests();
         ReportTests();
         StubEngineHostInfraTests();
         FinalAckTests();
@@ -1991,9 +1971,7 @@ static class JimmyTests
         NexusSemanticIdentityAdmissionTests();
         ReplyTests();
         InvalidTypeTests();
-        ApChainTests();
         SlashCallNoCountryTests();
-        FoxHoundTests();
         HrcEnumTests();
         RuleEngineWorkedUnconfirmedTests();
         RuleUniverseBuiltInTests();
@@ -2387,47 +2365,6 @@ static class JimmyTests
         }
     }
 
-    static void ApStripTests()
-    {
-        Console.WriteLine("── AP Suffix Stripping ──");
-        CheckStr("no suffix: unchanged",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} -05"),
-                          $"{MY_CALL} {THEIR_CALL} -05");
-        CheckStr("a35 stripped from report",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} -05 a35"),
-                          $"{MY_CALL} {THEIR_CALL} -05");
-        CheckStr("a1 stripped from CQ+grid",
-            StripApSuffix($"CQ {THEIR_CALL} EM63 a1"),
-                          $"CQ {THEIR_CALL} EM63");
-        CheckStr("a35 stripped from grid reply",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} EM63 a35"),
-                          $"{MY_CALL} {THEIR_CALL} EM63");
-        CheckStr("a35 stripped from FD exchange",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} 2A MO a35"),
-                          $"{MY_CALL} {THEIR_CALL} 2A MO");
-        CheckStr("old-format ' ?' stripped",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} +00  ? a3"),
-                          $"{MY_CALL} {THEIR_CALL} +00");
-        // Grid EM63 ends in digits but the char before the trailing digits is 'M', not 'a'
-        CheckStr("grid EM63: digit-suffix guard prevents strip",
-            StripApSuffix($"CQ {THEIR_CALL} EM63"),
-                          $"CQ {THEIR_CALL} EM63");
-        CheckStr("73 message: unchanged",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} 73"),
-                          $"{MY_CALL} {THEIR_CALL} 73");
-        CheckStr("empty string: unchanged",
-            StripApSuffix(""), "");
-        // Short AP suffix " a2" (1-digit): same stripping rule
-        CheckStr("a2 stripped from report",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} -04 a2"),
-                          $"{MY_CALL} {THEIR_CALL} -04");
-        // Old-format long-space hybrid without '?': e.g. WSJT-X 3.0-rc1 early builds
-        // "KB0UZT K4YT -04                      a2" — many spaces, no '?', but ' a2' at end
-        CheckStr("long-space a2 (no '?') stripped",
-            StripApSuffix($"{MY_CALL} {THEIR_CALL} -04                      a2"),
-                          $"{MY_CALL} {THEIR_CALL} -04");
-    }
-
     static void ReportTests()
     {
         Console.WriteLine("\n── Signal Reports ──");
@@ -2817,12 +2754,6 @@ static class JimmyTests
         Check("IsInvalidType: 73 is valid",          NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} 73"), false);
         Check("IsInvalidType: CQ is valid",          NX.IsInvalidType($"CQ {THEIR_CALL} EM63"), false);
         Check("IsInvalidType: garbage IS invalid",   NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} GARBAGE"), true);
-        // Un-stripped AP suffix makes the type unrecognizable
-        Check("IsInvalidType: a35 before strip IS invalid",
-              NX.IsInvalidType($"{MY_CALL} {THEIR_CALL} -05 a35"), true);
-        // After stripping, classifier correctly recognizes it
-        Check("IsInvalidType: a35 after strip is valid",
-              NX.IsInvalidType(StripApSuffix($"{MY_CALL} {THEIR_CALL} -05 a35")), false);
     }
 
     // Regression: slash callsigns with no country must parse correctly.
@@ -2870,30 +2801,6 @@ static class JimmyTests
             EnqueueDecodeMessage.WsjtxCountry("ALASKA"), "Alaska");
         CheckStr("WsjtxCountry: distinct entity name preserved, only case changes (2)",
             EnqueueDecodeMessage.WsjtxCountry("GUANTANAMO BAY"), "Guantanamo Bay");
-    }
-
-    // IsFoxHound() is a suffix heuristic only — /H may be a Hound callsign OR a
-    // legitimate portable suffix. SpecialOperationMode in StatusMessage is the
-    // authoritative source. These tests verify the heuristic rule, not blocking.
-    static void FoxHoundTests()
-    {
-        Console.WriteLine("\n── Possible F/H Detection (suffix heuristic, not authoritative) ──");
-        Check("Possible F/H: CQ from /H call",          WsjtxMessage.IsFoxHound("CQ W5C/H"),                     true);
-        Check("Possible F/H: CQ /H with grid",           WsjtxMessage.IsFoxHound("CQ W5C/H EM63"),                true);
-        Check("Possible F/H: /H report to me",           WsjtxMessage.IsFoxHound($"{MY_CALL} W5C/H -03"),         true);
-        Check("Possible F/H: /H 73 to me",               WsjtxMessage.IsFoxHound($"{MY_CALL} W5C/H 73"),          true);
-        Check("Possible F/H: /H RR73 to me",             WsjtxMessage.IsFoxHound($"{MY_CALL} W5C/H RR73"),        true);
-        Check("Possible F/H: to-call is /H",             WsjtxMessage.IsFoxHound($"W5C/H {MY_CALL} RR73"),        true);
-        // Normal FT8 must NOT be flagged as possible F/H
-        Check("Possible F/H: normal CQ is NOT",          WsjtxMessage.IsFoxHound($"CQ {THEIR_CALL} EM63"),        false);
-        Check("Possible F/H: normal report is NOT",      WsjtxMessage.IsFoxHound($"{MY_CALL} {THEIR_CALL} -03"),  false);
-        Check("Possible F/H: normal 73 is NOT",          WsjtxMessage.IsFoxHound($"{MY_CALL} {THEIR_CALL} 73"),   false);
-        // Other slash-suffix portable calls must NOT be flagged as possible F/H
-        Check("Possible F/H: /P call is NOT",            WsjtxMessage.IsFoxHound($"CQ W5C/P EM63"),               false);
-        Check("Possible F/H: /M call is NOT",            WsjtxMessage.IsFoxHound($"CQ W5C/M"),                    false);
-        // Safety: null and empty input
-        Check("Possible F/H: null is NOT",               WsjtxMessage.IsFoxHound(null),                           false);
-        Check("Possible F/H: empty is NOT",              WsjtxMessage.IsFoxHound(""),                             false);
     }
 
     // ── HRC filter enum values ────────────────────────────────────────────────
@@ -3702,25 +3609,18 @@ static class JimmyTests
                     expectNewOnBand: true, expectNewAnyBand: true, expectNewCountry: false, expectNewCountryOnBand: false,
                     expectCountry: "Brazil", expectContinent: "SA", expectIsDx: true, expectGridForAzDist: "GG66");
 
-                // Case F: W5C/H -- deliberately absent from the fixture table (matches
-                // JimmyReplay.py's own country=None/continent=None test case) -- must not
-                // crash, everything stays at conservative defaults. IsDx=true here (not
-                // the general unresolved-continent default of false) because W5C/H itself
-                // ends in /H -- confirmed against real wire behavior via live A6 field
-                // testing 2026-07-16 (wire IsDx=true for this exact call).
-                CheckFieldParity(engine, "W5C/H (unresolvable, no fixture data, /H suffix)", "CQ W5C/H", band, myGrid, myContinent,
+                // Case F: W5C/H -- deliberately absent from the fixture table -- must not
+                // crash, everything stays at conservative defaults (IsDx false: continent
+                // unresolved). Since 2026-12-26 a /H call has no special case: WSJT-X's Fox
+                // and Hound never used /H, and Nexus has no such rule.
+                CheckFieldParity(engine, "W5C/H (unresolvable, no fixture data)", "CQ W5C/H", band, myGrid, myContinent,
                     expectNewOnBand: true, expectNewAnyBand: true, expectNewCountry: false, expectNewCountryOnBand: false,
-                    expectCountry: "", expectContinent: "", expectIsDx: true, expectGridForAzDist: null);
+                    expectCountry: "", expectContinent: "", expectIsDx: false, expectGridForAzDist: null);
 
-                // Case F2: K1ABC/H -- regression test for the /H-suffix fix itself. This
-                // fixture entry DOES have real data (Country/Continent/Dxcc/Grid, see
-                // TestFixtureLookupProvider), proving the fix actively SKIPS using it
-                // (rather than the fixture simply having no entry, like Case F above) --
-                // mirrors real QRZ/Club Log data confidently resolving a /H station's base
-                // callsign to its home location, which Classify() must not trust.
-                CheckFieldParity(engine, "K1ABC/H (/H suffix must skip real fixture data)", "CQ K1ABC/H", band, myGrid, myContinent,
+                // Case F2: K1ABC/H -- an ordinary portable call: its fixture data is used.
+                CheckFieldParity(engine, "K1ABC/H (resolved like any portable call)", "CQ K1ABC/H", band, myGrid, myContinent,
                     expectNewOnBand: true, expectNewAnyBand: true, expectNewCountry: false, expectNewCountryOnBand: false,
-                    expectCountry: "", expectContinent: "", expectIsDx: true, expectGridForAzDist: null);
+                    expectCountry: "USA", expectContinent: "NA", expectIsDx: false, expectGridForAzDist: "EM63");
 
                 // Case G: K3ZK -- regression test for a real bug found via live A6 field
                 // testing 2026-07-16 (user-reported: US-state display substitution silently
@@ -4805,12 +4705,12 @@ static class JimmyTests
     // toCall == null gate, and DirectApplyStatus's completion block never matched a bracketed
     // TxNow against a bracket-free callInProg -- CONFIRMED live (W1AW/2 stalled ~3 min,
     // unlogged). The fix runs the SAME cleaning the mature UDP byte parsers always did
-    // (WsjtxMessage.NormalizeDecodedMessage: " ? aN" / " aN" AP markers + hashed-call unwrap)
+    // (WsjtxMessage.NormalizeDecodedMessage: hashed-call unwrap)
     // on each Direct decode row and on TxNow. An unresolved "<...>" normalizes to "..." and
     // stays rejected. ──
     static void DirectDecodeNormalizationTests()
     {
-        Console.WriteLine("\n── Direct decode/TxNow normalization: hashed <compound> calls + AP suffixes reach the shared QSO paths (mature UDP parity) -- THE FIX ──");
+        Console.WriteLine("\n── Direct decode/TxNow normalization: hashed <compound> calls reach the shared QSO paths (mature UDP parity) -- THE FIX ──");
 
         string goodDb = Path.Combine(Path.GetTempPath(), "JimmyTest_Norm_" + Guid.NewGuid().ToString("N") + ".db");
         string prev = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
@@ -10418,51 +10318,6 @@ static class JimmyTests
             ["state"] = state, ["country"] = "Test", ["dxcc"] = (long)dxcc, ["cq_zone"] = (long)zone,
             ["lotw_qsl_rcvd"] = lotwRcvd, ["qrz_qsl_rcvd"] = qrzRcvd, ["source"] = "MANUAL", ["continent"] = continent,
         });
-    }
-
-    // Verify that each AP-suffixed message, once stripped, classifies correctly.
-    //
-    // IsInvalidType does NOT cover contest/FD exchanges — they are handled by a
-    // separate isContest branch in ProcessDecodeMsg before IsInvalidType is
-    // checked.  So IsInvalidType("KB0UZT K4YT 2A MO") == true is intentional.
-    static void ApChainTests()
-    {
-        Console.WriteLine("\n── AP Suffix: strip then classify ──");
-
-        // Cases 0-2: non-contest messages — IsInvalidType=false after strip
-        string[] nonContest = {
-            $"{MY_CALL} {THEIR_CALL} -05 a35",   // signal report
-            $"CQ {THEIR_CALL} EM63 a1",           // plain CQ
-            $"{MY_CALL} {THEIR_CALL} EM63 a35",  // grid reply
-        };
-        bool[] expectReport = { true,  false, false };
-        bool[] expectCq     = { false, true,  false };
-        bool[] expectReply  = { false, false, true  };
-
-        for (int n = 0; n < nonContest.Length; n++)
-        {
-            string s = StripApSuffix(nonContest[n]);
-            Check($"case {n}: IsInvalidType=false after strip",  NX.IsInvalidType(s), false);
-            Check($"case {n}: IsContest=false after strip",      NX.IsContest(s),     false);
-            Check($"case {n}: IsReport",   NX.IsReport(s), expectReport[n]);
-            Check($"case {n}: IsCQ",       NX.IsCQ(s),     expectCq[n]);
-            Check($"case {n}: IsReply",    NX.IsReply(s),   expectReply[n]);
-        }
-
-        // Regression: short AP suffix " a2" on a report must not survive as contest tokens.
-        // Scenario: WSJT-X sends "KB0UZT K4YT -04                      a2" (old RC format).
-        // After strip → "KB0UZT K4YT -04".  IsContest must be False; IsReport must be True.
-        string f4dwb = StripApSuffix($"{MY_CALL} {THEIR_CALL} -04                      a2");
-        CheckStr("F4DWB-style: stripped correctly",   f4dwb, $"{MY_CALL} {THEIR_CALL} -04");
-        Check("F4DWB-style: IsContest=False after strip", NX.IsContest(f4dwb), false);
-        Check("F4DWB-style: IsReport=True after strip",   NX.IsReport(f4dwb),  true);
-
-        // Case 3: FD exchange -- IsContest=true. Nexus reads it as its own Field Day kind (not
-        // "other"), and the decode gate passes it only when it is to us, as before.
-        string fd = StripApSuffix($"{MY_CALL} {THEIR_CALL} 2A MO a35");
-        CheckStr("case 3: stripped FD exchange",  fd, $"{MY_CALL} {THEIR_CALL} 2A MO");
-        Check("case 3: IsContest=true",           NX.IsContest(fd), true);
-        Check("case 3: Field Day kind, not 'other'", NX.IsInvalidType(fd), false);
     }
 
     // ── TEMPORARY one-off verification, not part of the regular suite ─────────
@@ -21247,6 +21102,18 @@ static class JimmyTests
                 try { db.SearchQsos(null, null, null, null, 500, "callsign; DROP TABLE qso", "x"); } catch (ArgumentException) { refused = true; }
                 Check("only listed fields can be searched", refused, true);
 
+                // My call (Nexus 1.27): the station call, else the operator; exact, so /P is its own.
+                void M(string call, string station, string op) => SeedQso(db, new Dictionary<string, object>
+                {
+                    ["callsign"] = call, ["band"] = "20m", ["mode"] = "FT8", ["qso_date"] = "20261101", ["time_on"] = "1200",
+                    ["source"] = "MANUAL", ["station_call"] = station, ["operator_call"] = op,
+                });
+                M("DL1AA", "KB0UZT", "KB0UZT"); M("DL2BB", "KB0UZT/P", "KB0UZT"); M("DL3CC", "", "kb0uzt");
+                Check("My call: station call, else operator, exact",
+                    Calls(db.SearchQsos(null, null, "20261101", "20261101", 500, madeAs: "KB0UZT")) == "DL1AA,DL3CC", true);
+                Check("My call: counted the same way",
+                    db.MadeAsCounts().Any(c => c.Call == "KB0UZT" && c.Count == 2) && db.MadeAsCounts().Any(c => c.Call == "KB0UZT/P" && c.Count == 1), true);
+
                 // Upload status filter (operator, 2026-10-05: find the contacts LoTW never got).
                 void U(string call, string lotwUp, string lotwRcvd, string hrdUp) => SeedQso(db, new Dictionary<string, object>
                 {
@@ -23619,6 +23486,7 @@ static class JimmyTests
         Check("FT8 to FT4 leaves the expected mode alone", WsjtxClient.ExpectedSidebandAfterModeChange("FT8", "FT4", "USB") == null, true);
         Check("PSK31 20 m is 14.070", ChatModes.DialHz(ChatModes.Psk, 5, k => null) == 14070000, true);
         Check("JS8 40 m is 7.078", ChatModes.DialHz(ChatModes.Js8, 3, k => null) == 7078000, true);
+        Check("JS8 30 m is 10.130", ChatModes.DialHz(ChatModes.Js8, 4, k => null) == 10130000, true);
         Check("an Options frequency wins over Nexus's", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "14085000" : null) == 14085000, true);
         Check("a saved 0 means no frequency on that band", ChatModes.DialHz(ChatModes.Rtty, 5, k => k == "chatFreq.rtty.5" ? "0" : null) == null, true);
         Check("CW has no list: an Options value is ignored", ChatModes.DialHz(ChatModes.Cw, 3, k => "7040000") == 7030000, true);
@@ -23786,11 +23654,26 @@ static class JimmyTests
             settings.LoadFromIni(ini);
             Check("a saved FT2 frequency row loads (it used to be dropped as an unknown mode)",
                 settings.Bands[5].Count == 2 && settings.Bands[5].Exists(e => e.Mode == "FT2" && e.FreqKHz == 14084), true);
+
+            // 2026-12-26: tenths of a kHz, and which rows are default or main, survive a save.
+            var two = new FrequencySettings();
+            two.Bands[3].Add(new FrequencyEntry { Mode = "FT4", FreqKHz = 7047.5m, IsDefault = true });
+            two.Bands[2].Add(new FrequencyEntry { Mode = "FT8", FreqKHz = 5357 });
+            two.Bands[2].Add(new FrequencyEntry { Mode = "FT8", FreqKHz = 5371.5m, IsMain = true });
+            two.SaveToIni(ini);
+            var back = new FrequencySettings();
+            back.LoadFromIni(ini);
+            Check("frequencies: 7047.5 and the default mark come back",
+                back.Bands[3].Exists(e => e.FreqKHz == 7047.5m && e.IsDefault && !e.IsMain), true);
+            Check("frequencies: the main row is used, not the lowest",
+                FrequencySettings.MainFor(back.Bands[2], "FT8")?.FreqKHz == 5371.5m, true);
+            Check("frequencies: with no main mark, the lowest is used",
+                FrequencySettings.MainFor(new List<FrequencyEntry> { new FrequencyEntry { Mode = "FT8", FreqKHz = 5371.5m }, new FrequencyEntry { Mode = "FT8", FreqKHz = 5357 } }.OrderBy(e => e.FreqKHz).ToList(), "FT8")?.FreqKHz == 5357, true);
         }
         finally { try { File.Delete(tmpIniPath); } catch { } }
 
         var bandsMeters = new List<int> { 160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6 };
-        IEnumerable<int> Dials(int idx, string tier) => bandsMeters[idx] == 20 ? (tier == "FT2" ? new[] { 14084 } : new[] { 14074 }) : new int[0];
+        IEnumerable<decimal> Dials(int idx, string tier) => bandsMeters[idx] == 20 ? (tier == "FT2" ? new decimal[] { 14084 } : new decimal[] { 14074 }) : new decimal[0];
         var p = WsjtxClient.PlanSpot("k1abc", "FT2", 14084.5, bandsMeters, Dials);
         Check("an FT2 spot is prepared on the FT2 dial", p.Ok && p.Tier == "FT2" && p.Band == "20m" && p.DialKHz == 14084, true);
         Check("FT2 is in the even/odd label for spots too",
@@ -23802,9 +23685,9 @@ static class JimmyTests
     {
         Console.WriteLine("\n── Prepare this station: the plan, the listing, and transmit staying off ──");
         var bandsMeters = new List<int> { 160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6 };
-        IEnumerable<int> Dials(int idx, string tier) =>
-            bandsMeters[idx] == 20 ? (tier == "FT8" ? new[] { 14074 } : new[] { 14080 })
-            : bandsMeters[idx] == 40 ? (tier == "FT8" ? new[] { 7074 } : new[] { 7047 }) : new int[0];
+        IEnumerable<decimal> Dials(int idx, string tier) =>
+            bandsMeters[idx] == 20 ? (tier == "FT8" ? new decimal[] { 14074 } : new decimal[] { 14080 })
+            : bandsMeters[idx] == 40 ? (tier == "FT8" ? new decimal[] { 7074 } : new decimal[] { 7047.5m }) : new decimal[0];
         WsjtxClient.SpotPlan Plan(string mode, double khz) => WsjtxClient.PlanSpot("k1abc", mode, khz, bandsMeters, Dials);
 
         var p = Plan("FT8", 14074.0);
@@ -23812,7 +23695,7 @@ static class JimmyTests
         p = Plan("ft8", 14075.3);
         Check("a spot that gives the signal's own frequency, a little above the dial: the dial", p.Ok && p.DialKHz == 14074 && !p.OffUsual, true);
         p = Plan("FT4", 7047.5);
-        Check("an FT4 spot uses the FT4 dial, not the FT8 one", p.Ok && p.Tier == "FT4" && p.Band == "40m" && p.DialKHz == 7047, true);
+        Check("an FT4 spot uses the FT4 dial, not the FT8 one", p.Ok && p.Tier == "FT4" && p.Band == "40m" && p.DialKHz == 7047.5m, true);
         p = Plan("FT8", 14090.0);
         Check("an unusual frequency is used as spotted, never moved to the usual one, and it says so",
             p.Ok && p.DialKHz == 14090 && p.OffUsual && p.Sentence().Contains("not a usual FT8 frequency"), true);
@@ -24996,6 +24879,19 @@ static class JimmyTests
         Check("ptt: a line alone waits for a refused over first", wc.ApplyPttLine("pttUnconfirmed", "The rig did not answer the PTT key in time.", t.AddSeconds(60)) == null, true);
         CheckStr("ptt: then it is said", wc.ApplyPttLine("pttUnconfirmed", "The rig did not answer the PTT key in time.", t.AddSeconds(63)),
             "PTT not confirmed: The rig did not answer the PTT key in time.");
+        // Nexus 1.27 (#706): an unkey the radio has not confirmed is said once, and once when it does.
+        string unkey = "The radio has not confirmed it stopped transmitting. If it is still on the air, unkey it at the radio.";
+        CheckStr("unkey: said once", wc.ApplyUnkeyLine("unkeyUnconfirmed", unkey), "Radio may still be transmitting: " + unkey);
+        Check("unkey: not again while it lasts", wc.ApplyUnkeyLine("unkeyUnconfirmed", unkey) == null, true);
+        CheckStr("unkey: stopped, once", wc.ApplyUnkeyLine(null, null), "Radio: stopped transmitting.");
+        Check("unkey: quiet after", wc.ApplyUnkeyLine(null, null) == null, true);
+        Check("unkey: a PTT line is not this", wc.ApplyUnkeyLine("ptt", "x") == null, true);
+        // Nexus 1.27 (#700): the log copy's answer, as Options reads it.
+        CheckStr("log copy: refused", OptionsDlg.LogCopyText("{\"ok\":false,\"why\":\"folderGone\",\"detail\":\"x\"}", out _, out _),
+            "Not done: the folder is not there (unplugged, renamed, or the share is away).");
+        CheckStr("log copy: on, made", OptionsDlg.LogCopyText("{\"ok\":true,\"view\":{\"on\":true,\"folder\":\"D:\\\\Logs\",\"last\":{\"at\":0,\"contacts\":1234,\"path\":\"D:\\\\Logs\\\\log.adi\"},\"held\":0}}", out bool? lcOn, out string lcFolder),
+            "On. Last copy at an unknown time, 1,234 contacts, D:\\Logs\\log.adi.");
+        Check("log copy: on and folder read", lcOn == true && lcFolder == "D:\\Logs", true);
     }
 
     static void SupportReportFolderTests()

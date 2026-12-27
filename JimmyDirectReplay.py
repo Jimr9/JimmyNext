@@ -771,15 +771,11 @@ def group2_cq_messages(engine, v):
          verify_fn=lambda: v.check_queue_contains(THEIR_CALL, f"D: {THEIR_CALL} in queue from CQ POTA"))
 
 
-def group3_ap_suffix(engine, v):
-    print("  ─ Group 3: WSJT-X 3.0 AP suffix -- stripped before classifying ─")
-    step(f"AP report: {MY_CALL} {THEIR_CALL} -05 a35", "Strips to -05; report accepted",
-         lambda: engine.send_decode(f"{MY_CALL} {THEIR_CALL} -05 a35", from_call=THEIR_CALL),
-         verify_fn=lambda: v.check_queue_contains(THEIR_CALL, f"D: {THEIR_CALL} in queue (AP-stripped report)"))
-
-    step(f"AP CQ: CQ {THEIR_CALL} EM63 a1", "Strips to CQ K4YT EM63; accepted",
-         lambda: engine.send_decode(f"CQ {THEIR_CALL} EM63 a1", from_call=THEIR_CALL),
-         verify_fn=lambda: v.check_queue_contains(THEIR_CALL, f"D: {THEIR_CALL} in queue (AP-stripped CQ)"))
+def group3_retired_note():
+    print("  ─ Group 3 (WSJT-X 3.0 AP suffix) -- RETIRED 2026-12-26 ─")
+    print("    WSJT-X put an AP mark (' a35', ' ? a2') at the end of a decode's text. Nexus")
+    print("    never does (it flags the row instead), so Jimmy Next no longer strips one.")
+    print()
 
 
 def group4_contest_field_day(engine, v):
@@ -930,11 +926,11 @@ def group6_recall_after_prior_qso(engine, v, prior_call):
 
 
 def group7_slash_callsign(engine, v):
-    print("  ─ Group 7: W5C/H -- /H is possible F/H only, must queue ─")
+    print("  ─ Group 7: W5C/H -- a /H call is an ordinary portable call, must queue ─")
     call = "W5C/H"
-    step(f"CQ {call}", "Possible F/H: must queue (suffix heuristic only, not authoritative)",
+    step(f"CQ {call}", "Must queue",
          lambda: engine.send_decode(f"CQ {call}", from_call=call),
-         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (Possible F/H)"))
+         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (/H call)"))
 
 
 def group8_sota_cq(engine, v):
@@ -947,11 +943,9 @@ def group8_sota_cq(engine, v):
              "add 'SOTA' to the directed CQ alert text box in Options"))
 
 
-def group9_short_ap_suffix(engine, v):
-    print("  ─ Group 9: Short AP suffix (' a2') -- report must be accepted ─")
-    step(f"AP a2 report: {MY_CALL} {THEIR_CALL} -04 a2", "Strips to -04; accepted as report",
-         lambda: engine.send_decode(f"{MY_CALL} {THEIR_CALL} -04 a2", from_call=THEIR_CALL),
-         verify_fn=lambda: v.check_queue_contains(THEIR_CALL, f"D: {THEIR_CALL} in queue (short AP a2 stripped)"))
+def group9_retired_note():
+    print("  ─ Group 9 (short AP suffix ' a2') -- RETIRED 2026-12-26, as Group 3 ─")
+    print()
 
 
 def group10_period_checks(engine, v):
@@ -980,15 +974,15 @@ def group10_period_checks(engine, v):
 
 
 def group11_fox_hound_detection(engine, v):
-    print("  ─ Group 11: /H detection -- Possible F/H, queued normally ─")
+    print("  ─ Group 11: /H call -- queued normally ─")
     call = "K1ABC/H"
     step(f"CQ from /H hound: CQ {call}", "Must be queued (not suppressed)",
          lambda: engine.send_decode(f"CQ {call}", from_call=call),
-         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (Possible F/H)"))
+         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (/H call)"))
 
     step(f"/H calling me: {MY_CALL} {call} -03", "Must be queued",
          lambda: engine.send_decode(f"{MY_CALL} {call} -03", from_call=call),
-         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (Possible F/H report)"))
+         verify_fn=lambda: v.check_queue_contains(call, f"D: {call} in queue (/H call report)"))
 
     # Real behavior difference from the old UDP harness, root-caused rather than papered
     # over: WsjtxClient.cs's ProcessDecodeMsg (shared by both transports) only reaches its
@@ -1280,13 +1274,13 @@ def run_tests(engine, v):
 
     group1_station_calling_me(engine, v)
     group2_cq_messages(engine, v)
-    group3_ap_suffix(engine, v)
+    group3_retired_note()
     group4_contest_field_day(engine, v)
     logged_call = group5_final_73_after_qso_logged(engine, v)
     group6_recall_after_prior_qso(engine, v, logged_call)
     group7_slash_callsign(engine, v)
     group8_sota_cq(engine, v)
-    group9_short_ap_suffix(engine, v)
+    group9_retired_note()
     group10_period_checks(engine, v)
     group11_fox_hound_detection(engine, v)
     group12_hrc_filter_baseline(engine, v)

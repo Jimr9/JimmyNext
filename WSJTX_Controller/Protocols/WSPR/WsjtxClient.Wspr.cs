@@ -106,7 +106,7 @@ namespace WSJTX_Controller
                 CloseWsprWindowQuietly();
                 bool retune = _wsprReturnPending && newMode == _wsprReturnMode && bandIdx is int b
                     && b == _wsprReturnBandIdx && _wsprReturnDialHz > 0
-                    && bandToFreq(b) is int homeKHz && (ulong)homeKHz * 1000UL != _wsprReturnDialHz;
+                    && bandToFreq(b) is decimal homeKHz && (ulong)(homeKHz * 1000) != _wsprReturnDialHz;
                 if (retune) RetuneBand((int)bandIdx, (uint)_wsprReturnDialHz, "WsprReturn", bandToSideband((int)bandIdx));
                 if (!ChatModes.IsChat(newMode)) HoldFtDialForReturn(retune ? _wsprReturnDialHz : 0);
                 _wsprReturnPending = false;

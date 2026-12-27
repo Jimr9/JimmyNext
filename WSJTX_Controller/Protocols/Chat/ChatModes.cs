@@ -52,7 +52,7 @@ namespace WSJTX_Controller
         internal static readonly string[] ReadingNames = { "By word", "By character", "By line", "By sentence" };
         internal static readonly string[] SpeakNames = { "Everything", "Only text with my call", "Nothing, show only" };
 
-        // ── Frequencies: Nexus's own tables (tempo-app bandplan.rs at v1.26.4: rtty_band_plan,
+        // ── Frequencies: Nexus's own tables (tempo-app bandplan.rs at v1.27.0-beta.1: rtty_band_plan,
         // psk_band_plan, jtty_band_plan, js8_band_plan), index-aligned with WsjtxClient.BandMeters
         // (160, 80, 60, 40, 30, 20, 17, 15, 12, 10, 6 m). Where Nexus lists a US and a DX dial for
         // 40 m, this is the US one. Options > Chat Frequencies can change any of them.
@@ -61,7 +61,7 @@ namespace WSJTX_Controller
             ["rtty"] = new long?[] { 1838000, 3590000, null, 7080000, 10142000, 14083000, 18105000, 21083000, 24920000, 28083000, null },
             ["psk"] = new long?[] { 1838000, 3580000, null, 7070000, 10141000, 14070000, 18097000, 21070000, 24920000, 28120000, 50290000 },
             ["jtty"] = new long?[] { 1838000, 3575000, null, 7090000, 10140000, 14090000, 18100000, 21090000, 24920000, 28090000, 50160000 },
-            ["js8"] = new long?[] { 1843500, 3578000, 5363000, 7078000, null, 14078000, 18104000, 21078000, 24922000, 28078000, 50318000 },
+            ["js8"] = new long?[] { 1843500, 3578000, 5363000, 7078000, 10130000, 14078000, 18104000, 21078000, 24922000, 28078000, 50318000 },
         };
 
         // CW has no list (Nexus keeps none: CW is spread across the bottom of each band). The band

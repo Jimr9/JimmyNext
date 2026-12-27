@@ -1,5 +1,5 @@
 diff --git a/src/slot.rs b/src/slot.rs
-index ac7a7ec68..97bfb1423 100644
+index e5a5cb8..013c314 100644
 --- a/src/slot.rs
 +++ b/src/slot.rs
 @@ -674,7 +674,17 @@ pub(crate) fn apply_tx_dial_shift(

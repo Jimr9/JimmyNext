@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace WSJTX_Controller
@@ -10,7 +11,16 @@ namespace WSJTX_Controller
     public class FrequencyEntry
     {
         public string Mode { get; set; }        // "FT8", "FT4" or "FT2"
-        public int FreqKHz { get; set; }
+        // kHz, to the tenth (2026-12-26): Nexus's 40 m FT4 dial is 7047.5.
+        public decimal FreqKHz { get; set; }
+        // A default row follows Nexus's own dial for its band and mode (WsjtxClient's FT_BANDPLAN,
+        // with Nexus's 60 m rule for the station's call); a typed one keeps what the operator
+        // set. Rows saved before 2026-12-26 load as typed: nobody's frequency moves by itself
+        // until Options > Frequencies' Reset this band / Reset all frequencies.
+        public bool IsDefault { get; set; }
+        // The band's main frequency for this mode (where band keys, band up and down and a return
+        // from another protocol go), chosen by the operator; at most one per band and mode.
+        public bool IsMain { get; set; }
         public Keys Hotkey { get; set; } = Keys.None;
         // T18 fix, 2026-08-23 (CONFIRMED bug -- Jimmy test fix list item 17-18): FrequencyEntry
         // previously had no way to represent sideband at all -- RetuneBand (WsjtxClient.
@@ -24,7 +34,9 @@ namespace WSJTX_Controller
         // -- see WsjtxClient.Direct.cs's own DirectSetFrequency comment).
         public string Sideband { get; set; } = "USB";
 
-        public FrequencyEntry Clone() => new FrequencyEntry { Mode = Mode, FreqKHz = FreqKHz, Hotkey = Hotkey, Sideband = Sideband };
+        public FrequencyEntry Clone() => new FrequencyEntry { Mode = Mode, FreqKHz = FreqKHz, Hotkey = Hotkey, Sideband = Sideband, IsDefault = IsDefault, IsMain = IsMain };
+
+        internal static string KHzText(decimal kHz) => kHz.ToString("0.###", CultureInfo.InvariantCulture);
     }
 
     // Options > Frequencies tab, rebuilt 2026-08-12 from the old fixed one-override-per-band
@@ -69,23 +81,59 @@ namespace WSJTX_Controller
                 if (!int.TryParse(parts[0], out int bandIdx) || bandIdx < 0 || bandIdx >= Bands.Length) continue;
                 string mode = parts[1];
                 if (mode != "FT8" && mode != "FT4" && mode != "FT2") continue;
-                if (!int.TryParse(parts[2], out int freqKHz) || freqKHz <= 0) continue;
+                if (!decimal.TryParse(parts[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal freqKHz) || freqKHz <= 0) continue;
                 if (!int.TryParse(parts[3], out int hotkeyVal)) continue;
                 string sideband = "USB";
                 if (parts.Length == 5 && (parts[4] == "USB" || parts[4] == "LSB")) sideband = parts[4];
                 Bands[bandIdx].Add(new FrequencyEntry { Mode = mode, FreqKHz = freqKHz, Hotkey = (Keys)hotkeyVal, Sideband = sideband });
             }
+            // Which rows are default and which are main: kept in their own keys, so a row stays the
+            // five fields every earlier build reads ("band:mode:kHz" each, separated by ";").
+            MarkRows(ini.Read("freqDefaultRows"), e => e.IsDefault = true);
+            MarkRows(ini.Read("freqMainRows"), e => e.IsMain = true);
             for (int i = 0; i < Bands.Length; i++)
                 Bands[i].Sort((a, b) => a.FreqKHz.CompareTo(b.FreqKHz));
+        }
+
+        private void MarkRows(string raw, System.Action<FrequencyEntry> mark)
+        {
+            if (string.IsNullOrEmpty(raw)) return;
+            foreach (string row in raw.Split(';'))
+            {
+                string[] p = row.Split(':');
+                if (p.Length != 3 || !int.TryParse(p[0], out int b) || b < 0 || b >= Bands.Length) continue;
+                if (!decimal.TryParse(p[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal khz)) continue;
+                var e = Bands[b].Find(x => x.Mode == p[1] && x.FreqKHz == khz);
+                if (e != null) mark(e);
+            }
         }
 
         public void SaveToIni(IniFile ini)
         {
             var parts = new List<string>();
+            var defaults = new List<string>();
+            var mains = new List<string>();
             for (int i = 0; i < Bands.Length; i++)
                 foreach (var e in Bands[i])
-                    parts.Add($"{i}:{e.Mode}:{e.FreqKHz}:{(int)e.Hotkey}:{e.Sideband}");
+                {
+                    string id = $"{i}:{e.Mode}:{FrequencyEntry.KHzText(e.FreqKHz)}";
+                    parts.Add($"{id}:{(int)e.Hotkey}:{e.Sideband}");
+                    if (e.IsDefault) defaults.Add(id);
+                    if (e.IsMain) mains.Add(id);
+                }
             ini.Write("freqEntries", string.Join(";", parts));
+            ini.Write("freqDefaultRows", string.Join(";", defaults));
+            ini.Write("freqMainRows", string.Join(";", mains));
+        }
+
+        // A band's main row for a mode: the one the operator marked main, else the default row,
+        // else the lowest (the rows are kept sorted). null when the band has no row for it.
+        internal static FrequencyEntry MainFor(List<FrequencyEntry> band, string mode)
+        {
+            if (band == null) return null;
+            return band.Find(e => e.Mode == mode && e.IsMain)
+                ?? band.Find(e => e.Mode == mode && e.IsDefault)
+                ?? band.Find(e => e.Mode == mode);
         }
     }
 }

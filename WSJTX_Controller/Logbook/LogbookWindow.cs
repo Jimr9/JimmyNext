@@ -139,6 +139,8 @@ namespace WSJTX_Controller
         private Button   _editClearBtn;
         private ComboBox _editFieldCb;    // "Search in": All fields, or one field (2026-10-02)
         private ComboBox _editUploadCb;   // "Upload status": Any, or one service and state (2026-10-06)
+        private ComboBox _editMadeAsCb;   // "My call": Any, or the contacts made under one of your calls (Nexus 1.27)
+        private readonly List<string> _editMadeAsValues = new List<string>();   // null = Any, "" = none recorded
         private TextBox  _editTextTb;     // "Search for"
         private Label    _editCountLbl;
         private ListView _editLv;
@@ -844,6 +846,24 @@ namespace WSJTX_Controller
             _editTextTb.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoEditSearch(); } };
             header.Controls.Add(_editTextTb);
 
+            // My call (Nexus 1.27): every call your contacts were made under, with how many each, and
+            // "None recorded". Read afresh each time it gets the focus. With Export, a file of one
+            // call's contacts.
+            header.Controls.Add(new Label { Text = "My call:", Font = font, Location = new Point(422, 37), AutoSize = true });
+            _editMadeAsCb = new ComboBox
+            {
+                Font           = font,
+                Location       = new Point(476, 34),
+                Size           = new Size(170, 21),
+                DropDownStyle  = ComboBoxStyle.DropDownList,
+                TabIndex       = 5,
+                AccessibleName = "My call",
+            };
+            _editMadeAsCb.Enter += (s, e) => RefreshMadeAsList();
+            _editMadeAsCb.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoEditSearch(); } };
+            header.Controls.Add(_editMadeAsCb);
+            RefreshMadeAsList();
+
             var sourceLbl = new Label { Text = "Source:", Font = font, Location = new Point(196, 11), AutoSize = true };
             header.Controls.Add(sourceLbl);
 
@@ -1063,6 +1083,36 @@ namespace WSJTX_Controller
             _editLogPanel.Controls.Add(footer);
         }
 
+        // The My call list, read from the log now; the call chosen stays chosen while it is there.
+        private void RefreshMadeAsList()
+        {
+            if (_editMadeAsCb == null) return;
+            int at = _editMadeAsCb.SelectedIndex;
+            string keep = at > 0 && at < _editMadeAsValues.Count ? _editMadeAsValues[at] : null;
+            var counts = _db?.MadeAsCounts() ?? new List<(string Call, int Count)>();
+            _editMadeAsCb.BeginUpdate();
+            try
+            {
+                _editMadeAsCb.Items.Clear();
+                _editMadeAsValues.Clear();
+                _editMadeAsCb.Items.Add("Any");
+                _editMadeAsValues.Add(null);
+                foreach (var (c, n) in counts.Where(x => x.Call.Length > 0))
+                {
+                    _editMadeAsCb.Items.Add($"{c}, {n:N0}");
+                    _editMadeAsValues.Add(c);
+                }
+                foreach (var (_, n) in counts.Where(x => x.Call.Length == 0))
+                {
+                    _editMadeAsCb.Items.Add($"None recorded, {n:N0}");
+                    _editMadeAsValues.Add("");
+                }
+                int again = keep == null ? 0 : _editMadeAsValues.IndexOf(keep);
+                _editMadeAsCb.SelectedIndex = again < 0 ? 0 : again;
+            }
+            finally { _editMadeAsCb.EndUpdate(); }
+        }
+
         private void ClearEditLog()
         {
             _editCallTb.Text = "";
@@ -1070,6 +1120,7 @@ namespace WSJTX_Controller
             _editTextTb.Text = "";
             _editSourceCb.SelectedIndex = 0;
             _editUploadCb.SelectedIndex = 0;
+            if (_editMadeAsCb.Items.Count > 0) _editMadeAsCb.SelectedIndex = 0;
             _editDateFromTb.Text = "";
             _editDateToTb.Text = "";
             _editLv.Items.Clear();
@@ -1113,7 +1164,9 @@ namespace WSJTX_Controller
                 string field  = _editFieldCb.SelectedIndex > 0 ? LogbookDb.SearchFields[_editFieldCb.SelectedIndex - 1].Column : null;
                 string text   = _editTextTb.Text.Trim();
                 int upload = _editUploadCb.SelectedIndex - 1;   // 0 = Any -> -1, no upload filter
-                var found = _db.SearchQsos(call, source, dFrom, dTo, int.MaxValue, field, text, upload);
+                int made = _editMadeAsCb.SelectedIndex;
+                string madeAs = made > 0 && made < _editMadeAsValues.Count ? _editMadeAsValues[made] : null;
+                var found = _db.SearchQsos(call, source, dFrom, dTo, int.MaxValue, field, text, upload, madeAs);
                 _editFoundIds = found.Select(q => q.Id).ToList();
                 var results = found.Take(EditListShown).ToList();
                 _editLv.BeginUpdate();

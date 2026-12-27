@@ -51,7 +51,8 @@ namespace WSJTX_Controller
             return $"{bands[(int)idx]}m";
         }
 
-        private int? bandToFreq(int? idx)
+        // kHz, to the tenth (2026-12-26).
+        private decimal? bandToFreq(int? idx)
         {
             if (idx == null || (int)idx < 0 || !HasBandTable(mode) || (int)idx >= bands.Count) return null;
             int i = (int)idx;
@@ -61,7 +62,7 @@ namespace WSJTX_Controller
             if (mode == "WSPR") return WsprBandPlan.DialKHz(i);
             // The chat window (2026-12-23): each chat mode's own list (Options > Chat Frequencies).
             if (ChatModes.ByLabel(mode) is ChatMode chat)
-                return ChatModes.DialHz(chat, i, ReadSetting) is long chatHz ? (int?)(chatHz / 1000) : null;
+                return ChatModes.DialHz(chat, i, ReadSetting) is long chatHz ? (decimal?)(chatHz / 1000m) : null;
 
             // Options > Frequencies: the first (lowest) entry for the current mode in this
             // band's list is its primary/canonical frequency -- empty (operator never
@@ -69,10 +70,11 @@ namespace WSJTX_Controller
             // single chokepoint BandUp/BandDown/SelectBand/RetuneBand/initial-connect all
             // resolve a band index to an actual frequency through, so this is sufficient
             // everywhere without touching any of those call sites.
-            foreach (var entry in ctrl.Frequencies.Bands[i])
-                if (entry.Mode == mode) return entry.FreqKHz;
+            // The band's main row (marked main, else the default row, else the lowest), 2026-12-26.
+            if (FrequencySettings.MainFor(ctrl.Frequencies.Bands[i], mode) is FrequencyEntry main) return main.FreqKHz;
 
-            return freqsDict[mode][i];
+            // 0 = the mode has no dial on this band (FT4 on 160 m and 60 m).
+            return DefaultFtKHz(mode, i) is decimal d && d > 0 ? d : (decimal?)null;
         }
 
         // T18 fix, 2026-08-23: bandToFreq's own sideband counterpart -- same chokepoint/lookup
@@ -84,9 +86,7 @@ namespace WSJTX_Controller
         private string bandToSideband(int? idx)
         {
             if (idx == null || (int)idx < 0 || (int)idx >= ctrl.Frequencies.Bands.Length) return "USB";
-            foreach (var entry in ctrl.Frequencies.Bands[(int)idx])
-                if (entry.Mode == mode) return entry.Sideband;
-            return "USB";
+            return FrequencySettings.MainFor(ctrl.Frequencies.Bands[(int)idx], mode)?.Sideband ?? "USB";
         }
 
         public bool BandUp()
@@ -155,7 +155,7 @@ namespace WSJTX_Controller
         // (not necessarily a band's primary/first entry the way SelectBand's bandToFreq lookup
         // always resolves to) -- switches mode first if the entry's mode differs from the
         // current one, matching Alt+M's own SetOperatingMode path.
-        public bool SelectFrequency(int targetIdx, string entryMode, int freqKHz, string sideband = "USB")
+        public bool SelectFrequency(int targetIdx, string entryMode, decimal freqKHz, string sideband = "USB")
         {
             if (targetIdx < 0 || targetIdx >= bands.Count) return false;
             if (freqKHz <= 0) return false;
@@ -167,7 +167,7 @@ namespace WSJTX_Controller
             Pause(true, false);
             CancelQso();
 
-            RetuneBand(targetIdx, (uint)(freqKHz * 1000), "SelectFrequency", sideband, $"{freqKHz} kHz");
+            RetuneBand(targetIdx, (uint)(freqKHz * 1000), "SelectFrequency", sideband, $"{FrequencyEntry.KHzText(freqKHz)} kHz");
             return true;
         }
 
@@ -212,7 +212,7 @@ namespace WSJTX_Controller
             RetuneBand(targetIdx,
                 mode == "WSPR" ? (uint)(WsprBandPlan.DialHz(targetIdx) ?? 0)
                 : ChatModes.ByLabel(mode) is ChatMode chat ? (uint)(ChatModes.DialHz(chat, targetIdx, ReadSetting) ?? 0)
-                : (uint)(bandToFreq(targetIdx) * 1000),
+                : (uint)((bandToFreq(targetIdx) ?? 0) * 1000),
                 caller, mode == "WSPR" ? "USB" : ChatModes.ByLabel(mode) is ChatMode c2 ? ChatSideband(c2) : bandToSideband(targetIdx), detail);
 
         // A mode with a dial for each band: the FT modes (freqsDict) and WSPR (WsprBandPlan).

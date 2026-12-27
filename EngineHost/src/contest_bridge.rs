@@ -53,9 +53,26 @@ pub fn install_call_resolver() {
 // contest is scored by. And a session that continues after a restart keeps the rules it was
 // entered with: rules_in_use records them, and a newer download waits until no session is active.
 
-const RULES_URL: &str = "https://hamradiotools.io/nexus/fd-rules.json";
+// Nexus 1.27 (src-tauri fd_rules_feed.rs): the file is published signed, with a detached minisign
+// signature beside it in the rolling `fd-rules` release, both fetched from there. A file that is
+// unsigned, signed by another key or altered is refused like an invalid one: nothing is written,
+// the rules in use stay. The kept copy is checked again at startup against the signature kept with
+// it, so a copy an earlier build fetched unsigned is not used.
+const RULES_URL: &str = "https://github.com/kd9taw/Nexus/releases/download/fd-rules/fd-rules.json";
+const RULES_SIG_URL: &str = "https://github.com/kd9taw/Nexus/releases/download/fd-rules/fd-rules.json.minisig";
+/// Nexus's rules-signing PUBLIC key (fd_rules_feed::PUBLIC_KEY, v1.27.0-beta.1). Keep with the pin.
+const RULES_PUBLIC_KEY: &str = "RWQSWHn13Y3tQHarvR24j1JeYscsH5fHQB1yiKCdq5M4brNtsF6qHsJ5";
+
+/// Nexus's `fd_rules_feed::verify`: Ok only for a file signed by [`RULES_PUBLIC_KEY`], unaltered.
+fn verify_rules(file: &[u8], sig: &str) -> Result<(), String> {
+    let key = minisign_verify::PublicKey::from_base64(RULES_PUBLIC_KEY)
+        .map_err(|e| format!("the rules-signing key is unreadable: {e}"))?;
+    let sig = minisign_verify::Signature::decode(sig).map_err(|e| format!("not a minisign signature: {e}"))?;
+    key.verify(file, &sig, false).map_err(|e| format!("signature does not match: {e}"))
+}
 
 fn rules_file(dir: &std::path::Path) -> PathBuf { dir.join("fd-rules.json") }
+fn rules_sig_file(dir: &std::path::Path) -> PathBuf { dir.join("fd-rules.json.minisig") }
 fn rules_meta_file(dir: &std::path::Path) -> PathBuf { dir.join("fd-rules.meta.json") }
 fn rules_in_use_file(dir: &std::path::Path) -> PathBuf { dir.join("fd-rules.in-use.txt") }
 
@@ -81,6 +98,11 @@ pub fn install_rules_at_startup(dir: &std::path::Path) {
         Ok(t) => t,
         Err(_) => return, // nothing downloaded: the bundled rules
     };
+    let sig = std::fs::read_to_string(rules_sig_file(dir)).unwrap_or_default();
+    if let Err(e) = verify_rules(text.as_bytes(), &sig) {
+        eprintln!("contest_bridge: downloaded contest rules not used ({e}) -- bundled rules active");
+        return;
+    }
     let session_active = dir.join("contest_session_instance.json").exists();
     if session_active {
         let in_use = std::fs::read_to_string(rules_in_use_file(dir)).unwrap_or_default();
@@ -139,6 +161,13 @@ pub fn rules_check(dir: &std::path::Path) -> String {
         Ok(t) => t,
         Err(e) => return format!("ERR could not download the contest rules: {e}"),
     };
+    let sig = match propagation::live::contests::fetch(RULES_SIG_URL) {
+        Ok(t) => t,
+        Err(e) => return format!("ERR could not download the contest rules' signature: {e}"),
+    };
+    if let Err(e) = verify_rules(text.as_bytes(), &sig) {
+        return format!("ERR the downloaded contest rules failed their signature check: {e}");
+    }
     let stats = match tempo_core::fd_rules::validate(&text) {
         Ok(s) => s,
         Err(e) => return format!("ERR the downloaded contest rules failed their check: {e}"),
@@ -150,6 +179,13 @@ pub fn rules_check(dir: &std::path::Path) -> String {
     if keep_file {
         let final_path = rules_file(dir);
         let tmp = final_path.with_extension(format!("json.{}.tmp", std::process::id()));
+        // The signature first, then the file: a crash between them leaves a pair that fails its
+        // check, so the bundled rules are used until the next check (as Nexus).
+        let sig_path = rules_sig_file(dir);
+        let sig_tmp = sig_path.with_extension(format!("minisig.{}.tmp", std::process::id()));
+        if let Err(e) = std::fs::write(&sig_tmp, &sig).and_then(|_| std::fs::rename(&sig_tmp, &sig_path)) {
+            return format!("ERR could not save the contest rules' signature: {e}");
+        }
         if let Err(e) = std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &final_path)) {
             return format!("ERR could not save the contest rules: {e}");
         }

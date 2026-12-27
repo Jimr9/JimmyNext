@@ -36,7 +36,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use propagation::model::SpaceWx;
 use propagation::{LiveSpots, PropAdvisor};
@@ -228,7 +228,16 @@ impl LiveFeedsCache {
                 static CLUSTER_STOP: AtomicBool = AtomicBool::new(false);
                 static CLUSTER_OUTBOX: Mutex<std::collections::VecDeque<String>> =
                     Mutex::new(std::collections::VecDeque::new());
-                tempo_net::cluster::run(
+                // Nexus 1.27: once the node takes the login it is asked, one time, for the spots
+                // it already holds (SH/DX/50), as Nexus's own start_human_cluster_feed does, so
+                // the DX Spots list does not start empty. Those come in as PAST spots, with
+                // their real age, and only those from the last 20 minutes (Nexus's
+                // SPOTS_WINDOW). The skimmer feed above is never asked, as in Nexus.
+                static RECENT_ASKS: Mutex<tempo_net::cluster::recent::RecentAsks> =
+                    Mutex::new(tempo_net::cluster::recent::RecentAsks::new());
+                const SPOTS_WINDOW: Duration = Duration::from_secs(1200);
+                let past_cache = cache.clone();
+                tempo_net::cluster::run_catching_up(
                     &addr,
                     &call,
                     |spot| {
@@ -243,6 +252,19 @@ impl LiveFeedsCache {
                     &cache.human_cluster_connected,
                     &CLUSTER_OUTBOX,
                     |_| {},
+                    Some(tempo_net::cluster::recent::CatchUp {
+                        asks: &RECENT_ASKS,
+                        wanted: &|| true,
+                        on_past: &mut |spot, age| {
+                            if age > SPOTS_WINDOW {
+                                return;
+                            }
+                            if let Ok(mut b) = past_cache.cluster_spots.lock() {
+                                b.push_past(spot.clone(), age, tempo_net::cluster::flat_voice_rank);
+                            }
+                        },
+                        on_silent: &mut || {},
+                    }),
                 );
             });
         }

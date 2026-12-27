@@ -139,7 +139,12 @@ impl LogHost {
             Err(e) => {
                 let why = e.to_string();
                 eng.set_log_path_resolved(log_path(dir), store_resolve())?;
-                eng.note_log_store_problem(&e);
+                // Nexus 1.27: the problem also says whether log.adi can be kept in its place.
+                let kept = log_file_can_be_kept(&log_path(dir));
+                if let Err(why) = &kept {
+                    eprintln!("[logbook] and log.adi cannot be kept there: {why}");
+                }
+                eng.note_log_store_problem(&e, kept.is_ok());
                 StoreKind::FileOnly { why }
             }
         };
@@ -1512,7 +1517,7 @@ pub fn log_export(engine: &Mutex<Engine>, args: LogFileArgs) -> serde_json::Valu
         let e = lock(engine);
         tempo_app::logexport::Source::of(&e)
     };
-    match tempo_app::logexport::export_logbook(&source, "adif", None, None, false) {
+    match tempo_app::logexport::export_logbook(&source, "adif", None, None, None, false) {
         Ok(x) => {
             let tmp = format!("{}.part", args.path);
             let written = std::fs::write(&tmp, x.text.as_bytes()).and_then(|_| std::fs::rename(&tmp, &args.path));
@@ -1554,6 +1559,21 @@ pub fn close(host: &LogHost, engine: &Mutex<Engine>, cap: Duration) -> FlushRepl
 
 fn lock(engine: &Mutex<Engine>) -> std::sync::MutexGuard<'_, Engine> {
     engine.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a session that could not open the database can keep its log in `log` (Nexus 1.27's
+/// `log_file_can_be_kept`, src-tauri lib.rs, verbatim): the file, when it is there, reads and
+/// takes an append, and when it is not, its folder takes one. Leaves nothing behind.
+fn log_file_can_be_kept(log: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::OpenOptions::new().read(true).append(true).open(log) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let probe = log.with_file_name(".nexus-write-probe");
+            std::fs::write(&probe, b"nexus")?;
+            std::fs::remove_file(&probe)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]

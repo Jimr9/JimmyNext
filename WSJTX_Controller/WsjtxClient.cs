@@ -264,15 +264,65 @@ namespace WSJTX_Controller
         // Read-only view for Options > Frequencies (OptionsDlg.cs) -- index-aligned with
         // freqsDict's own per-mode lists and FrequencySettings' override arrays.
         internal IReadOnlyList<int> BandsMeters => bands;
-        private Dictionary<string, List<int>> freqsDict = new Dictionary<string, List<int>>(){
-            {"FT8", new List<int>(){ 1840, 3573, 5357, 7074, 10136, 14074, 18100, 21074, 24915, 28074, 50313 }},
-            {"FT4", new List<int>(){ 1840, 3575, 5357, 7047, 10140, 14080, 18104, 21140, 24919, 28180, 50318 }},
+        // In kHz, to the tenth. Only the fallback until the engine's FT_BANDPLAN answer arrives
+        // (2026-12-26): Nexus's own stock tables at v1.27.0-beta.1, 60 m FT8 its US channel (the
+        // dial Nexus keeps when it cannot tell the call's country). 0 = no dial: Nexus has no
+        // 160 m or 60 m FT4 dial, and Jimmy's old ones (1840, 5357) sat on the FT8 dials.
+        private Dictionary<string, List<decimal>> freqsDict = new Dictionary<string, List<decimal>>(){
+            {"FT8", new List<decimal>(){ 1840, 3573, 5371.5m, 7074, 10136, 14074, 18100, 21074, 24915, 28074, 50313 }},
+            {"FT4", new List<decimal>(){ 0, 3575, 0, 7047.5m, 10140, 14080, 18104, 21140, 24919, 28180, 50318 }},
             // FT2 (2026-12-22): Nexus's FT2 plan (bandplan.rs ft2_band_plan, from Decodium).
-            {"FT2", new List<int>(){ 1843, 3578, 5360, 7062, 10144, 14084, 18108, 21144, 24923, 28184, 50316 }}};
-        // Read-only view for Options > Frequencies -- the built-in default (pre-override) values
-        // shown when a band has no operator override, and restored by "Restore all to defaults".
-        internal IReadOnlyDictionary<string, IReadOnlyList<int>> FreqsDictDefaults =>
-            freqsDict.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<int>)kv.Value);
+            {"FT2", new List<decimal>(){ 1843, 3578, 5360, 7062, 10144, 14084, 18108, 21144, 24923, 28184, 50316 }}};
+        // Nexus's own dial for each band and mode (FT_BANDPLAN, its 60 m rule applied to this
+        // station's call), index-aligned with `bands`; 0 where Nexus has none.
+        private readonly Dictionary<string, decimal[]> _nexusFtDials = new Dictionary<string, decimal[]>();
+
+        // A band's default dial for an FT mode: Nexus's, else the built-in one.
+        internal decimal DefaultFtKHz(string ftMode, int bandIdx)
+        {
+            if (_nexusFtDials.TryGetValue(ftMode, out var n) && bandIdx >= 0 && bandIdx < n.Length && n[bandIdx] > 0) return n[bandIdx];
+            return freqsDict.TryGetValue(ftMode, out var b) && bandIdx >= 0 && bandIdx < b.Count ? b[bandIdx] : 0;
+        }
+
+        // Read-only view for Options > Frequencies -- the default dials (Nexus's when known) a
+        // default row shows and Reset this band / Reset all frequencies put back.
+        internal IReadOnlyDictionary<string, IReadOnlyList<decimal>> FreqsDictDefaults =>
+            freqsDict.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<decimal>)Enumerable.Range(0, kv.Value.Count).Select(i => DefaultFtKHz(kv.Key, i)).ToList());
+
+        // The engine's FT_BANDPLAN answer: "OK FT8:160m=1.840000;...|FT4:...|FT2:...". Default
+        // rows then follow it.
+        internal void ApplyNexusFtBandPlan(string resp)
+        {
+            if (resp == null || !resp.StartsWith("OK ")) return;
+            foreach (string mode in resp.Substring(3).Split('|'))
+            {
+                int colon = mode.IndexOf(':');
+                if (colon <= 0) continue;
+                string name = mode.Substring(0, colon);
+                if (!freqsDict.ContainsKey(name)) continue;
+                var dials = new decimal[bands.Count];
+                foreach (string row in mode.Substring(colon + 1).Split(';'))
+                {
+                    string[] kv = row.Split('=');
+                    if (kv.Length != 2 || !kv[0].EndsWith("m") || !int.TryParse(kv[0].TrimEnd('m'), out int meters)) continue;
+                    int idx = bands.IndexOf(meters);
+                    if (idx >= 0 && decimal.TryParse(kv[1], System.Globalization.NumberStyles.AllowDecimalPoint,
+                            System.Globalization.CultureInfo.InvariantCulture, out decimal mhz) && mhz > 0)
+                        dials[idx] = Math.Round(mhz * 1000m, 1);
+                }
+                _nexusFtDials[name] = dials;
+            }
+            var freq = ctrl.Frequencies;
+            for (int i = 0; i < freq.Bands.Length; i++)
+            {
+                foreach (var e in freq.Bands[i])
+                    if (e.IsDefault && DefaultFtKHz(e.Mode, i) is decimal d && d > 0) e.FreqKHz = d;
+                // A default row for a mode with no dial on this band (FT4 160 m, 60 m) goes.
+                freq.Bands[i].RemoveAll(e => e.IsDefault && DefaultFtKHz(e.Mode, i) <= 0);
+                freq.Bands[i].Sort((a, b) => a.FreqKHz.CompareTo(b.FreqKHz));
+            }
+            DebugOutput($"{Time()} [BANDPLAN] Nexus FT dials: 40m FT4 {DefaultFtKHz("FT4", 3)}, 60m FT8 {DefaultFtKHz("FT8", 2)} kHz");
+        }
         private UInt32 txOffset = 0;
         // RX audio offset (Hz) read back from the engine's SNAPSHOT every Direct poll (0 until
         // the first snapshot). Companion to txOffset above -- both are the read-back for the

@@ -1,5 +1,5 @@
 diff --git a/build.rs b/build.rs
-index a0a4c05..396e858 100644
+index 3181166..011bfe8 100644
 --- a/build.rs
 +++ b/build.rs
 @@ -27,10 +27,12 @@ mod manifest_gate;
@@ -19,7 +19,7 @@ index a0a4c05..396e858 100644
      check_state_manifest(&libtempo_src);
      let out = PathBuf::from(env::var("OUT_DIR").unwrap());
  
-@@ -407,6 +409,22 @@ fn emit_rerun_glob(p: &std::path::Path) {
+@@ -473,6 +475,22 @@ fn emit_rerun_glob(p: &std::path::Path) {
      }
  }
  

@@ -196,7 +196,7 @@ Replay tests (Suite 2):
 Parser tests live in JimmyTests\JimmyTests.cs.
 
 Step 1: Find or create a test group function.
-  Each group is a static void method, for example ApStripTests(),
+  Each group is a static void method, for example ReportTests(),
   ReportTests(), FinalAckTests(). If your test fits an existing
   group, add it there. If it covers a new category, add a new
   method at the bottom of the class.

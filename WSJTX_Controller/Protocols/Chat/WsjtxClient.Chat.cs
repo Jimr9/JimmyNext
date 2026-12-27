@@ -185,7 +185,7 @@ namespace WSJTX_Controller
                 CloseChatWindowQuietly();
                 bool retune = _chatReturnPending && newMode == _chatReturnMode && bandIdx is int b
                     && b == _chatReturnBandIdx && _chatReturnDialHz > 0
-                    && bandToFreq(b) is int homeKHz && (ulong)homeKHz * 1000UL != _chatReturnDialHz;
+                    && bandToFreq(b) is decimal homeKHz && (ulong)(homeKHz * 1000) != _chatReturnDialHz;
                 if (retune) RetuneBand((int)bandIdx, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband((int)bandIdx));
                 if (newMode != WsprMode) HoldFtDialForReturn(retune ? _chatReturnDialHz : 0);
                 _chatReturnPending = false;
@@ -581,7 +581,7 @@ namespace WSJTX_Controller
         private void HoldFtDialForReturn(ulong returnHz)
         {
             if (!(bandIdx is int b)) return;
-            ulong hz = returnHz > 0 ? returnHz : bandToFreq(b) is int kHz ? (ulong)kHz * 1000UL : 0;
+            ulong hz = returnHz > 0 ? returnHz : bandToFreq(b) is decimal kHz ? (ulong)(kHz * 1000) : 0;
             if (hz == 0) return;
             _ftDialHoldHz = hz;
             _ftDialHoldBand = b;

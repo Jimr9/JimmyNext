@@ -1,9 +1,14 @@
-//! The Open Spotting Network for Jimmy Next (2026-12-06, Nexus 1.26.0-beta.6; beta.8 2026-12-09).
+//! The Open Spotting Network for Jimmy Next (2026-12-06, Nexus 1.26.0-beta.6; beta.8 2026-12-09;
+//! 1.27.0-beta.1 2026-12-26).
 //!
 //! Nexus's own client runs here the way the Nexus desktop runs it (src-tauri/src/osn.rs at
-//! v1.26.0-beta.8): every decision is `tempo_app::osn`'s, `osn_outbox`'s and `osn_outcome`'s --
-//! what is sent, when, the four-character locator only, the pause while a contest runs, the
-//! back-off when the network is down. This module only carries them out: two threads and the HTTP.
+//! v1.27.0-beta.1): every decision is `tempo_app::osn`'s, `osn_outbox`'s, `osn_heard`'s and
+//! `osn_outcome`'s -- what is sent, when, the four-character locator only, the pause while a
+//! contest runs, the back-off when the network is down. This module only carries them out: three
+//! threads (records, scores, uploads) and the HTTP. As in 1.27, every request first takes in the
+//! settings as they are at that moment (`Poster::take_present`); a busy engine starts nothing.
+//! "Share what my radio decodes" (`OsnSettings::send_heard`) is never turned on by Jimmy, so the
+//! heard outbox stays empty; its passes run as Nexus runs them.
 //!
 //! **Nothing exists until Jimmy turns a switch on.** The first OSN_SET with either switch on
 //! starts it ([`start`]): before that there is no thread, no client, no file and no hook in the
@@ -20,9 +25,10 @@ use std::time::Duration;
 
 use tempo_app::engine::{engine_lock, engine_try_lock, Engine};
 use tempo_app::osn::{
-    lock, score_pass, server_url, station_pass, Context, Osn, OsnShared, Poster, Reply,
+    lock, score_pass, server_url, station_pass, Context, Leave, Osn, OsnShared, Poster, Reply,
     REQUEST_TIMEOUT_S,
 };
+use tempo_app::osn_heard::{heard_tick_pass, heard_upload_pass, HeardOutbox};
 use tempo_app::osn_outbox::{tick_pass, upload_pass, Outbox};
 use tempo_app::osn_outcome::TICK_S;
 
@@ -33,6 +39,7 @@ const REPLY_CAP: u64 = 256 * 1024;
 
 static SHARED: OnceLock<OsnShared> = OnceLock::new();
 static OUTBOX: OnceLock<Arc<Outbox>> = OnceLock::new();
+static HEARD: OnceLock<Arc<HeardOutbox>> = OnceLock::new();
 
 /// `jimmynext/<version>`: what every record and request calls the program. Only the characters a
 /// version uses are kept, and at most 40 in all, the server's limit.
@@ -93,11 +100,14 @@ impl Http {
     }
 }
 
-impl Poster for Http {
-    fn post_json(&self, url: &str, body: &str) -> Result<Reply, String> {
+impl Http {
+    fn post_json(&self, _: Leave, url: &str, body: &str) -> Result<Reply, String> {
         let resp = self
             .client()?
             .post(url)
+            // As 1.27: one deadline from connecting to the last byte (the client's own timeout
+            // starts again at every read, so a slow server could hold the request without end).
+            .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string())
             .send()
@@ -143,6 +153,37 @@ fn context(eng: &Engine) -> Context {
         // Nexus reads the active station profile's antenna; Jimmy's profile's is held apart
         // (station_antenna.rs) and put in the same facts.
         station: crate::station_antenna::facts(s),
+        read_at_half: eng.osn_now_half(),
+    }
+}
+
+/// The settings as they are at this moment, taken into the client (Nexus's `take_present`). False,
+/// and nothing taken in, when the engine is busy: it is tried, never waited for. One thread at a
+/// time from the reading to the taking in, so an older reading is never taken in over a newer one.
+fn take_present(engine: &Arc<Mutex<Engine>>, osn: &Mutex<Osn>) -> bool {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+    let read = match engine_try_lock(engine) {
+        Ok(eng) => context(&eng),
+        Err(std::sync::TryLockError::Poisoned(p)) => context(&p.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+    };
+    lock(osn).configure(read);
+    true
+}
+
+/// The HTTP, with the engine whose settings every request asks first (Nexus's `Station`).
+struct Station {
+    http: Http,
+    engine: Arc<Mutex<Engine>>,
+}
+
+impl Poster for Station {
+    fn take_present(&self, osn: &Mutex<Osn>) -> bool {
+        take_present(&self.engine, osn)
+    }
+    fn post_json(&self, leave: Leave, url: &str, body: &str) -> Result<Reply, String> {
+        self.http.post_json(leave, url, body)
     }
 }
 
@@ -156,47 +197,79 @@ pub fn start(engine: &Arc<Mutex<Engine>>, jimmy_version: &str) {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let outbox = OUTBOX.get_or_init(|| Arc::new(Outbox::new(&dir))).clone();
+    let heard_dir = dir.join("heard");
+    let _ = std::fs::create_dir_all(&heard_dir);
+    let heard = HEARD.get_or_init(|| Arc::new(HeardOutbox::new(&heard_dir))).clone();
     // The engine's hooks report to the same client (engine, then client: the lock order).
     engine_lock(engine).set_osn(shared.clone());
     let server = server_url();
+    let station = || Station { http: Http::new(&app), engine: engine.clone() };
 
-    let (eng, osn, o, s, ua) = (engine.clone(), shared.clone(), outbox.clone(), server.clone(), app.clone());
-    let records = std::thread::Builder::new().name("jimmy-osn".into()).spawn(move || {
-        let http = Http::new(&ua);
+    // Nexus 1.27's `workers`: records (settle and keep what is due), scores, uploads.
+    let records = {
+        let (eng, osn, outbox, heard) = (engine.clone(), shared.clone(), outbox.clone(), heard.clone());
         let mut pass = 0u64;
-        loop {
-            std::thread::sleep(EVERY);
-            let read = match engine_try_lock(&eng) {
-                Ok(e) => Some(context(&e)),
-                Err(std::sync::TryLockError::Poisoned(p)) => Some(context(&p.into_inner())),
-                Err(std::sync::TryLockError::WouldBlock) => None,
-            };
-            if let Some(ctx) = read {
-                lock(&osn).configure(ctx);
+        move || {
+            // Nothing is kept on settings that could not be read: the next wake keeps it.
+            if take_present(&eng, &osn) {
+                records_pass(&osn, &outbox, &heard, &mut pass, now());
             }
-            if pass.is_multiple_of(TICK_S) {
-                tick_pass(&osn, &o, now());
-            }
-            score_pass(&osn, &http, &s, now);
-            log_changes(&osn);
-            pass += 1;
         }
-    });
-    let osn = shared;
-    let uploads = std::thread::Builder::new().name("jimmy-osn-upload".into()).spawn(move || {
-        let http = Http::new(&app);
-        loop {
-            std::thread::sleep(EVERY);
-            upload_pass(&osn, &outbox, &http, &server, now);
-            station_pass(&osn, &http, &server, now);
+    };
+    let scores = {
+        let (station, osn, server) = (station(), shared.clone(), server.clone());
+        move || {
+            score_pass(&osn, &station, &server, now);
             log_changes(&osn);
         }
-    });
-    for (what, started) in [("records", records.err()), ("uploads", uploads.err())] {
-        if let Some(e) = started {
-            eprintln!("[osn] the Open Spotting Network {what} thread not started ({e})");
+    };
+    let uploads = {
+        let (station, osn, server) = (station(), shared.clone(), server.clone());
+        let (outbox, heard) = (outbox.clone(), heard.clone());
+        move || {
+            upload_pass(&osn, &outbox, &station, &server, now);
+            station_pass(&osn, &station, &server, now);
+            heard_upload_pass(&osn, &heard, &station, &server, now);
+            log_changes(&osn);
+        }
+    };
+    let workers: [(&'static str, Box<dyn FnMut() + Send>); 3] = [
+        ("jimmy-osn", Box::new(records)),
+        ("jimmy-osn-scores", Box::new(scores)),
+        ("jimmy-osn-upload", Box::new(uploads)),
+    ];
+    for (name, mut wake) in workers {
+        let ob = outbox.clone();
+        let started = std::thread::Builder::new().name(name.into()).spawn(move || {
+            if name == "jimmy-osn-upload" {
+                // As 1.27: a write that fails here is made good before any upload.
+                let _ = ob.drop_band_changes();
+            }
+            loop {
+                std::thread::sleep(EVERY);
+                wake();
+            }
+        });
+        if let Err(e) = started {
+            eprintln!("[osn] the Open Spotting Network thread {name} not started ({e})");
         }
     }
+}
+
+/// One wake of the records thread, the present settings taken in (Nexus 1.27's `records_pass`):
+/// keep what has settled every [`TICK_S`] passes and the decodes that are due, and log a change.
+/// While a score request is on its way that pass waits for it: a call record is kept only with a
+/// reply behind it.
+fn records_pass(osn: &Mutex<Osn>, outbox: &Outbox, heard: &HeardOutbox, pass: &mut u64, now: u64) {
+    let settle = pass.is_multiple_of(TICK_S);
+    if !settle || !lock(osn).awaits_scores() {
+        if settle {
+            tick_pass(osn, outbox, now);
+        }
+        *pass += 1;
+    }
+    heard_tick_pass(osn, heard, now);
+    log_changes(osn);
 }
 
 /// The one log line owed for a change of state, if any.

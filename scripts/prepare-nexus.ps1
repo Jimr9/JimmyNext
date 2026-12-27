@@ -162,10 +162,6 @@ $PatchTargets = @{
     "tempo-audio-slot.patch"                     = "crates\tempo-audio"
     "tempo-audio-rigctld-test-portability.patch" = "crates\tempo-audio"
     "tempo-fast-sys-build.patch"                 = "crates\tempo-fast-sys"
-    # Nexus 1.27 fixes copied onto the pin early (operator, 2026-12-21); retire at 1.27.
-    "tempo-base-v127-applog.patch"               = "crates\tempo-base"
-    "tempo-app-v127-decoder.patch"               = "crates\tempo-app"
-    "tempo-audio-v127-cat.patch"                 = "crates\tempo-audio"
 }
 
 # patch.exe writes "checking file ..." to stdout but any warning/failure detail to stderr;

@@ -77,20 +77,6 @@ namespace WSJTX_Controller
             var result = new ClassifiedCall();
             if (string.IsNullOrEmpty(call)) return result;
 
-            // /H-suffixed calls (Fox/Hound "Hound" designation -- WsjtxMessage.IsFoxHound,
-            // the same heuristic Jimmy's own "Possible F/H" tagging already uses) have an
-            // unreliable true operating location, so the wire-supplied classification
-            // deliberately never resolves one for them (Continent/Country come back
-            // empty, Azimuth/Distance stay unresolved, IsDx defaults true -- "might be
-            // DX, don't filter it out"). Found via live A6 field testing 2026-07-16:
-            // LookupManager.Build(call) doesn't share that caution -- QRZ/Club Log match
-            // on the base callsign, ignoring the /H suffix, and confidently (but
-            // possibly wrongly) resolve the base call's home location. Skipping the
-            // lookup entirely for these calls mirrors the wire's own conservative
-            // behavior instead of trusting a location that may not reflect where the
-            // station is actually operating from.
-            bool isPossibleFoxHound = !string.IsNullOrEmpty(decodedMessage) && WsjtxMessage.IsFoxHound(decodedMessage);
-
             // Country/Continent/Dxcc must resolve from Jimmy's own offline Club Log/Big
             // CTY data regardless of the "Use Lookup Data" master switch -- that switch
             // only gates the optional, account-backed providers (QRZ/LoTW/FccUls/HamQth).
@@ -98,7 +84,7 @@ namespace WSJTX_Controller
             // keeps its full existing merge order/behavior unchanged; otherwise fall back
             // to BuildOffline() so ClubLog still contributes instead of nothing at all.
             LookupRecord rec = null;
-            if (!isPossibleFoxHound && _lookupManager != null)
+            if (_lookupManager != null)
                 rec = _lookupManager.Enabled ? _lookupManager.Build(call) : _lookupManager.BuildOffline(call);
             // Found via live A6 field testing 2026-07-16: lookup providers return their
             // own raw country strings (QRZ: "United States", Club Log: "UNITED STATES OF
@@ -150,16 +136,11 @@ namespace WSJTX_Controller
             }
 
             // IsDx: "true = different continent from this QTH" (EnqueueDecodeMessage.
-            // IsDx's own doc comment). Possible-F/H calls get the wire's own convention
-            // (true -- "might be DX, don't filter it out") rather than the general
-            // conservative-false default below, matching real wire behavior confirmed
-            // via live A6 field testing 2026-07-16 (W5C/H: wire IsDx=true). Otherwise,
-            // conservative default (false) when either continent is unresolved, matching
+            // IsDx's own doc comment). Conservative default (false) when either continent is unresolved, matching
             // IsNewCountry's "cannot classify, don't guess" convention above -- not
             // computed anywhere else in Jimmy before this (confirmed: no prior
             // MyContinent-vs-Continent comparison existed in the codebase).
-            result.IsDx = isPossibleFoxHound
-                || (!string.IsNullOrEmpty(myContinent) && !string.IsNullOrEmpty(result.Continent)
+            result.IsDx = (!string.IsNullOrEmpty(myContinent) && !string.IsNullOrEmpty(result.Continent)
                     && !string.Equals(myContinent, result.Continent, StringComparison.OrdinalIgnoreCase));
 
             // Azimuth/Distance: the decoded message's own grid (freshest, e.g. a CQ's

@@ -1,9 +1,9 @@
 diff --git a/src/service.rs b/src/service.rs
-index 2c51b49..cda1d11 100644
+index 60b95fd..6b89acd 100644
 --- a/src/service.rs
 +++ b/src/service.rs
-@@ -41453,6 +41453,57 @@ mod tests {
-         );
+@@ -53836,6 +53836,57 @@ mod tests {
+         format!("127.0.0.1:{}", refused_port())
      }
  
 +    // ───────────────────────────── JIMMY COMPAT (nexus-compat) ─────────────────────────────

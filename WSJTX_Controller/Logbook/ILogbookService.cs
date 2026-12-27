@@ -48,7 +48,8 @@ namespace WSJTX_Controller
         QsoRecord GetQso(int id);
         List<QsoRecord> SearchByCallsign(string pattern, int limit = 200);
         List<QsoRecord> SearchQsos(string callsignPattern, string source, string dateFrom, string dateTo, int limit = 500,
-            string searchField = null, string searchText = null, int uploadFilter = -1);
+            string searchField = null, string searchText = null, int uploadFilter = -1, string madeAs = null);
+        List<(string Call, int Count)> MadeAsCounts();
         LogbookDb.UploadSyncStatus GetUploadSyncStatus(string service);
         Dictionary<int, string> GetDxccCountryNames();
         List<Dictionary<string, string>> GetAdifFieldDicts(IEnumerable<int> ids, IEnumerable<string> sources = null);

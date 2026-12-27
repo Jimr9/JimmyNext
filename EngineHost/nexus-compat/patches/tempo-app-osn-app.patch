@@ -1,8 +1,8 @@
 diff --git a/src/osn.rs b/src/osn.rs
-index 7907146d1..23e920f28 100644
+index b45e65d..2442080 100644
 --- a/src/osn.rs
 +++ b/src/osn.rs
-@@ -539,6 +539,15 @@ impl Osn {
+@@ -801,6 +801,15 @@ impl Osn {
          Arc::new(Mutex::new(Self::new(version)))
      }
  

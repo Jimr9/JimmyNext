@@ -1,13 +1,15 @@
-diff --git a/src/engine.rs b/src/engine.rs
-index 6563ba0..fb5b66f 100644
 --- a/src/engine.rs
 +++ b/src/engine.rs
-@@ -4907,6 +4907,13 @@ pub struct Engine {
+@@ -5756,6 +5756,17 @@ pub struct Engine {
      /// The last ingest's decodes as they were ON AIR (pre hound-split/rewrite)
      /// — what UDP consumers receive. Identical to `last_decodes` outside Hound.
      last_wire_decodes: Vec<modes::Decode>,
 +    /// JIMMY COMPAT: parallel to `last_decodes` -- see [`Engine::last_decodes_multiplexed`].
 +    last_decodes_multiplexed: Vec<bool>,
++    /// JIMMY COMPAT: parallel to `earlier_decodes` -- see [`Engine::earlier_decodes_multiplexed`].
++    earlier_decodes_multiplexed: Vec<bool>,
++    /// JIMMY COMPAT: parallel to `earlier_decodes` -- see [`Engine::earlier_decodes_counted`].
++    earlier_decodes_counted: Vec<bool>,
 +    /// JIMMY COMPAT: parallel to `last_decodes` -- see [`Engine::last_decodes_counted`].
 +    last_decodes_counted: Vec<bool>,
 +    /// JIMMY COMPAT: the last [`Engine::error_checked`] call's verdict per decode, taken by the
@@ -16,17 +18,19 @@ index 6563ba0..fb5b66f 100644
      /// Directed-CQ token for CQ runs ("DX", "NA", "POTA", …): applied to the
      /// run's CQ message at start AND on the return-to-CQ after each pileup
      /// contact. None = plain CQ. Sticky until the operator starts a plain run
-@@ -8345,6 +8352,9 @@ impl Engine {
+@@ -9415,6 +9426,11 @@ impl Engine {
              activation_cq: None,
              cq_typed: None,
              last_wire_decodes: Vec::new(),
 +            last_decodes_multiplexed: Vec::new(),
++            earlier_decodes_multiplexed: Vec::new(),
++            earlier_decodes_counted: Vec::new(),
 +            last_decodes_counted: Vec::new(),
 +            last_error_checked: Vec::new(),
              tx_dial_shift_hz: 0,
              prebuilt_over: None,
              tx_gate_gen: 0,
-@@ -13493,6 +13503,15 @@ impl Engine {
+@@ -15355,6 +15371,15 @@ impl Engine {
      /// The mode the radio loop should COMMAND: the operator's transient Phone override when set,
      /// else the band-derived policy (`settings.rig_mode`). Write-side canon for the rig `M` verb.
      pub fn rig_mode_effective(&self) -> String {
@@ -41,8 +45,8 @@ index 6563ba0..fb5b66f 100644
 +        }
          // APRS parks the rig in FM regardless of the operating section it was navigated from — a
          // 2 m packet signal demodulated as USB is garbage, so this is a correctness gate, not a
-         // preference. Gated on STILL being on 2 m: a knob-QSY (`observe_rig_freq`) or a manual
-@@ -14480,6 +14499,14 @@ impl Engine {
+         // preference. Gated on STILL being on APRS's band: a knob-QSY (`observe_rig_freq`) or a
+@@ -16345,6 +16370,14 @@ impl Engine {
          self.settings.decode_depth = depth.clamp(1, 3);
      }
  
@@ -57,16 +61,95 @@ index 6563ba0..fb5b66f 100644
      /// Operator CW decode sensitivity in [0, 1] (0.5 = the original gates; higher catches
      /// weaker/off-pitch marks like the skimmer, lower rejects more noise).
      pub fn set_cw_sensitivity(&mut self, s: f32) {
-@@ -37212,6 +37239,8 @@ contact yourself."
+@@ -25471,6 +25504,11 @@ Pick the one you operate from on the Contests page in Settings.",
+         // from this feed. A period still decoding comes back as `late`, under what it was heard on.
+         self.last_decodes.clear();
+         self.earlier_decodes.clear();
++        // JIMMY COMPAT: the rows' flags go with them.
++        self.last_decodes_multiplexed.clear();
++        self.last_decodes_counted.clear();
++        self.earlier_decodes_multiplexed.clear();
++        self.earlier_decodes_counted.clear();
+         self.shown_pass = None;
+         self.held_pass = None;
+         self.late = None;
+@@ -41497,7 +41535,10 @@ contact yourself."
          }
          self.last_wire_decodes = checked;
          self.note_band_activity(slot);
-+        self.last_decodes_multiplexed = vec![false; fresh.len()]; // JIMMY COMPAT: never split here
-+        self.last_decodes_counted = std::mem::take(&mut self.last_error_checked); // JIMMY COMPAT
-         self.last_decodes = fresh;
+-        self.show_decodes(fresh, slot, false);
++        // JIMMY COMPAT: a re-decode's rows are never split, and count as error_checked judged them.
++        let multiplexed = vec![false; fresh.len()];
++        let counted = std::mem::take(&mut self.last_error_checked);
++        self.show_decodes(fresh, multiplexed, counted, slot, false);
          n
      }
-@@ -37409,7 +37438,7 @@ contact yourself."
+ 
+@@ -41505,18 +41546,60 @@ contact yourself."
+     /// when they `continue` it, in its place when they start another. What the earlier passes over
+     /// the same period showed is kept beside it (`earlier_decodes`), so the calls over the
+     /// waterfall stay the whole period's; the next period starts both afresh. Display only.
+-    fn show_decodes(&mut self, decodes: Vec<modes::Decode>, slot: u64, continues: bool) {
++    ///
++    /// JIMMY COMPAT (see EngineHost/nexus-compat/README.md): `multiplexed` and `counted` are the
++    /// rows' flags, one per decode; they move, drop and join beside the rows in both lists, so
++    /// [`Self::last_decodes_multiplexed`] / [`Self::earlier_decodes_multiplexed`] (and the
++    /// `counted` pair) always line up with `last_decodes` / `earlier_decodes`.
++    fn show_decodes(
++        &mut self,
++        decodes: Vec<modes::Decode>,
++        multiplexed: Vec<bool>,
++        counted: Vec<bool>,
++        slot: u64,
++        continues: bool,
++    ) {
+         if !continues {
+             if self.last_decode_slot == Some(slot) {
+                 self.earlier_decodes.append(&mut self.last_decodes);
++                self.earlier_decodes_multiplexed.append(&mut self.last_decodes_multiplexed);
++                self.earlier_decodes_counted.append(&mut self.last_decodes_counted);
+             } else {
+                 self.earlier_decodes.clear();
+                 self.last_decodes.clear();
++                self.earlier_decodes_multiplexed.clear();
++                self.last_decodes_multiplexed.clear();
++                self.earlier_decodes_counted.clear();
++                self.last_decodes_counted.clear();
+             }
+         }
+-        self.earlier_decodes
+-            .retain(|earlier| !decodes.iter().any(|d| reads_again(d, earlier)));
++        let keep: Vec<bool> = self
++            .earlier_decodes
++            .iter()
++            .map(|earlier| !decodes.iter().any(|d| reads_again(d, earlier)))
++            .collect();
++        let mut i = 0;
++        self.earlier_decodes.retain(|_| {
++            i += 1;
++            keep[i - 1]
++        });
++        if self.earlier_decodes_multiplexed.len() == keep.len() {
++            let mut i = 0;
++            self.earlier_decodes_multiplexed.retain(|_| {
++                i += 1;
++                keep[i - 1]
++            });
++        }
++        if self.earlier_decodes_counted.len() == keep.len() {
++            let mut i = 0;
++            self.earlier_decodes_counted.retain(|_| {
++                i += 1;
++                keep[i - 1]
++            });
++        }
+         self.last_decodes.extend(decodes);
++        self.last_decodes_multiplexed.extend(multiplexed);
++        self.last_decodes_counted.extend(counted);
+     }
+ 
+     /// Fold one decode a running pass has just found ([`StreamedDecode`]), as WSJT-X hands each
+@@ -41886,7 +41969,7 @@ contact yourself."
          let wire_copy: Option<Vec<modes::Decode>> =
              hound_active.then(|| self.error_checked(&decodes, slot).into_owned());
          let dual_frames = dual_frames(&decodes);
@@ -75,31 +158,17 @@ index 6563ba0..fb5b66f 100644
          let n = decodes.len();
          // Tally IR-HARQ rescues (messages recovered by combining retransmissions).
          self.harq_rescues += decodes
-@@ -37496,10 +37525,22 @@ contact yourself."
+@@ -41997,7 +42080,8 @@ contact yourself."
          }
          self.last_wire_decodes = wire_copy.unwrap_or_else(|| checked.into_owned());
          self.note_band_activity(slot);
--        if continues {
-+        // JIMMY COMPAT (see EngineHost/nexus-compat/README.md): every later fold of the SAME slot
-+        // joins the rows on screen, not only one that continues the same pass. Upstream replaces
-+        // them when the next pass of the period folds (the full pass after the early one), and
-+        // the early pass's rows -- already used by the sequencer, so `drop_early_dupes` keeps them
-+        // out of the later pass -- then never reach Jimmy, whose QSO progress and auto-logging
-+        // read these rows. `last_wire_decodes` stays upstream's: the radio loop sends it to
-+        // WSJT-X listeners after each fold, so it must hold only that fold's own decodes.
-+        if continues || self.last_decode_slot == Some(slot) {
-             self.last_decodes.extend(decodes);
-+            self.last_decodes_multiplexed.extend(multiplexed);
-+            self.last_decodes_counted
-+                .extend(std::mem::take(&mut self.last_error_checked));
-         } else {
-             self.last_decodes = decodes;
-+            self.last_decodes_multiplexed = multiplexed;
-+            self.last_decodes_counted = std::mem::take(&mut self.last_error_checked);
-         }
+-        self.show_decodes(decodes, slot, continues);
++        let counted = std::mem::take(&mut self.last_error_checked); // JIMMY COMPAT
++        self.show_decodes(decodes, multiplexed, counted, slot, continues);
          self.last_decode_slot = Some(slot);
          // A period shown from before a band or mode change gives way to this context's own.
-@@ -37526,7 +37567,11 @@ contact yourself."
+         self.late = None;
+@@ -42023,7 +42107,11 @@ contact yourself."
      /// also keeps the blast radius small — a bystander's free text containing ';' is only
      /// ever split while we are mid-contact, and even then `reattach` fires on nothing but an
      /// exact 2-token `<call> RR73/RRR/73` half.
@@ -112,7 +181,7 @@ index 6563ba0..fb5b66f 100644
          let fox_capable = self
              .tier_mode_kind(self.app.tier())
              .is_some_and(|k| modes::make_mode(k).capabilities().fox_hound);
-@@ -37540,7 +37585,8 @@ contact yourself."
+@@ -42037,7 +42125,8 @@ contact yourself."
              // Fox multiplexing is an FT8 DXpedition construct — the mode declares
              // `fox_hound` (FT8 only, matching WSJT-X). Free text may legitimately
              // contain ';' and must never be split when we are not working anybody.
@@ -122,7 +191,7 @@ index 6563ba0..fb5b66f 100644
          }
          // A Fox confirm half is the SENDER-LESS 2-token "K1ABC RR73" — re-add
          // the Fox's call so it parses as a standard Rr73 and passes the
-@@ -37567,8 +37613,15 @@ contact yourself."
+@@ -42064,8 +42153,15 @@ contact yourself."
          // contact — the quiet finish, the >1000 Hz initial offset — was already captured once at
          // `call_station_ctx`; this was the one live read. A QSO in flight keeps the rules it
          // started under, and the toggle governs the NEXT one.
@@ -140,7 +209,7 @@ index 6563ba0..fb5b66f 100644
                  return m;
              }
              let t: Vec<&str> = m.split_whitespace().collect();
-@@ -37580,6 +37633,7 @@ contact yourself."
+@@ -42077,6 +42173,7 @@ contact yourself."
              m
          };
          let mut out = Vec::with_capacity(decodes.len());
@@ -148,7 +217,7 @@ index 6563ba0..fb5b66f 100644
          for d in decodes {
              let halves = d
                  .message
-@@ -37587,22 +37641,68 @@ contact yourself."
+@@ -42084,22 +42181,87 @@ contact yourself."
                  .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()));
              match halves {
                  Some((a, b)) if !a.is_empty() && !b.is_empty() => {
@@ -218,10 +287,29 @@ index 6563ba0..fb5b66f 100644
 +        } else {
 +            &[]
 +        }
++    }
++
++    /// JIMMY COMPAT: [`Self::last_decodes_multiplexed`] for the earlier passes' rows kept beside
++    /// them (`earlier_decodes`, the snapshot's `earlier_decodes`), one per row, same order.
++    pub fn earlier_decodes_multiplexed(&self) -> &[bool] {
++        if self.earlier_decodes_multiplexed.len() == self.earlier_decodes.len() {
++            &self.earlier_decodes_multiplexed
++        } else {
++            &[]
++        }
++    }
++
++    /// JIMMY COMPAT: [`Self::last_decodes_counted`] for the earlier passes' rows.
++    pub fn earlier_decodes_counted(&self) -> &[bool] {
++        if self.earlier_decodes_counted.len() == self.earlier_decodes.len() {
++            &self.earlier_decodes_counted
++        } else {
++            &[]
++        }
      }
  
      /// Fold a slot's decodes into the active mode's sequencer and, in QSO mode,
-@@ -37739,6 +37839,9 @@ contact yourself."
+@@ -42280,6 +42442,9 @@ contact yourself."
                      .is_some_and(|h| *h < slot && (slot - h).is_multiple_of(2))
          };
          let all_count = decodes.iter().all(counts);
@@ -231,7 +319,7 @@ index 6563ba0..fb5b66f 100644
          let kept = if all_count {
              std::borrow::Cow::Borrowed(decodes)
          } else {
-@@ -38763,7 +38866,7 @@ contact yourself."
+@@ -43359,7 +43524,7 @@ contact yourself."
      pub(crate) fn ingest_decodes_for_test(&mut self, decodes: &[modes::Decode], slot: u64) {
          // Mirror the live path's Hound multi-payload split.
          let dual_frames = dual_frames(decodes);
@@ -240,7 +328,7 @@ index 6563ba0..fb5b66f 100644
          let decodes = &decodes[..];
          for d in decodes {
              self.seen_decode = true;
-@@ -38800,6 +38903,8 @@ contact yourself."
+@@ -43396,6 +43561,8 @@ contact yourself."
              self.decode_history.pop_front();
          }
          self.last_decodes = decodes.to_vec();
@@ -249,7 +337,7 @@ index 6563ba0..fb5b66f 100644
      }
  
      /// Export the Field Day log in `format` ("cabrillo" or "adif"). `Err` unless
-@@ -39258,6 +39363,25 @@ contact yourself."
+@@ -43878,6 +44045,25 @@ contact yourself."
          self.station.set_country_dxcc_resolver(number)
      }
  
@@ -275,35 +363,44 @@ index 6563ba0..fb5b66f 100644
      /// See [`StationCore::set_state_resolver`].
      pub fn set_state_resolver(
          &mut self,
-@@ -56851,6 +56975,87 @@ mod tests {
+@@ -62427,6 +62613,97 @@ mod tests {
          );
      }
  
-+    /// JIMMY COMPAT: a period's early-pass rows stay on screen when its full pass folds. Upstream
-+    /// keeps one pass's streamed decodes together but replaced the rows at the next pass of the
-+    /// same period, so a reply only the early pass caught never reached Jimmy's QSO tracking and
-+    /// auto-logging, although the sequencer had used it. A newer period still replaces them.
++    /// JIMMY COMPAT: a period's early-pass rows stay on screen when its full pass folds (1.27 keeps
++    /// them in `earlier_decodes`, which EngineHost hands Jimmy before `last_decodes`), and their
++    /// flags stay in step in both lists. A newer period still replaces them.
 +    #[test]
 +    fn jimmy_compat_a_periods_early_rows_stay_when_its_full_pass_folds() {
 +        let mut e = Engine::new("W9XYZ", "EN37", 0);
 +        e.set_tier(Tier::Ft8);
 +        e.set_frequency(14.074, "20m", "USB");
-+        let found = |e: &Engine, m: &str, pass: DecodePass, slot: u64| StreamedDecode {
-+            decode: dec_at(m, -10, 1500.0),
++        // Each station on its own pitch: a later pass reading the SAME signal (pitch and start)
++        // replaces the early row (Nexus's `reads_again`).
++        let found = |e: &Engine, m: &str, pass: DecodePass, slot: u64, hz: f32| StreamedDecode {
++            decode: dec_at(m, -10, hz),
 +            pass,
 +            slot,
 +            epoch: e.decode_epoch,
++            heard_on: None,
 +        };
-+        let shown = |e: &Engine| e.last_decodes().iter().map(|d| d.message.clone()).collect::<Vec<_>>();
-+        let early = found(&e, "CQ K1ABC FN31", DecodePass::Early, 7);
++        let shown = |e: &Engine| {
++            e.earlier_decodes.iter().chain(e.last_decodes().iter()).map(|d| d.message.clone()).collect::<Vec<_>>()
++        };
++        let flags = |e: &Engine| {
++            (e.earlier_decodes_multiplexed().len() + e.last_decodes_multiplexed().len(),
++             e.earlier_decodes_counted().len() + e.last_decodes_counted().len())
++        };
++        let early = found(&e, "CQ K1ABC FN31", DecodePass::Early, 7, 1500.0);
 +        assert_eq!(e.apply_streamed_decode(early), 1);
-+        let full = found(&e, "CQ N3QQ FM19", DecodePass::Boundary, 7);
++        let full = found(&e, "CQ N3QQ FM19", DecodePass::Boundary, 7, 1800.0);
 +        assert_eq!(e.apply_streamed_decode(full), 1);
 +        assert_eq!(shown(&e), vec!["CQ K1ABC FN31", "CQ N3QQ FM19"], "both passes of period 7 on screen");
-+        assert_eq!(e.last_decodes_multiplexed().len(), 2, "the multi-answer flags stay in step");
-+        let next = found(&e, "CQ K4ZZ EM73", DecodePass::Early, 9);
++        assert_eq!(flags(&e), (2, 2), "the multi-answer and counted flags stay in step");
++        let next = found(&e, "CQ K4ZZ EM73", DecodePass::Early, 9, 1200.0);
 +        assert_eq!(e.apply_streamed_decode(next), 1);
 +        assert_eq!(shown(&e), vec!["CQ K4ZZ EM73"], "a newer period replaces them");
++        assert_eq!(flags(&e), (1, 1), "and their flags");
 +    }
 +
 +    /// JIMMY COMPAT: Jimmy is handed only the rows automation acts on. An unchecked `^` decode
@@ -318,6 +415,7 @@ index 6563ba0..fb5b66f 100644
 +            pass: DecodePass::Boundary,
 +            slot,
 +            epoch: e.decode_epoch,
++            heard_on: None,
 +        };
 +        let checked = found(&e, "CQ K1ABC FN31", false, 7);
 +        e.apply_streamed_decode(checked);

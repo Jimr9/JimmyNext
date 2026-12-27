@@ -950,6 +950,8 @@ namespace WSJTX_Controller
             _sidebandMismatchStreak = 0;
             _directConnected = true;
             RefreshProtocolStatus();
+            // Nexus's own FT dials for each band (2026-12-26), asked before anything picks a band.
+            EnqueueDirectCommand("FT_BANDPLAN", ApplyNexusFtBandPlan);
             // UDP-to-Direct parity pass, 2026-08-12: a stale bandIdx/lastDialFrequency surviving
             // from a PRIOR connection could make _directStartupBandResolved's own "band still
             // unknown, pick a fallback and retune" check above see a non-null bandIdx and skip
@@ -1776,6 +1778,7 @@ namespace WSJTX_Controller
             // (a refused FT over above already carries it). See WsjtxClient.AudioWatch.cs.
             ApplyReceiveAudioLine(radio.AudioErrorKind, radio.AudioError);
             ApplyPttLine(radio.AudioErrorKind, radio.AudioError, DateTime.UtcNow);
+            ApplyUnkeyLine(radio.AudioErrorKind, radio.AudioError);
             AnnounceOverDropped(radio.SlotOverDropped);
             AnnounceSlotRefusal(radio.SlotUnkeyFailed, ref _lastSlotUnkeyFailedAt,
                 "Radio did not return to receive", "The radio did not return to receive");
@@ -2224,6 +2227,7 @@ namespace WSJTX_Controller
                         int fallbackIdx = (capturedLastBandIdx >= 0 && capturedLastBandIdx < bands.Count)
                             ? capturedLastBandIdx
                             : 5; // 20m -- matches the UDP path's own InitialConnect default
+                        if (bandToFreq(fallbackIdx) == null) fallbackIdx = 5; // no dial for this mode there
                         // RetuneBand is itself void/backgrounded (2026-08-21) -- it owns showing
                         // its own pending-status text or failure notification once the retune
                         // actually completes; see its own comment.
@@ -3243,7 +3247,7 @@ namespace WSJTX_Controller
 
                 // Apply the same cleaning the UDP DecodeMessage/EnqueueDecodeMessage byte
                 // parsers always did before shared QSO processing (WsjtxMessage.
-                // NormalizeDecodedMessage): strip AP " ? aN"/" aN" markers and unwrap a hashed
+                // NormalizeDecodedMessage): unwrap a hashed
                 // "<W1AW/2>" compound/portable/special-event call to "W1AW/2". An unresolved
                 // "<...>" normalizes to "..." and stays rejected downstream (IsInvalid's own
                 // Contains("...") check). Without this, every bracketed decode from the engine
@@ -4296,9 +4300,11 @@ namespace WSJTX_Controller
             {
                 foreach (string mode in new[] { "FT8", "FT4", "FT2" })
                 {
-                    var entry = freq.Bands[i].Find(e => e.Mode == mode);
-                    if (entry == null) continue;
-                    result.Add(new WorkingFreqArg { Band = $"{bandNumbers[i]}m", Mode = mode, Mhz = entry.FreqKHz / 1000.0 });
+                    // The band's main row; a default one is left out, so Nexus's own dial (and its
+                    // 60 m rule for this call) is used there (2026-12-26).
+                    var entry = FrequencySettings.MainFor(freq.Bands[i], mode);
+                    if (entry == null || entry.IsDefault) continue;
+                    result.Add(new WorkingFreqArg { Band = $"{bandNumbers[i]}m", Mode = mode, Mhz = (double)(entry.FreqKHz / 1000m) });
                 }
             }
             return result;

@@ -1,6 +1,6 @@
 --- a/src/engine.rs
 +++ b/src/engine.rs
-@@ -38136,6 +38136,13 @@
+@@ -45501,6 +45501,13 @@
          .filter(|(_, c)| min_snr.is_none_or(|floor| c.snr >= floor))
          .map(|(i, _)| i)
          .collect();
@@ -14,7 +14,7 @@
      if eligible.is_empty() {
          return None;
      }
-@@ -69959,6 +69966,34 @@
+@@ -79714,6 +79721,34 @@
          assert!(qso.dxcall.is_none(), "neither blocked answer was locked");
      }
  

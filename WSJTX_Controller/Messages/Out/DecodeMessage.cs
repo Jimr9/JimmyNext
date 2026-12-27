@@ -157,12 +157,6 @@ namespace WsjtxUdpLib.Messages.Out
             return s.IsCq && s.CqTarget == "SOTA";
         }
 
-        // A "/H" word (Fox/Hound Hound designation): a text heuristic, not a reading of the message.
-        public bool IsFoxHound()
-        {
-            return WsjtxMessage.IsFoxHound(Message);
-        }
-
         public override string ToString()
         {
             var sb = new StringBuilder();

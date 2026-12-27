@@ -548,8 +548,6 @@ namespace WSJTX_Controller
                     catTag = WithPotaMark(d, catTag);
                     if (!string.IsNullOrEmpty(catTag)) tag = catTag;
                 }
-                if (WsjtxMessage.IsFoxHound(d.Message))
-                    tag = tag.Length > 0 ? $"{tag}, {Wording.Get("Tag.FoxHound")}" : Wording.Get("Tag.FoxHound");
                 tag = tag.Length > 0 ? $", {tag}" : "";
 
                 // Stage 12 audit (2026-09-14): operational -- this same value becomes part of
