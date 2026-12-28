@@ -113,6 +113,26 @@ namespace WSJTX_Controller
             return changed;
         }
 
+        // JS8Call's message words for a macro used for `call` (null: no station), as Nexus makes
+        // them: the CQ, reply, INFO and STATUS as they are sent to the engine, and <CALL> and <SNR>
+        // once the station has been heard. Idle is 0, as in Nexus's own compose box.
+        internal List<KeyValuePair<string, string>> Js8WordValues(string call)
+        {
+            var input = new Js8Words.Input
+            {
+                MyCall = myCall ?? "", Grid = myGrid ?? "",
+                Info = Js8.Text(ReadSetting, Js8.InfoKey, ""), Status = Js8.Text(ReadSetting, Js8.StatusKey, ""),
+                Cq = Js8.Text(ReadSetting, Js8.CqTextKey, Js8.DefaultCqText), Reply = Js8.Text(ReadSetting, Js8.ReplyTextKey, Js8.DefaultReplyText),
+            };
+            var heard = string.IsNullOrWhiteSpace(call) ? null : ChatStation(call);
+            if (heard != null)
+            {
+                input.SelectedCall = call.Trim().ToUpperInvariant();
+                input.SelectedSnrDb = heard.Snr ?? -99;
+            }
+            return Js8Words.Values(input);
+        }
+
         private List<string> Js8WatchWords()
         {
             var words = Js8.Words(ReadSetting(Js8.WatchKey));

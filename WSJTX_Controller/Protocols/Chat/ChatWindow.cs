@@ -629,7 +629,7 @@ namespace WSJTX_Controller
             var menu = new NativeMenu();
             string call = WorkingCall();
             menu.Add(call == null ? "Log contact…" : $"Log contact with {call}…", () => LogContact(call));
-            AddMacroItems(menu, call, _compose, at);
+            AddMacroItems(menu, call);
             if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(_compose, at); return; }
             menu.Separator();
             menu.Add("Edit watch words", () => EditJs8Words(Js8.WatchKey, "Watch words", "Watch words and calls, one per line:"));
@@ -731,7 +731,7 @@ namespace WSJTX_Controller
             }
             // Log contact first (2026-12-25), then, in JS8, the commands.
             menu.Add("Log contact…", () => LogContact(call));
-            AddMacroItems(menu, call, lb, at);
+            AddMacroItems(menu, call);
             if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(lb, at); return; }
             menu.Separator();
             // Each line reads only the command; the call goes in the message with it (Jim, 2026-12-24).
@@ -752,28 +752,67 @@ namespace WSJTX_Controller
         // Enter sends it; Send sends it at once. JS8's are its saved messages, after the call.
         private bool _updatingMacroSet;
 
-        private void AddMacroItems(NativeMenu menu, string call, Control owner, Point at)
+        // Insert macro and Send macro each open a submenu of the macros, Right arrow to open it
+        // (2026-12-27, Jim), which ends with Add or edit macros.
+        private void AddMacroItems(NativeMenu menu, string call)
         {
-            bool js8 = _client.CurrentChatMode == ChatModes.Js8;
-            menu.Add("Insert macro…", () => ShowMacroMenu(call, false, owner, at));
-            menu.Add("Send macro…", () => ShowMacroMenu(call, true, owner, at));
-            if (!js8 && ChatMacros.Has(_client.CurrentChatMode)) menu.Add("Edit macros…", EditMacros);
-            if (js8) menu.Add("Edit macros…", EditSavedMessages);
+            if (_client.CurrentChatMode == ChatModes.Js8)
+            {
+                menu.AddSub("Insert quick message", QuickMenu(call, false));
+                menu.AddSub("Send quick message", QuickMenu(call, true));
+            }
+            menu.AddSub("Insert macro", MacroMenu(call, false));
+            menu.AddSub("Send macro", MacroMenu(call, true));
+        }
+
+        // JS8's quick messages (2026-12-27, Jim), made by Js8Words.QuickMessages for `call` (the
+        // station, or the call at the start of the message; null: none). Insert puts one in the
+        // message box, Send sends it; Send's Call CQ is the Call CQ button. Each line reads what it
+        // will send; one that cannot be made yet says why, greyed.
+        internal NativeMenu QuickMenu(string call, bool send)
+        {
+            string c = string.IsNullOrWhiteSpace(call) ? null : call.Trim().ToUpperInvariant();
+            int? snr = c == null ? null : _client.ChatStation(c)?.Snr;
+            var menu = new NativeMenu();
+            foreach (var q in Js8Words.QuickMessages(c, snr, Read, _client.Js8WordValues(c), _client.Js8WordValues(null)))
+            {
+                if (q.Text == null) { menu.Add($"{q.Name}, {q.Why}", null, enabled: false); continue; }
+                string text = q.Text;
+                bool cq = q.Name == Js8Words.QuickCq;
+                menu.Add($"{q.Name}: {text}", send && cq ? (Action)(() => _client.Js8CallCq()) : () => UseQuick(text, cq ? null : c, send));
+            }
+            return menu;
+        }
+
+        // A quick message: in the message box in place of what is there, or sent at once.
+        private void UseQuick(string text, string call, bool send)
+        {
+            if (call != null) { Picked(call); _client.Js8Select(call); }
+            if (send)
+            {
+                _client.ChatSend(text, why => { if (!IsDisposed && why != null) StatusLine.Show(why); });
+                return;
+            }
+            _compose.Text = text;
+            FocusMessageEnd();
         }
 
         private Func<string, string> Read => k => _client.ctrl?.SettingsIni?.Read(k);
 
-        private void ShowMacroMenu(string call, bool send, Control owner, Point at)
+        // A macro submenu: each macro (JS8's with its words filled in where known, as Nexus shows
+        // them), then Add or edit macros.
+        internal NativeMenu MacroMenu(string call, bool send)
         {
             var m = _client.CurrentChatMode;
             var menu = new NativeMenu();
             if (m == ChatModes.Js8)
             {
                 var saved = Js8.SavedMessages(Read);
-                if (saved.Count == 0) menu.Add("No macros. Add them in Options, Chat Modes, JS8.", null, enabled: false);
-                for (int i = 0; i < saved.Count; i++) { int n = i; menu.Add(saved[i], () => UseMacro(n, call, send)); }
+                var values = _client.Js8WordValues(call);
+                if (saved.Count == 0) menu.Add("No macros", null, enabled: false);
+                for (int i = 0; i < saved.Count; i++) { int n = i; menu.Add(Js8Words.Replace(saved[i], values, false), () => UseMacro(n, call, send)); }
                 menu.Separator();
-                menu.Add("Edit macros…", EditSavedMessages);
+                menu.Add("Add or edit macros…", EditSavedMessages);
             }
             else if (ChatMacros.Has(m))
             {
@@ -785,9 +824,10 @@ namespace WSJTX_Controller
                     menu.Add(ChatMacros.MenuLine(i, list[i], f), () => UseMacro(n, call, send), enabled: !string.IsNullOrWhiteSpace(list[i].Text));
                 }
                 menu.Separator();
-                menu.Add("Edit macros…", EditMacros);
+                menu.Add("Add or edit macros…", EditMacros);
             }
-            menu.Show(owner, at);
+            else menu.Add("No macros", null, enabled: false);
+            return menu;
         }
 
         // Macro i (0 to 7) for a call: in the message box, or sent. A word that is not known yet
@@ -800,7 +840,9 @@ namespace WSJTX_Controller
             {
                 var saved = Js8.SavedMessages(Read);
                 if (i >= saved.Count) { StatusLine.Show($"No macro {i + 1}. Add them in Options, Chat Modes, JS8."); return; }
-                text = call != null ? Js8.CommandText(call, saved[i]) : saved[i];
+                // Its words filled in as Nexus fills a saved message: any without a value removed.
+                string filled = Js8Words.Replace(saved[i], _client.Js8WordValues(call), true);
+                text = call != null ? Js8.CommandText(call, filled) : filled;
                 what = "Macro";
             }
             else if (ChatMacros.Has(m))
@@ -833,7 +875,7 @@ namespace WSJTX_Controller
             if (ini == null) return;
             var back = ActiveControl;
             string now = string.Join("|", Js8.SavedMessages(Read));
-            using (var dlg = new Js8WordListDlg("JS8 macros", "JS8 macros, one per line; the first eight are Shift+F1 to Shift+F8:", now, wholeLines: true))
+            using (var dlg = new Js8WordListDlg("JS8 macros", "JS8 macros, one per line; the first eight are Shift+F1 to Shift+F8:", now, wholeLines: true, words: Js8Words.Menu))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK) ini.Write(Js8.SavedKey, dlg.Value);
             }

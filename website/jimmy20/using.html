@@ -129,16 +129,17 @@
     <li>Conversation (<kbd>Ctrl</kbd>+<kbd>3</kbd>): what you sent, and what came back.</li>
     <li>JS8 switches (<kbd>Ctrl</kbd>+<kbd>4</kbd>): heartbeat, CQ repeat, auto-reply and relay. <kbd>Space</kbd> turns one on or off.</li>
   </ul>
-  <p>Start a message with who it is for: <code>W1ABC HELLO JIM</code> for one station, or <code>@ALLCALL CQ CQ</code> for everyone. On a station in any list, the Applications key, <kbd>Shift</kbd>+<kbd>F10</kbd> or a right-click opens its menu: Log contact, Insert macro, Send macro, Edit macros, then the JS8 commands such as SNR?, GRID? and HEARING?. A command goes in your message with the call, so you can hear it before <kbd>Enter</kbd> sends it.</p>
+  <p>Start a message with who it is for: <code>W1ABC HELLO JIM</code> for one station, or <code>@ALLCALL CQ CQ</code> for everyone. On a station in any list, the Applications key, <kbd>Shift</kbd>+<kbd>F10</kbd> or a right-click opens its menu: Log contact, Insert quick message, Send quick message, Insert macro, Send macro, then the JS8 commands such as SNR?, GRID? and HEARING?. The quick messages are JS8Call's Reply (your reply text, such as <code>W1ABC HW CPY?</code>), SNR (the report you hear, once heard), Info, Status and Call CQ; Insert puts one in your message, Send sends it at once. A command goes in your message with the call, so you can hear it before <kbd>Enter</kbd> sends it.</p>
   <p>Options, Chat Modes, with JS8 picked, has the speed, which messages show, your watch words and groups (one per line), the allow, deny and block lists, the heartbeat and CQ repeat, the idle watchdog, and the time shown on each message. The watch, group and other lists can also be edited from the message box's menu.</p>
 
   <h3>Macros</h3>
   <p>Each chat mode has eight ready-made messages, with your call, their call and the report filled in for you.</p>
   <ul>
     <li><kbd>Shift</kbd>+<kbd>F1</kbd> to <kbd>Shift</kbd>+<kbd>F8</kbd> put that macro in your message for the station you are on, so you hear it before <kbd>Enter</kbd> sends it.</li>
-    <li>On a station's menu, or the message box's menu, Insert macro puts one in your message, and Send macro sends it at once. Each line reads the name and the filled-in text; a part not known yet is said in words, such as "their call".</li>
+    <li>On a station's menu, or the message box's menu, Insert macro puts one in your message, and Send macro sends it at once. Each opens a list of the macros with the Right arrow; Left arrow goes back. Each line reads the name and the filled-in text; a part not known yet is said in words, such as "their call".</li>
     <li>RTTY, PSK31 and JTTY have an Everyday set and a Contest set; pick one in the Macro set box.</li>
-    <li>Edit macros (in the menu, or Options, Chat Modes) changes the names and texts. The fill-in words are <code>{MYCALL}</code>, <code>{CALL}</code>, <code>{RST}</code>, <code>{MYGRID}</code> and <code>{EXCH}</code>, the contest exchange. Restore defaults brings the original texts back.</li>
+    <li>Add or edit macros (at the end of each macro list) or Options, Chat Modes changes the names and texts. The fill-in words are <code>{MYCALL}</code>, <code>{CALL}</code>, <code>{RST}</code>, <code>{MYGRID}</code> and <code>{EXCH}</code>, the contest exchange; in a macro's text box, the Applications key or a right-click has Insert fill-in word. Restore defaults brings the original texts back.</li>
+    <li>JS8's macros are one per line, as in Nexus, and use JS8Call's words, such as <code>&lt;MYCALL&gt;</code>, <code>&lt;MYGRID4&gt;</code>, <code>&lt;CALL&gt;</code> and <code>&lt;SNR&gt;</code>, filled in when the macro is used. The same right-click menu lists them.</li>
   </ul>
 
   <h3>Logging a contact</h3>

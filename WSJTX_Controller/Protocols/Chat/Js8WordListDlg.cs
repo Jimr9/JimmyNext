@@ -21,7 +21,8 @@ namespace WSJTX_Controller
             ? string.Join("|", _box.Lines.Select(l => l.Replace("|", " ").Trim()).Where(l => l.Length > 0))
             : Js8.WordsFromLines(_box.Text);
 
-        internal Js8WordListDlg(string title, string prompt, string saved, bool wholeLines = false)
+        // words: the fill-in words a macro can use, for the box's right-click menu (null: none).
+        internal Js8WordListDlg(string title, string prompt, string saved, bool wholeLines = false, (string Word, string Meaning)[] words = null)
         {
             _wholeLines = wholeLines;
             Text = title;
@@ -44,6 +45,7 @@ namespace WSJTX_Controller
             CancelButton = cancel;
             _box.TabIndex = 0; ok.TabIndex = 1; cancel.TabIndex = 2;
             Shown += (s, e) => { _box.Focus(); _box.SelectionStart = _box.Text.Length; };
+            if (words != null) MacroWordsMenu.Attach(_box, words);
             AppLook.Attach(this);   // the shared look: theme, text size, list colours
         }
     }

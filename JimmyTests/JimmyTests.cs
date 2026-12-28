@@ -2230,6 +2230,7 @@ static class JimmyTests
         Ft2ModeTests();
         WsprTests();
         WsprHaltTests();
+        MacroMenuTests();
         ChatTests();
         AppLookTests();
         ProfileLogbookTests();
@@ -23655,6 +23656,71 @@ static class JimmyTests
 
     // The Halt key in the WSPR window (2026-12-26 audit F1): it used to reach only the chat
     // stop, which does nothing outside a chat mode, so a WSPR beacon kept going.
+    // Macro submenus, the fill-in word menu and JS8Call's words (2026-12-27).
+    static void MacroMenuTests()
+    {
+        Console.WriteLine("\n── Macros: submenus, fill-in words, JS8Call's words ──");
+        var sub = new NativeMenu().Add("M1", () => { }).Separator().Add("Add or edit macros…", () => { });
+        CheckStr("a submenu's lines follow its own line, indented",
+            string.Join(",", new NativeMenu().Add("Log contact…", () => { }).AddSub("Insert macro", sub).Lines),
+            "Log contact…,Insert macro,  M1,  -,  Add or edit macros…");
+
+        var box = new System.Windows.Forms.TextBox { Text = "CQ DE" };
+        box.SelectionStart = box.TextLength;
+        MacroWordsMenu.Insert(box, "{MYCALL}");
+        CheckStr("a fill-in word goes in at the cursor, spaced from the word before", box.Text, "CQ DE {MYCALL}");
+        box.Text = "DE K"; box.SelectionStart = 3; box.SelectionLength = 0;
+        MacroWordsMenu.Insert(box, "<MYCALL>");
+        CheckStr("a fill-in word between words is spaced both sides", box.Text, "DE <MYCALL> K");
+        var lines = MacroWordsMenu.Build(box, ChatMacros.FillIns).Lines;
+        Check("the macro box menu keeps the edit commands", lines.Contains("Cut") && lines.Contains("Copy") && lines.Contains("Paste") && lines.Contains("Select all"), true);
+        Check("the macro box menu lists each fill-in word with its meaning", lines.Contains("Insert fill-in word") && lines.Contains("  {EXCH}, the contest exchange"), true);
+        CheckStr("the RTTY, PSK, JTTY and CW help line comes from the same words", ChatMacros.TokenHelp,
+            "{MYCALL} your call, {CALL} their call, {RST} the report, {MYGRID} your grid, {EXCH} the contest exchange.");
+
+        // JS8's quick messages, as Nexus's REPLY, SNR, INFO, STATUS and CQ buttons make them.
+        var qs = new Dictionary<string, string> { [Js8.ReplyTextKey] = "HW CPY?", [Js8.InfoKey] = "RIG X6100 <MYGRID4>", [Js8.StatusKey] = "", [Js8.CqTextKey] = "" };
+        Func<string, string> qread = k => qs.TryGetValue(k, out var v) ? v : "";
+        List<KeyValuePair<string, string>> W(string call) => Js8Words.Values(new Js8Words.Input { MyCall = "KB0UZT", Grid = "EN34RN", SelectedCall = call, SelectedSnrDb = -7 });
+        string Q(string call, int? snr) => string.Join(" | ", Js8Words.QuickMessages(call, snr, qread, W(call), W(null)).Select(q => q.Text == null ? q.Name + ", " + q.Why : q.Name + ": " + q.Text));
+        CheckStr("quick messages for a heard station", Q("w1abc", -7),
+            "Reply: W1ABC HW CPY? | SNR: W1ABC SNR -07 | Info: W1ABC INFO RIG X6100 EN34 | Status: W1ABC STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ CQ CQ EN34");
+        CheckStr("quick messages with no call: Reply and SNR wait, Info and Status go to everyone", Q(null, null),
+            "Reply, needs a call | SNR, needs a call | Info: INFO RIG X6100 EN34 | Status: STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ CQ CQ EN34");
+        qs[Js8.ReplyTextKey] = ""; qs[Js8.InfoKey] = ""; qs[Js8.CqTextKey] = "CQ DX <MYGRID4>";
+        CheckStr("quick messages: no report yet, no reply or info text, an own CQ", Q("W1ABC", null),
+            "Reply, no reply text set in Options | SNR, not heard yet | Info, no info text set in Options | Status: W1ABC STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ DX EN34");
+
+        // Nexus's own table of cases for JS8Call's 13 words, every case.
+        string table = FindRepoFile(Path.Combine("EngineHost", ".nexus-src", "crates", "js8", "tests", "fixtures", "js8-macros.json"));
+        if (table == null) { Skip("JS8Call's words agree with Nexus's table", "the Nexus source is not here"); return; }
+        using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(table)))
+        {
+            int n = 0, bad = 0;
+            foreach (var c in doc.RootElement.GetProperty("cases").EnumerateArray())
+            {
+                var i = c.GetProperty("input");
+                string S(string k) => i.TryGetProperty(k, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : "";
+                var input = new Js8Words.Input
+                {
+                    MyCall = S("mycall"), Grid = S("grid"), Info = S("info"), Status = S("status"), Cq = S("cq"), Reply = S("reply"),
+                    IdleMinutes = i.GetProperty("idleMinutes").GetInt32(),
+                };
+                if (i.TryGetProperty("selected", out var sel) && sel.ValueKind == System.Text.Json.JsonValueKind.Object)
+                {
+                    input.SelectedCall = sel.GetProperty("call").GetString();
+                    input.SelectedSnrDb = sel.GetProperty("snrDb").GetInt32();
+                    input.SelectedTdeltaMs = sel.TryGetProperty("tdeltaMs", out var td) && td.ValueKind == System.Text.Json.JsonValueKind.Number ? td.GetInt32() : (int?)null;
+                }
+                string got = Js8Words.Replace(c.GetProperty("text").GetString(), Js8Words.Values(input), c.GetProperty("prune").GetBoolean());
+                string want = c.GetProperty("expect").GetString();
+                n++;
+                if (got != want) { bad++; Console.WriteLine($"    case '{c.GetProperty("name").GetString()}': got '{got}', want '{want}'"); }
+            }
+            Check($"JS8Call's words agree with Nexus's table ({n} cases)", n > 0 && bad == 0, true);
+        }
+    }
+
     static void WsprHaltTests()
     {
         Console.WriteLine("\n── WSPR: the Halt key stops the beacon ──");

@@ -564,6 +564,7 @@ namespace WSJTX_Controller
             _js8Saved = new TextBox { Location = new Point(250, y), Size = new Size(320, 80), Multiline = true, ScrollBars = ScrollBars.Vertical,
                 AcceptsReturn = true, Font = font, AccessibleName = "JS8 macros, one per line", TabIndex = tab++, CharacterCasing = CharacterCasing.Upper,
                 Text = string.Join(Environment.NewLine, Js8.SavedMessages(ChatRead)) };
+            MacroWordsMenu.Attach(_js8Saved, Js8Words.Menu);   // right-click: Insert fill-in word
             g.Controls.Add(_js8Saved);
             y += 88;
             Text("Info, sent when asked INFO?:", "Info, sent when asked INFO?", Js8.InfoKey, "");

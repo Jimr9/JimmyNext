@@ -42,6 +42,7 @@ namespace WSJTX_Controller
                     Text = i < macros.Count ? macros[i].Name : "" };
                 _texts[i] = new TextBox { Location = new Point(298, y), Width = 350, TabIndex = tab++, AccessibleName = $"Macro {i + 1} text",
                     AccessibleDescription = ChatMacros.TokenHelp, Text = i < macros.Count ? macros[i].Text : "" };
+                MacroWordsMenu.Attach(_texts[i], ChatMacros.FillIns);   // right-click: Insert fill-in word
                 Controls.Add(_names[i]);
                 Controls.Add(_texts[i]);
                 y += 32;

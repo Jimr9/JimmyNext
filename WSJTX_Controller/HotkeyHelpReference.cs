@@ -185,7 +185,7 @@ namespace WSJTX_Controller
                 "Escape key: Stop sending, a tune and the antenna tuner.",
                 "Applications key or Shift+F10 on a call in a JS8 list: the JS8 commands, such as SNR? or GRID?, to put in the message box.",
                 "Applications key or Shift+F10 on a station in a list, or in the message box: Log contact, the Add QSO dialog filled in for that station. Enter logs it; uploads go as for FT8.",
-                "The same menu has Insert macro and Send macro: Insert puts it in the message box to hear first, Send sends it at once. Edit macros changes them for this mode.",
+                "The same menu has Insert macro and Send macro, each a list of the macros that Right arrow opens: Insert puts one in the message box to hear first, Send sends it at once. Add or edit macros, at the end of the list, changes them for this mode. In JS8, Insert quick message and Send quick message hold Reply, SNR, Info, Status and Call CQ.",
                 "Applications key or Shift+F10 in the JS8 message box: edit the watch words, groups, allow, deny or block list, one per line.",
                 "Band hotkeys you set on Options, Chat Frequencies: go straight to that band, for the protocol showing.",
                 "Ctrl+C on a list line copies its call; your Look up station key looks it up.",

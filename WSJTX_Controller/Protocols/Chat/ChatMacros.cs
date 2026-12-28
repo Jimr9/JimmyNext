@@ -99,7 +99,14 @@ namespace WSJTX_Controller
             internal string MyCall, Call, Rst, MyGrid, Exch;
         }
 
-        internal const string TokenHelp = "{MYCALL} your call, {CALL} their call, {RST} the report, {MYGRID} your grid, {EXCH} the contest exchange.";
+        // The fill-in words, with what each stands for: the macro boxes' help line and their
+        // Insert fill-in word menu (2026-12-27) both come from this one list.
+        internal static readonly (string Word, string Meaning)[] FillIns =
+        {
+            ("{MYCALL}", "your call"), ("{CALL}", "their call"), ("{RST}", "the report"),
+            ("{MYGRID}", "your grid"), ("{EXCH}", "the contest exchange"),
+        };
+        internal static readonly string TokenHelp = string.Join(", ", FillIns.Select(w => w.Word + " " + w.Meaning)) + ".";
         private static readonly Regex Token = new Regex(@"\{(MYCALL|CALL|RST|MYGRID|EXCH)\}", RegexOptions.IgnoreCase);
 
         // The text ready to send, or null with what is missing ("their call", "the report").
