@@ -6196,12 +6196,13 @@ namespace WSJTX_Controller
         {
             string device = isRender ? NativeEngine.AudioOutputDevice : NativeEngine.AudioInputDevice;
             int? saved = isRender ? NativeEngine.OutputMasterLevelPercent : NativeEngine.InputMasterLevelPercent;
+            Action<string> log = m => wsjtxClient?.DebugOutput("[NativeEngine] " + m);
             if (saved.HasValue)
             {
-                AudioEndpointMasterVolume.SetVolume(device, isRender, saved.Value / 100f);
+                AudioEndpointMasterVolume.SetVolume(device, isRender, saved.Value / 100f, log);
                 return;
             }
-            float? current = AudioEndpointMasterVolume.GetVolume(device, isRender);
+            float? current = AudioEndpointMasterVolume.GetVolume(device, isRender, log);
             if (!current.HasValue) return;
             int pct = Math.Max(0, Math.Min(100, (int)Math.Round(current.Value * 100f)));
             if (isRender) NativeEngine.OutputMasterLevelPercent = pct;
