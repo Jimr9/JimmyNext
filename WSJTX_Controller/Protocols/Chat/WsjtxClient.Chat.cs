@@ -280,6 +280,12 @@ namespace WSJTX_Controller
                         string from = n.TryGetProperty("from", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : "";
                         if (m == ChatModes.Js8)
                         {
+                            if (n.TryGetProperty("mine", out var mn) && mn.ValueKind == JsonValueKind.True)
+                            {
+                                Js8SentByEngine(from, text);
+                                js8Changed = true;
+                                continue;
+                            }
                             bool toMe = n.TryGetProperty("toMe", out var tm) && tm.ValueKind == JsonValueKind.True;
                             bool lowConf = n.TryGetProperty("lowConf", out var lc0) && lc0.ValueKind == JsonValueKind.True;
                             // Kept for the Heard list whether shown or not; a heartbeat does not replace a message.

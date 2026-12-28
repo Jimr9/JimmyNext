@@ -842,7 +842,7 @@ namespace WSJTX_Controller
                 if (i >= saved.Count) { StatusLine.Show($"No macro {i + 1}. Add them in Options, Chat Modes, JS8."); return; }
                 // Its words filled in as Nexus fills a saved message: any without a value removed.
                 string filled = Js8Words.Replace(saved[i], _client.Js8WordValues(call), true);
-                text = call != null ? Js8.CommandText(call, filled) : filled;
+                text = Js8.MacroText(call, filled);
                 what = "Macro";
             }
             else if (ChatMacros.Has(m))
@@ -877,7 +877,7 @@ namespace WSJTX_Controller
             string now = string.Join("|", Js8.SavedMessages(Read));
             using (var dlg = new Js8WordListDlg("JS8 macros", "JS8 macros, one per line; the first eight are Shift+F1 to Shift+F8:", now, wholeLines: true, words: Js8Words.Menu))
             {
-                if (dlg.ShowDialog(this) == DialogResult.OK) ini.Write(Js8.SavedKey, dlg.Value);
+                if (dlg.ShowDialog(this) == DialogResult.OK) ini.Write(Js8.SavedKey, Js8.SavedValue((dlg.Value ?? "").Split('|')));
             }
             if (back != null && !back.IsDisposed && back.CanFocus) back.Focus();
         }

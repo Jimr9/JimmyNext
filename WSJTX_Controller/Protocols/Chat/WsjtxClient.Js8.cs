@@ -53,6 +53,7 @@ namespace WSJTX_Controller
             Js8Activity.Clear(); Js8Watch.Clear(); Js8Conversation.Clear();
             Js8ListsRevision++;
             Js8Pending = null;
+            _js8QueryFrom = null;
             Js8Inbox = new List<Js8InboxItem>();
             _js8StationsPrimed = false;
             _js8SeenStations.Clear();
@@ -93,6 +94,9 @@ namespace WSJTX_Controller
             if (watched) PushFront(Js8Watch, item, Js8WatchMax);
             if (talk) PushFront(Js8Conversation, item, Js8ConversationMax);
             if (!string.IsNullOrEmpty(from)) ChatLastCall = from;
+            // In the log, so a tester's report shows what was heard and what became of it.
+            if (toMe || talk) DebugOutput($"{Time()} [CHAT] JS8 heard{(talk ? "" : ", not for Conversation")}: {line}");
+            if (toMe && Js8.IsQuery(text, myCall)) _js8QueryFrom = from;
 
             // Speech: Watch and Conversation lines are what the operator asked to hear; the rest
             // follows Speak what. "Nothing" is silent.
@@ -111,6 +115,31 @@ namespace WSJTX_Controller
             bool changed = shown || watched || talk;
             if (changed) Js8ListsRevision++;
             return changed;
+        }
+
+        // What the engine sent by itself, as it goes on the air (typed messages are shown by
+        // Js8Sent): a reply in Conversation and Activity, a CQ or a heartbeat in Activity.
+        private void Js8SentByEngine(string from, string text)
+        {
+            var item = new Js8Line(from, text, DateTime.UtcNow);
+            PushFront(Js8Activity, item, Js8ActivityMax);
+            bool reply = ChatModes.KindOf(text, false) == Js8Kind.Other;
+            if (reply) PushFront(Js8Conversation, item, Js8ConversationMax);
+            Js8ListsRevision++;
+            DebugOutput($"{Time()} [CHAT] JS8 sent automatically or by a button: {text}");
+            if (reply && ChatSpeakFor(ChatModes.Js8) != ChatSpeak.Nothing)
+                SpeakChat("Sent: " + (text.StartsWith(from + ":") ? text.Substring(from.Length + 1).Trim() : text));
+        }
+
+        // The station whose query to me this poll brought, until its reply is known to be coming.
+        private string _js8QueryFrom;
+        // The waiting reply the operator answered, by its time.
+        private long _js8AnsweredAtMs;
+
+        private void Js8ReplyNotSent(string why)
+        {
+            DebugOutput($"{Time()} [CHAT] JS8 {why}");
+            Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids(why, ctrl?.spaceCallsignsAndGrids ?? true), "JS8"));
         }
 
         // JS8Call's message words for a macro used for `call` (null: no station), as Nexus makes
@@ -172,6 +201,10 @@ namespace WSJTX_Controller
                 pending = (p.GetProperty("to").GetString() ?? "", p.GetProperty("display").GetString() ?? "", p.GetProperty("firesAtMs").GetInt64());
             if (!Nullable.Equals(pending, Js8Pending))
             {
+                // Its 89 seconds ran out with no answer.
+                if (Js8Pending is var was && was.HasValue && was.Value.FiresAtMs != _js8AnsweredAtMs
+                    && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= was.Value.FiresAtMs - 1000)
+                    Js8ReplyNotSent($"Reply to {was.Value.To} not sent, not answered in time.");
                 bool isNew = pending.HasValue && (!Js8Pending.HasValue || Js8Pending.Value.FiresAtMs != pending.Value.Item3);
                 Js8Pending = pending;
                 changed = true;
@@ -182,6 +215,15 @@ namespace WSJTX_Controller
                     Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids($"Auto-reply to {pending.Value.Item1} waiting: {pending.Value.Item2}.", ctrl?.spaceCallsignsAndGrids ?? true) +
                         (yes.Length > 0 ? $" {yes} sends" : "") + (no.Length > 0 ? $", {no} drops." : ""), "JS8"));
                 }
+            }
+
+            if (_js8QueryFrom is string asked)
+            {
+                _js8QueryFrom = null;
+                string stop = js8.TryGetProperty("notArmed", out var na) && na.ValueKind == JsonValueKind.String ? na.GetString() : null;
+                bool asking = pending.HasValue && string.Equals(pending.Value.Item1, asked, StringComparison.OrdinalIgnoreCase);
+                if (Js8.WhyNotAnswered(tripped, sw["autoreply"], sw["confirm"], stop) is string why && !asking)
+                    Js8ReplyNotSent($"{asked} not answered: {why}");
             }
 
             var inbox = new List<Js8InboxItem>();
@@ -266,6 +308,7 @@ namespace WSJTX_Controller
         internal void Js8AnswerReply(bool yes)
         {
             if (!(Js8Pending is var p) || !p.HasValue) { Notify?.Publish(new ChatTextEvent("No auto-reply is waiting.", "JS8")); return; }
+            _js8AnsweredAtMs = p.Value.FiresAtMs;
             Js8Verb($"REPLY {(yes ? "yes" : "no")} {p.Value.FiresAtMs} {p.Value.Display}", yes ? "Reply not sent" : "Reply not dropped");
         }
 

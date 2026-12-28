@@ -23688,8 +23688,28 @@ static class JimmyTests
         CheckStr("quick messages with no call: Reply and SNR wait, Info and Status go to everyone", Q(null, null),
             "Reply, needs a call | SNR, needs a call | Info: INFO RIG X6100 EN34 | Status: STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ CQ CQ EN34");
         qs[Js8.ReplyTextKey] = ""; qs[Js8.InfoKey] = ""; qs[Js8.CqTextKey] = "CQ DX <MYGRID4>";
-        CheckStr("quick messages: no report yet, no reply or info text, an own CQ", Q("W1ABC", null),
-            "Reply, no reply text set in Options | SNR, not heard yet | Info, no info text set in Options | Status: W1ABC STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ DX EN34");
+        CheckStr("quick messages: no report yet, the reply text left blank, no info text, an own CQ", Q("W1ABC", null),
+            "Reply: W1ABC HW CPY? | SNR, not heard yet | Info, no info text set in Options | Status: W1ABC STATUS IDLE 0M VERSION NEXUS | Call CQ: CQ DX EN34");
+
+        // A macro for a call, and the defaults of settings never saved (which read as blank).
+        CheckStr("a JS8 macro is spaced from the call", Js8.MacroText("w1abc", "TNX 73 GL"), "W1ABC TNX 73 GL");
+        CheckStr("a JS8 macro that starts with the call does not say it twice", Js8.MacroText("W1ABC", "W1ABC TNX"), "W1ABC TNX");
+        CheckStr("a longer call that starts the same is not taken for it", Js8.MacroText("W1AB", "W1ABC TNX"), "W1AB W1ABC TNX");
+        CheckStr("a relay stays against the call", Js8.MacroText("W1ABC", ">K1JT SNR?"), "W1ABC>K1JT SNR?");
+        CheckStr("a JS8 macro with no call is only its text", Js8.MacroText(null, "TNX 73 GL"), "TNX 73 GL");
+        CheckStr("JS8 macros never saved are JS8Call's", string.Join(",", Js8.SavedMessages(k => "")), "TNX 73 GL");
+        CheckStr("JS8 macros all deleted stay deleted", string.Join(",", Js8.SavedMessages(k => Js8.SavedValue(new[] { "", " " }))), "");
+        CheckStr("JS8 macros are kept as typed", string.Join(",", Js8.SavedMessages(k => Js8.SavedValue(new[] { "FB OM", "", "QSL 73" }))), "FB OM,QSL 73");
+        Check("a query to me is one JS8 answers", Js8.IsQuery("W1ABC: KB0UZT SNR?", "KB0UZT"), true);
+        Check("a query to someone else is not mine to answer", Js8.IsQuery("W1ABC: K1JT SNR?", "KB0UZT"), false);
+        Check("a question in plain words is not a JS8 query", Js8.IsQuery("W1ABC: KB0UZT HOW ARE YOU?", "KB0UZT"), false);
+        CheckStr("no automatic answer with transmit off says so", Js8.WhyNotAnswered(false, true, false, "txOff"), "transmit is off. Send a message to turn it on.");
+        CheckStr("nothing is said when the reply can go", Js8.WhyNotAnswered(false, true, false, null), null);
+        CheckStr("nothing is said when it will ask first", Js8.WhyNotAnswered(false, true, true, "txOff"), null);
+        CheckStr("nothing is said when Auto-reply is off", Js8.WhyNotAnswered(false, false, false, "txOff"), null);
+        string json = Js8.SettingsJson(k => "");
+        Check("the engine gets the default CQ and reply texts when none are saved",
+            json.Contains("\"cqText\":\"CQ CQ CQ <MYGRID4>\"") && json.Contains("\"replyText\":\"HW CPY?\""), true);
 
         // Nexus's own table of cases for JS8Call's 13 words, every case.
         string table = FindRepoFile(Path.Combine("EngineHost", ".nexus-src", "crates", "js8", "tests", "fixtures", "js8-macros.json"));

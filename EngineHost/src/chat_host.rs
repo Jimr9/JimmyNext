@@ -47,6 +47,22 @@ struct Cursor {
     js8: HashSet<(u64, i64, String)>,
     /// JS8: messages whose first frames have come and whose last has not, by audio offset.
     js8_open: Vec<Js8Line>,
+    /// JS8: messages typed in Jimmy still waiting to go out; Jimmy shows those as they are typed.
+    js8_typed: Vec<String>,
+}
+
+/// One of my own rows: the message to show as sent, once, as its first frame goes out. Each of
+/// its frames' rows carries the whole message. None for a later frame, and for a message typed in
+/// Jimmy, which is on its lists already (2026-12-28: automatic replies were never shown).
+fn js8_mine(typed: &mut Vec<String>, r: &tempo_app::dto::Js8ActivityRow) -> Option<String> {
+    if !r.flags.map_or(true, |f| f.first) {
+        return None;
+    }
+    if let Some(i) = typed.iter().position(|t| *t == r.text) {
+        typed.remove(i);
+        return None;
+    }
+    Some(r.text.trim_end().to_string())
 }
 
 /// A JS8 message joined from its frames, as Nexus's RX pane and JS8Call join them: from the
@@ -396,11 +412,19 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
             sending = s.sending;
             let mut done = Vec::new();
             for r in &s.activity {
-                if r.mine || !c.js8.insert(js8_key(r)) {
+                if !c.js8.insert(js8_key(r)) {
+                    continue;
+                }
+                if r.mine {
+                    if let Some(text) = js8_mine(&mut c.js8_typed, r) {
+                        new.push(serde_json::json!({ "from": r.from, "text": text, "mine": true }));
+                    }
                     continue;
                 }
                 done.extend(js8_join(&mut c.js8_open, r));
             }
+            // One dropped before it went out is not waited for.
+            c.js8_typed.retain(|t| s.queue.iter().any(|q| q.display == *t));
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
@@ -422,6 +446,8 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
                 "hbNet": s.presence.as_ref().map(|p| p.hb_networking).unwrap_or(false),
                 "confirm": eng.settings().js8_autoreply_confirmation,
                 "idleTripped": s.idle_tripped,
+                // Why an automatic reply would not go out now ("txOff", "idle"); null: it would.
+                "notArmed": s.not_armed.autoreply,
                 "pending": s.pending_reply.as_ref().map(|p| serde_json::json!({
                     "to": p.to, "display": p.display, "firesAtMs": p.fires_at_ms })),
                 "inbox": s.inbox.iter().map(|e| serde_json::json!({
@@ -574,7 +600,15 @@ fn send(text: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
         match mode.as_str() {
             "rtty" => return eng.rtty_send_text(text),
             "psk" | "qpsk" => return eng.psk_send_text(text),
-            "js8" => return eng.js8_send(None, text.to_string()),
+            "js8" => {
+                eng.js8_send(None, text.to_string())?;
+                let queued = eng.js8_state().queue.last().map(|q| q.display.clone());
+                drop(eng);
+                if let Some(q) = queued {
+                    cursor().lock().unwrap_or_else(|e| e.into_inner()).js8_typed.push(q);
+                }
+                return Ok(());
+            }
             "cw" => {
                 // An error left from an earlier send is not this one's: clear it, send, and let
                 // the poll report what this send's keying does (see state()).
@@ -719,6 +753,22 @@ mod tests {
         assembled.flags = Some(tempo_app::dto::Js8RowFlags { first: false, last: false, assembled: true });
         assert!(js8_join(&mut open, &assembled).is_empty());
         assert!(open.is_empty());
+    }
+
+    /// My own messages: an automatic reply is given once, whole; a typed one is not given again.
+    #[test]
+    fn a_js8_automatic_reply_is_given_once_and_a_typed_message_is_not() {
+        let mine = |at, text: &str, first, last| {
+            let mut r = js8_frame(at, 1500.0, "KB0UZT", text, first, last);
+            r.mine = true;
+            r
+        };
+        let mut typed = vec!["KB0UZT: W1ABC HELLO THERE".to_string()];
+        let reply = "KB0UZT: W1ABC INFO RIG X6100";
+        assert_eq!(js8_mine(&mut typed, &mine(1_000, reply, true, false)).as_deref(), Some(reply));
+        assert_eq!(js8_mine(&mut typed, &mine(16_000, reply, false, true)), None);
+        assert_eq!(js8_mine(&mut typed, &mine(31_000, "KB0UZT: W1ABC HELLO THERE", true, true)), None);
+        assert!(typed.is_empty());
     }
 
     /// A message whose last frame never comes is still given, as it stands.

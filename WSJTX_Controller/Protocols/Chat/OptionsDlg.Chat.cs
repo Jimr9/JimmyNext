@@ -504,7 +504,7 @@ namespace WSJTX_Controller
             foreach (var kv in _js8Numbers) ctrl.SettingsIni.Write(kv.Key, ((int)kv.Value.Value).ToString());
             foreach (var kv in _js8Checks) ctrl.SettingsIni.Write(kv.Key, kv.Value.Checked ? "1" : "0");
             if (_js8Saved != null)
-                ctrl.SettingsIni.Write(Js8.SavedKey, string.Join("|", _js8Saved.Lines.Select(l => l.Replace("|", " ").Trim()).Where(l => l.Length > 0)));
+                ctrl.SettingsIni.Write(Js8.SavedKey, Js8.SavedValue(_js8Saved.Lines));
             if (_js8RxSpeeds != null)
             {
                 int mask = 0;

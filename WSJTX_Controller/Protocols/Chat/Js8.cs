@@ -59,15 +59,25 @@ namespace WSJTX_Controller
             ("chatJs8SoundNew", "A new station is heard"),
         };
 
-        // Saved messages are kept one per line in Options, joined by | in the settings file.
+        // Saved messages are kept one per line in Options, joined by | in the settings file. A
+        // setting never saved reads as blank, so blank is the default; a list the operator emptied
+        // is saved as a lone | and stays empty (2026-12-28).
         internal static List<string> SavedMessages(Func<string, string> read)
         {
             string v = read?.Invoke(SavedKey);
-            if (v == null) v = DefaultSaved;
+            if (string.IsNullOrWhiteSpace(v)) v = DefaultSaved;
             return v.Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         }
 
-        internal static string Text(Func<string, string> read, string key, string fallback) => read?.Invoke(key) ?? fallback;
+        internal static string SavedValue(IEnumerable<string> messages)
+        {
+            string v = string.Join("|", (messages ?? Enumerable.Empty<string>()).Select(l => l.Replace("|", " ").Trim()).Where(l => l.Length > 0));
+            return v.Length == 0 ? "|" : v;
+        }
+
+        // Blank (never saved, or cleared) is the fallback.
+        internal static string Text(Func<string, string> read, string key, string fallback) =>
+            read?.Invoke(key) is string v && !string.IsNullOrWhiteSpace(v) ? v : fallback;
 
         internal const string LineTimeKey = "chatJs8LineTime";
         internal static readonly string[] LineTimes = { "Off", "Time heard", "Age" };
@@ -157,6 +167,18 @@ namespace WSJTX_Controller
         internal static string CommandText(string call, string commandText) =>
             string.IsNullOrWhiteSpace(call) ? "" : call.Trim().ToUpperInvariant() + commandText;
 
+        // A macro for a call: a space between them, the call not said twice when the macro starts
+        // with it, and a relay's > right against the call.
+        internal static string MacroText(string call, string macro)
+        {
+            string text = (macro ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(call)) return text;
+            string to = call.Trim().ToUpperInvariant();
+            if (text.StartsWith(to, StringComparison.OrdinalIgnoreCase)
+                && (text.Length == to.Length || text[to.Length] == ' ' || text[to.Length] == '>' || text[to.Length] == ':')) return text;
+            return text.StartsWith(">") ? to + text : (to + " " + text).TrimEnd();
+        }
+
         // ── Which lists a message goes in.
         internal static bool IsCq(string text) => ChatModes.KindOf(text, false) == Js8Kind.Cq;
 
@@ -170,6 +192,20 @@ namespace WSJTX_Controller
                         $@"(?<![A-Z0-9@]){System.Text.RegularExpressions.Regex.Escape(w)}(?![A-Z0-9])"))
                     return true;
             return false;
+        }
+
+        // A question JS8 answers by itself, asked of my call.
+        private static readonly HashSet<string> AnsweredQueries = new HashSet<string> { "SNR?", "GRID?", "INFO?", "STATUS?", "HEARING?", "AGN?", "QUERY" };
+        internal static bool IsQuery(string text, string myCall) =>
+            ChatModes.HasCall(text, myCall) && (text ?? "").ToUpperInvariant().Split(' ').Any(AnsweredQueries.Contains);
+
+        // Why a query gets no automatic answer, in the operator's words; null: it does, or the
+        // operator turned Auto-reply off. stop is the engine's own reason ("txOff", "idle").
+        internal static string WhyNotAnswered(bool idleTripped, bool autoreply, bool confirm, string stop)
+        {
+            if (idleTripped || stop == "idle") return "the idle watchdog stopped automatic sending. Any send turns it back on.";
+            if (autoreply && !confirm && stop == "txOff") return "transmit is off. Send a message to turn it on.";
+            return null;
         }
 
         // To me, or from a station I have sent to.
