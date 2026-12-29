@@ -149,9 +149,25 @@ namespace WSJTX_Controller
         // Text is what goes after the call in the message box (Nexus's Command::text).
         internal static readonly (string Name, string Text)[] CommonCommands =
         {
-            ("SNR?", " SNR?"), ("GRID?", " GRID?"), ("INFO?", " INFO?"), ("STATUS?", " STATUS?"),
-            ("HEARING?", " HEARING?"), ("QUERY MSGS", " QUERY MSGS"), ("73", " 73"),
+            ("73", " 73"),
         };
+
+        // The requests a station answers by itself, in the Ask submenu (2026-12-28, Jim).
+        internal static readonly (string Name, string Text)[] Asks =
+        {
+            ("SNR?, how well they hear you", " SNR?"), ("GRID?, their location", " GRID?"),
+            ("INFO?, their station information", " INFO?"), ("STATUS?, their status", " STATUS?"),
+            ("HEARING?, which stations they hear", " HEARING?"), ("QUERY MSGS, whether they hold messages for you", " QUERY MSGS"),
+        };
+
+        // Ask W1ABC: each request, which `put` puts in the message box, call and all.
+        internal static void AddAsk(NativeMenu menu, string call, Action<string> put)
+        {
+            if (string.IsNullOrWhiteSpace(call)) { menu.Add("Ask, needs a call", null, enabled: false); return; }
+            var sub = new NativeMenu();
+            foreach (var a in Asks) { string text = CommandText(call, a.Text); sub.Add(a.Name, () => put(text)); }
+            menu.AddSub($"Ask {call.Trim().ToUpperInvariant()}", sub);
+        }
 
         internal static readonly (string Name, string Text)[] OtherCommands =
         {
@@ -206,6 +222,49 @@ namespace WSJTX_Controller
             if (idleTripped || stop == "idle") return "the idle watchdog stopped automatic sending. Any send turns it back on.";
             if (autoreply && !confirm && stop == "txOff") return "transmit is off. Send a message to turn it on.";
             return null;
+        }
+
+        // The stations I am in conversation with, and the one I am working now (JS8Call's selected
+        // call, Nexus's To box). Starting with another keeps the first one followed; each is ended
+        // on its own (2026-12-28, Jim).
+        internal sealed class Talk
+        {
+            internal readonly HashSet<string> Followed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            internal string Working { get; private set; }
+
+            internal void Start(string call)
+            {
+                Working = call.Trim().ToUpperInvariant();
+                if (!Working.StartsWith("@")) Followed.Add(Working);
+            }
+
+            internal bool Has(string call) => !string.IsNullOrWhiteSpace(call)
+                && (Followed.Contains(call.Trim()) || string.Equals(call.Trim(), Working, StringComparison.OrdinalIgnoreCase));
+
+            // True when it was the one being worked, so the engine has to be told.
+            internal bool End(string call)
+            {
+                Followed.Remove(call.Trim());
+                if (!string.Equals(call.Trim(), Working, StringComparison.OrdinalIgnoreCase)) return false;
+                Working = null;
+                return true;
+            }
+
+            internal bool EndAll()
+            {
+                bool was = Working != null;
+                Followed.Clear();
+                Working = null;
+                return was;
+            }
+
+            // For the Status box; empty when there is no conversation.
+            internal string StatusText()
+            {
+                int others = Followed.Count(c => !string.Equals(c, Working, StringComparison.OrdinalIgnoreCase));
+                if (Working == null) return others == 0 ? "" : $" Following {others} station{(others == 1 ? "" : "s")}.";
+                return $" Working {Working}{(others == 0 ? "" : $", following {others} other{(others == 1 ? "" : "s")}")}.";
+            }
         }
 
         // To me, or from a station I have sent to.

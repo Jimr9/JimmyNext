@@ -36,11 +36,13 @@ namespace WSJTX_Controller
             // Fixed keys that are not part of the configurable registry (Delete, Escape),
             // shown verbatim at the end of the section they belong to.
             public readonly IReadOnlyList<string> ExtraLines;
-            public Section(string title, Item[] items, string[] extraLines = null)
+            public readonly IReadOnlyList<string> Js8Lines;   // the chat window's lines for JS8 only
+            public Section(string title, Item[] items, string[] extraLines = null, string[] js8Lines = null)
             {
                 Title = title;
                 Items = items;
                 ExtraLines = extraLines ?? Array.Empty<string>();
+                Js8Lines = js8Lines ?? Array.Empty<string>();
             }
         }
 
@@ -153,7 +155,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatFocusBand,     "Go to the Band list."),
                 new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Frequency box: where the radio is. Type a frequency in MHz and press Enter; Up and Down step it."),
                 new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box. Type a tone and press Enter."),
-                new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken. Not in JS8."),
+                new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken."),
                 new Item(HotkeyAction.ChatFocusSpeak,    "Go to Speak what: everything, only text with my call, or nothing."),
                 new Item(HotkeyAction.ChatList1, "Go to the first list: Received text, or in JS8 the Watch list."),
                 new Item(HotkeyAction.ChatList2, "Go to the second list: Heard in JTTY, or in JS8 Activity, every message heard. Enter on a call starts your message with it."),
@@ -162,7 +164,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatFocusMessage,  "Go to the message box. Type, then Enter sends."),
                 new Item(HotkeyAction.ChatSend,          "Send the message."),
                 new Item(HotkeyAction.ChatStopSend,      "Stop sending, back to listening."),
-                new Item(HotkeyAction.ChatClear,         "Clear the received text or lists, and the message."),
+                new Item(HotkeyAction.ChatClear,         "Clear the received text or lists, and the message. A band change does the same."),
                 new Item(HotkeyAction.ChatClose,         "Close the chat window, back to FT. Alt+F4 also closes it."),
                 new Item(HotkeyAction.ChatFocusSpeed, "Go to the JS8 Speed list."),
                 new Item(HotkeyAction.ChatCallCq, "Send your JS8 CQ."),
@@ -171,6 +173,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatSavedMessages, "Pick a macro to put in the message box."),
                 new Item(HotkeyAction.ChatReplyYes, "Send the JS8 automatic reply that is waiting for your yes."),
                 new Item(HotkeyAction.ChatReplyNo, "Drop the JS8 automatic reply that is waiting."),
+                new Item(HotkeyAction.ChatEndConversation, "End the JS8 conversation with the station you are on. Nothing is sent."),
                 new Item(HotkeyAction.ChatFocusMacroSet, "Go to the Macro set box: Everyday or Contest, in RTTY, PSK and JTTY."),
                 new Item(HotkeyAction.ChatMacro1, "Put macro 1 in the message box, filled in for the station you are on."),
                 new Item(HotkeyAction.ChatMacro2, "Put macro 2 in the message box, filled in for the station you are on."),
@@ -183,12 +186,15 @@ namespace WSJTX_Controller
             }, new[]
             {
                 "Escape key: Stop sending, a tune and the antenna tuner.",
-                "Applications key or Shift+F10 on a call in a JS8 list: the JS8 commands, such as SNR? or GRID?, to put in the message box.",
                 "Applications key or Shift+F10 on a station in a list, or in the message box: Log contact, the Add QSO dialog filled in for that station. Enter logs it; uploads go as for FT8.",
-                "The same menu has Insert macro and Send macro, each a list of the macros that Right arrow opens: Insert puts one in the message box to hear first, Send sends it at once. Add or edit macros, at the end of the list, changes them for this mode. In JS8, Insert quick message and Send quick message hold Reply, SNR, Info, Status and Call CQ.",
-                "Applications key or Shift+F10 in the JS8 message box: edit the watch words, groups, allow, deny or block list, one per line.",
+                "The same menu has Insert macro and Send macro, each a list of the macros that Right arrow opens: Insert puts one in the message box to hear first, Send sends it at once. Add or edit macros, at the end of the list, changes them for this mode.",
                 "Band hotkeys you set on Options, Chat Frequencies: go straight to that band, for the protocol showing.",
                 "Ctrl+C on a list line copies its call; your Look up station key looks it up.",
+            }, new[]
+            {
+                "To ask a station for something: type its call in the message box, or go to it in a list, then press the Applications key or Shift+F10 and open Ask with Right arrow. It has SNR?, GRID?, INFO?, STATUS?, HEARING? and QUERY MSGS. The one you pick goes in the message box; Enter sends it. You can also type it all, such as W1ABC INFO?",
+                "End conversation, in the same menu, when you are done with a station: send 73 first if you want to. Status says who you are working. A band change, or turning on Heartbeat repeat or CQ repeat, ends every conversation.",
+                "Insert quick message and Send quick message, in the same menu, hold Reply, SNR, Info, Status and Call CQ. On a station in a list, the menu ends with the other JS8 commands; in the message box, with the watch words, groups, allow, deny and block lists to edit.",
             }),
 
             new Section(WsprTitle, new[]
@@ -207,6 +213,32 @@ namespace WSJTX_Controller
                 "Ctrl+C on a list line copies its call; your Look up station key looks it up.",
             }),
         };
+
+        // Whether a chat window key does something in this mode, so Alt+K lists only those: the
+        // boxes and buttons ChatWindow.LayoutFor shows. No mode given: every key.
+        internal static bool ChatKeyWorksIn(HotkeyAction a, ChatMode m)
+        {
+            if (m == null) return true;
+            bool js8 = m == ChatModes.Js8;
+            switch (a)
+            {
+                case HotkeyAction.ChatFocusTone:
+                case HotkeyAction.ChatFocusReading: return !js8;
+                case HotkeyAction.ChatFocusMacroSet: return !js8 && ChatMacros.SetCount(m) > 1;
+                case HotkeyAction.ChatList2: return m.HasHeardList;
+                case HotkeyAction.ChatList3:
+                case HotkeyAction.ChatList4:
+                case HotkeyAction.ChatFocusSpeed:
+                case HotkeyAction.ChatCallCq:
+                case HotkeyAction.ChatHeartbeat:
+                case HotkeyAction.ChatInbox:
+                case HotkeyAction.ChatSavedMessages:
+                case HotkeyAction.ChatReplyYes:
+                case HotkeyAction.ChatReplyNo:
+                case HotkeyAction.ChatEndConversation: return js8;
+                default: return true;
+            }
+        }
 
         internal const string ChatTitle = "Chat window (RTTY, PSK31, JTTY, JS8 and CW)";
         internal const string WsprTitle = "WSPR window";

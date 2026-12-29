@@ -810,6 +810,7 @@ namespace WSJTX_Controller
         // newest requested state on its own).
         private static readonly int SidebandReconcileAfterConsecutiveMismatches = PollsFor(5000);   // ~5 s
         private int _sidebandMismatchStreak;
+        private string _lastCwRadioMode;   // the mode expected of the radio in CW; null in other modes
 
         // Normalizes both sides to a simple USB/LSB substring check rather than an exact string
         // match -- a real rig's own CAT-reported mode word varies by backend/model (e.g.
@@ -821,6 +822,9 @@ namespace WSJTX_Controller
         internal static bool RigModeMismatchesCommandedSideband(string commandedSideband, string rigMode)
         {
             if (string.IsNullOrEmpty(commandedSideband) || string.IsNullOrEmpty(rigMode)) return false;
+            // CW: the radio's own normal CW, CW-U by another name (Nexus's modeFamily).
+            if (commandedSideband == "CW")
+                return Array.IndexOf(new[] { "CW", "CW-U", "CWU" }, rigMode.Trim().ToUpperInvariant()) < 0;
             bool rigReportsLsb = rigMode.IndexOf("LSB", StringComparison.OrdinalIgnoreCase) >= 0;
             bool rigReportsUsb = rigMode.IndexOf("USB", StringComparison.OrdinalIgnoreCase) >= 0;
             if (!rigReportsLsb && !rigReportsUsb) return true;
@@ -1866,7 +1870,21 @@ namespace WSJTX_Controller
             //     behavior." Requiring several CONSECUTIVE agreeing polls (not one reading) is
             //     what keeps a single stale/transient readback from overwriting the newest
             //     requested state on its own.
-            bool sidebandMismatch = RigModeMismatchesCommandedSideband(_lastCommandedSideband, radio.RigMode);
+            // In CW the engine sets the radio's mode by the keyer and the band, not by what Jimmy
+            // Next asked for with the dial, so that mode is the one expected (Nexus #593).
+            string cwMode = CurrentChatMode == ChatModes.Cw ? ChatModes.CwRadioMode(_cwSoundCardKeyer, (long)dialFrequency) : null;
+            if (cwMode != _lastCwRadioMode)
+            {
+                _lastCwRadioMode = cwMode;
+                if (cwMode != null)
+                {
+                    _lastCommandedSidebandChangedUtc = DateTime.UtcNow;   // the radio gets the usual moment to follow
+                    _sidebandMismatchStreak = 0;
+                    _sidebandMismatchAnnounced = false;
+                }
+            }
+            string expectedMode = cwMode ?? _lastCommandedSideband;
+            bool sidebandMismatch = RigModeMismatchesCommandedSideband(expectedMode, radio.RigMode);
             bool withinTransitionGrace = _lastCommandedSidebandChangedUtc.HasValue &&
                 (DateTime.UtcNow - _lastCommandedSidebandChangedUtc.Value) < SidebandMismatchGraceWindow;
             if (sidebandMismatch && withinTransitionGrace)
@@ -1878,13 +1896,14 @@ namespace WSJTX_Controller
                 if (!_sidebandMismatchAnnounced)
                 {
                     Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "Radio CAT mode mismatch",
-                        $"commanded {_lastCommandedSideband}, radio reports '{radio.RigMode}' -- check Options > FT Frequencies and the rig's own mode/menu settings"));
+                        cwMode != null ? $"commanded {expectedMode}, radio reports '{radio.RigMode}' -- check the radio's own mode"
+                        : $"commanded {expectedMode}, radio reports '{radio.RigMode}' -- check Options > FT Frequencies and the rig's own mode/menu settings"));
                 }
                 _sidebandMismatchAnnounced = true;
                 _sidebandMismatchStreak++;
                 bool rigReportsLsb = radio.RigMode.IndexOf("LSB", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool rigReportsUsb = !rigReportsLsb && radio.RigMode.IndexOf("USB", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (_sidebandMismatchStreak >= SidebandReconcileAfterConsecutiveMismatches && (rigReportsLsb || rigReportsUsb))
+                if (cwMode == null && _sidebandMismatchStreak >= SidebandReconcileAfterConsecutiveMismatches && (rigReportsLsb || rigReportsUsb))
                 {
                     string reconciledSideband = rigReportsLsb ? "LSB" : "USB";
                     DebugOutput($"{Time()} [DIRECT] CAT mode mismatch persisted {_sidebandMismatchStreak} polls past the transition grace window -- reconciling commanded sideband from '{_lastCommandedSideband}' to the rig's own reported '{reconciledSideband}'");
@@ -1993,6 +2012,8 @@ namespace WSJTX_Controller
                 ClearCalls();
                 EndContact(ContactEndReason.ContextReset);
                 ResetBandSession();
+                Js8EndAllConversations("band changed");
+                ChatClear(bandChanged: true);
                 // dialFrequency must be updated to the new band BEFORE RefreshStillNeedCache()
                 // runs: it rebuilds its per-band live-tag cache off wsjtxClient.CurrentBandStr,
                 // which is derived from dialFrequency. Assigning it only after this block (as

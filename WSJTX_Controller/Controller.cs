@@ -3651,7 +3651,8 @@ namespace WSJTX_Controller
             try
             {
                 if (Is(HotkeyAction.Help))
-                    ShowHelp(BuildProtocolHelpText(protocolWindow is WsprWindow ? HotkeyWindow.Wspr : HotkeyWindow.Chat));
+                    ShowHelp(protocolWindow is WsprWindow ? BuildProtocolHelpText(HotkeyWindow.Wspr)
+                        : BuildProtocolHelpText(HotkeyWindow.Chat, wsjtxClient.CurrentChatMode?.Label));
                 else if (Is(HotkeyAction.Options)) optionsButton_Click(null, null);
                 else if (Is(HotkeyAction.ProtocolMenu)) ProtocolMenu.Show(protocolWindow, wsjtxClient);
                 else if (Is(HotkeyAction.ToggleMode)) wsjtxClient.ToggleOperatingMode();
@@ -6533,17 +6534,9 @@ namespace WSJTX_Controller
             ShowHelp(BuildHelpText());
         }
 
-        // internal (not private): JimmyTests renders this directly to verify "Not assigned"
-        // and section coverage (InternalsVisibleTo, see AssemblyInfo.Testing.cs). The command
-        // list itself lives in HotkeyHelpReference -- one ordered definition shared with the
-        // parity test so a new HotkeyAction cannot be silently missing from Alt+K Help.
-        internal string BuildHelpText()
+        // The first line of Alt+K help in every window (2026-12-28, Jim): version and build time.
+        internal string HelpVersionLine()
         {
-            string K(HotkeyAction a)
-            {
-                Keys k = hotkeyConfig[a];
-                return k == Keys.None ? "Not assigned" : HotkeyConfig.FormatKeysForHelp(k);
-            }
             string ver = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
                 ?.InformationalVersion ?? string.Empty;
@@ -6559,9 +6552,22 @@ namespace WSJTX_Controller
                 built = ", built " + t.ToString("MMMM d, h:mm tt", System.Globalization.CultureInfo.InvariantCulture);
             }
             catch { }
+            return $"{friendlyName} {ver}{built}";
+        }
 
+        // internal (not private): JimmyTests renders this directly to verify "Not assigned"
+        // and section coverage (InternalsVisibleTo, see AssemblyInfo.Testing.cs). The command
+        // list itself lives in HotkeyHelpReference -- one ordered definition shared with the
+        // parity test so a new HotkeyAction cannot be silently missing from Alt+K Help.
+        internal string BuildHelpText()
+        {
+            string K(HotkeyAction a)
+            {
+                Keys k = hotkeyConfig[a];
+                return k == Keys.None ? "Not assigned" : HotkeyConfig.FormatKeysForHelp(k);
+            }
             var sb = new System.Text.StringBuilder();
-            sb.Append($"{friendlyName} {ver}{built}");
+            sb.Append(HelpVersionLine());
             sb.Append($"{nl}{nl}{friendlyName} processes 'QSO's by selecting one of two modes:");
             sb.Append($"{nl}'Call CQ' mode, and 'Listen for calls' mode.");
             sb.Append($"{nl}Stations you haven't worked yet are added to the 'Stations calling' list.");
@@ -6574,7 +6580,7 @@ namespace WSJTX_Controller
                 sb.Append($"{nl}{nl}{section.Title}:");
                 foreach (var item in section.Items)
                     sb.Append($"{nl}{K(item.Action)}: {item.Description}");
-                foreach (var extra in section.ExtraLines)
+                foreach (var extra in section.Js8Lines.Concat(section.ExtraLines))
                     sb.Append($"{nl}{extra}");
             }
             return sb.ToString();
@@ -6582,23 +6588,28 @@ namespace WSJTX_Controller
 
         // Alt+K in the chat or WSPR window (2026-12-24): that window's own keys, then the
         // main-window keys that also work there, each with the operator's current key.
-        internal string BuildProtocolHelpText(HotkeyWindow window)
+        internal string BuildProtocolHelpText(HotkeyWindow window, string mode = null)
         {
             string K(HotkeyAction a)
             {
                 Keys k = hotkeyConfig[a];
                 return k == Keys.None ? "Not assigned" : HotkeyConfig.FormatKeysForHelp(k);
             }
+            ChatMode chat = ChatModes.ByLabel(mode);   // null: not a chat mode, every key is listed
             string title = window == HotkeyWindow.Wspr ? HotkeyHelpReference.WsprTitle : HotkeyHelpReference.ChatTitle;
             var sb = new System.Text.StringBuilder();
-            sb.Append($"{title} keys.");
+            sb.Append(HelpVersionLine());
+            sb.Append($"{nl}{(string.IsNullOrEmpty(mode) ? title : mode + " window")} keys.");
             sb.Append($"{nl}Each command shows your current key. You can change them under Options, Hotkeys.");
             foreach (var section in HotkeyHelpReference.Sections)
             {
                 if (section.Title != title) continue;
                 sb.Append($"{nl}{nl}This window:");
                 foreach (var item in section.Items)
-                    sb.Append($"{nl}{K(item.Action)}: {item.Description}");
+                    if (HotkeyHelpReference.ChatKeyWorksIn(item.Action, chat))
+                        sb.Append($"{nl}{K(item.Action)}: {item.Description}");
+                if (chat == null || chat == ChatModes.Js8)
+                    foreach (var line in section.Js8Lines) sb.Append($"{nl}{line}");
                 foreach (var extra in section.ExtraLines)
                     sb.Append($"{nl}{extra}");
             }

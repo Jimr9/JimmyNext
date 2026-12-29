@@ -14,6 +14,7 @@ namespace WSJTX_Controller
         private static readonly ChatMode[] ChatListModes = { ChatModes.Rtty, ChatModes.Psk, ChatModes.Jtty, ChatModes.Js8 };
 
         private ComboBox _chatFreqMode, _chatSetMode, _chatReading, _chatSpeak;
+        private Label _chatReadingLabel;
         private readonly TextBox[] _chatFreqBoxes = new TextBox[11];
         // Edits not yet saved, by settings key (a page switch keeps them until OK).
         private readonly Dictionary<string, string> _chatFreqEdits = new Dictionary<string, string>();
@@ -27,7 +28,8 @@ namespace WSJTX_Controller
         private readonly Dictionary<ChatMode, Panel> _chatModeGroups = new Dictionary<ChatMode, Panel>();
         private ComboBox _chatRttyBaud, _chatRttyShift, _chatPskMode, _chatJttyStyle, _chatJs8Speed, _chatCwKeyer, _chatCwDecoder;
         private CheckBox _chatRttyReverse, _chatJttyWholeBand, _chatJs8Heartbeats, _chatJs8Cq, _chatJs8Others, _chatJs8LowConf;
-        private NumericUpDown _chatCwWpm, _chatCwPitch;
+        private NumericUpDown _chatCwWpm, _chatCwPitch, _chatCwSilence;
+        private TextBox _chatCwAfterPause, _chatCwNow;
         // Heard list fields and last-message length, JTTY and JS8 (2026-12-24).
         private readonly Dictionary<ChatMode, CheckedListBox> _chatHeardFields = new Dictionary<ChatMode, CheckedListBox>();
         private readonly Dictionary<ChatMode, NumericUpDown> _chatHeardLength = new Dictionary<ChatMode, NumericUpDown>();
@@ -207,7 +209,8 @@ namespace WSJTX_Controller
             _chatSetMode.Items.AddRange(ChatModes.All);
             p.Controls.Add(_chatSetMode);
             y += 32;
-            p.Controls.Add(new Label { Text = "Reading:", Location = new Point(8, y + 3), AutoSize = true, Font = font });
+            _chatReadingLabel = new Label { Text = "Reading:", Location = new Point(8, y + 3), AutoSize = true, Font = font };
+            p.Controls.Add(_chatReadingLabel);
             _chatReading = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(200, y), Width = 150, TabIndex = tab++, Font = font, AccessibleName = "Reading" };
             _chatReading.Items.AddRange(ChatModes.ReadingNames);
             _chatReading.SelectedIndexChanged += (s, e) =>
@@ -418,6 +421,33 @@ namespace WSJTX_Controller
             Macros(psk, ChatModes.Psk, 1);
             Macros(jtty, ChatModes.Jtty, 12);
             Macros(cw, ChatModes.Cw, 4);
+            // Where received CW starts a new line, one ending per line (Jim, 2026-12-28).
+            TextBox Endings(string label, string name, string key, string fallback, int top, int height, int tabAt)
+            {
+                cw.Controls.Add(new Label { Text = label, Location = new Point(8, top + 3), AutoSize = true, Font = font });
+                var t = new TextBox { Location = new Point(250, top), Size = new Size(120, height), Multiline = true, ScrollBars = ScrollBars.Vertical,
+                    AcceptsReturn = true, Font = font, AccessibleName = name, AccessibleDescription = "One ending per line. Enter starts a new line.",
+                    TabIndex = tabAt, CharacterCasing = CharacterCasing.Upper, Text = CwLines.BoxText(ChatRead(key), fallback) };
+                cw.Controls.Add(t);
+                return t;
+            }
+            _chatCwAfterPause = Endings("New line after, when they pause:", "New line after, when they pause", CwLines.PauseKey, CwLines.DefaultPause, 168, 130, 6);
+            _chatCwNow = Endings("New line after, right away:", "New line after, right away", CwLines.NowKey, CwLines.DefaultNow, 306, 64, 7);
+            cw.Controls.Add(new Label { Text = "New line after silence, seconds:", Location = new Point(8, 381), AutoSize = true, Font = font });
+            _chatCwSilence = new NumericUpDown { Minimum = 0, Maximum = CwLines.MaxSilence, Location = new Point(250, 378), Width = 80, Font = font, TabIndex = 8,
+                Value = ChatModes.Int(ChatRead, CwLines.SilenceKey, 0, CwLines.MaxSilence, CwLines.DefaultSilence),
+                AccessibleName = "New line after silence, seconds, 0 is off" };
+            cw.Controls.Add(_chatCwSilence);
+            var cwDefaults = new Button { Text = "Put the CW line defaults back", AccessibleName = "Put the CW line defaults back", Location = new Point(8, 412),
+                AutoSize = true, Font = font, TabIndex = 9 };
+            cwDefaults.Click += (s, e) =>
+            {
+                _chatCwAfterPause.Text = CwLines.BoxText(null, CwLines.DefaultPause);
+                _chatCwNow.Text = CwLines.BoxText(null, CwLines.DefaultNow);
+                _chatCwSilence.Value = CwLines.DefaultSilence;
+                _chatCwAfterPause.Focus();
+            };
+            cw.Controls.Add(cwDefaults);
 
             _chatSetMode.SelectedIndexChanged += (s, e) => ShowChatModeSettings(_chatSetMode.SelectedItem as ChatMode);
             _chatSetMode.SelectedIndex = 0;
@@ -428,6 +458,7 @@ namespace WSJTX_Controller
         {
             if (m == null) return;
             foreach (var kv in _chatModeGroups) kv.Value.Visible = kv.Key == m;
+            _chatReadingLabel.Visible = _chatReading.Visible = m != ChatModes.Js8;   // JS8 messages arrive whole
             string key = ChatModes.ReadingKey(m);
             _chatReading.SelectedIndex = _chatReadingEdits.TryGetValue(key, out int r) ? r : (int)ChatModes.Reading(m, ChatRead);
             string sk = ChatModes.SpeakKey(m);
@@ -482,6 +513,9 @@ namespace WSJTX_Controller
             ctrl.SettingsIni.Write(ChatModes.CwKeyerKey, _chatCwKeyer.SelectedItem as string ?? ChatModes.CwKeyers[0]);
             ctrl.SettingsIni.Write(ChatModes.CwWpmKey, ((int)_chatCwWpm.Value).ToString());
             ctrl.SettingsIni.Write(ChatModes.CwPitchKey, ((int)_chatCwPitch.Value).ToString());
+            ctrl.SettingsIni.Write(CwLines.PauseKey, CwLines.Saved(_chatCwAfterPause.Text));
+            ctrl.SettingsIni.Write(CwLines.NowKey, CwLines.Saved(_chatCwNow.Text));
+            ctrl.SettingsIni.Write(CwLines.SilenceKey, ((int)_chatCwSilence.Value).ToString());
             foreach (var kv in _chatHeardFields)
             {
                 var fields = Enumerable.Range(0, kv.Value.Items.Count).Select(i => ((HeardField)kv.Value.Items[i], kv.Value.GetItemChecked(i)));

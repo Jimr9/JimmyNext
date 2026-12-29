@@ -202,6 +202,11 @@ namespace WSJTX_Controller
         internal static readonly string[] Js8Speeds = { "Slow", "Normal", "Fast", "Turbo", "Ultra" };
         internal static readonly string[] CwKeyers = { "Radio's keyer, through CAT", "Sound card tone, radio in USB" };
 
+        // The mode the engine puts the radio in for CW, as Nexus's cwSectionMode: CW for the radio's
+        // keyer, a sideband for the sound card's tone, LSB below 10 MHz and USB above.
+        internal static bool SoundCardKeyer(Func<string, string> read) => Pick(read, CwKeyerKey, CwKeyers, 0) == CwKeyers[1];
+        internal static string CwRadioMode(bool soundCard, long dialHz) => !soundCard ? "CW" : dialHz < 10000000 ? "LSB" : "USB";
+
         internal static string Pick(Func<string, string> read, string key, string[] choices, int fallback)
         {
             string v = read?.Invoke(key);
@@ -222,7 +227,7 @@ namespace WSJTX_Controller
             int js8 = Array.IndexOf(Js8Speeds, Pick(read, Js8SpeedKey, Js8Speeds, 1));
             int wpm = Int(read, CwWpmKey, 5, 50, 20);
             int pitch = Int(read, CwPitchKey, 300, 1200, 600);
-            string keyer = Pick(read, CwKeyerKey, CwKeyers, 0) == CwKeyers[1] ? "soundcard" : "cat";
+            string keyer = SoundCardKeyer(read) ? "soundcard" : "cat";
             string decoder = Pick(read, CwDecoderKey, CwDecoders, 0) == CwDecoders[1] ? "classic" : "ai";
             string reverse = Flag(read, RttyReverseKey, false) ? "true" : "false";
             return "{" + string.Join(",",
@@ -253,6 +258,20 @@ namespace WSJTX_Controller
             string w = word.ToUpperInvariant();
             var x = CallRe.Match(w);
             return x.Success && x.Value == w && w.Any(char.IsDigit) && w.Count(char.IsLetter) >= 2;
+        }
+
+        // The station a message being typed is for: the call it starts with, or in JS8 a group such
+        // as @ARES; null when it starts with neither. Longer special-event calls (TM2024JO) count:
+        // a typed call missed here would send a macro to some other station.
+        private static readonly System.Text.RegularExpressions.Regex TypedCallRe = new System.Text.RegularExpressions.Regex(
+            "^[A-Z0-9]{1,3}[0-9]{1,4}[A-Z0-9]*[A-Z]$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        internal static string TypedCall(string message, string myCall, bool js8)
+        {
+            string w = (message ?? "").Trim().ToUpperInvariant().Split(' ', '>', ':', ',')[0];
+            if (js8 && w.Length > 1 && w[0] == '@') return w;
+            if (w.Length == 0 || w == (myCall ?? "").Trim().ToUpperInvariant() || !w.All(c => char.IsLetterOrDigit(c) || c == '/')) return null;
+            return IsCallToken(w) || w.Split('/').Any(p => TypedCallRe.IsMatch(p) && p.Count(char.IsLetter) >= 2) ? w : null;
         }
 
         // Who sent a JTTY message, as Nexus names a heard station: the call after CQ, DE or QRZ,

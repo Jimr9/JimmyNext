@@ -29,6 +29,10 @@ namespace WSJTX_Controller
         private System.Windows.Forms.Timer _chatPollTimer;
         private bool _chatPollInFlight;
         private ChatReader _chatReader;
+        private readonly CwLines _cwLines = new CwLines();
+        private bool _cwSoundCardKeyer;
+        private int _chatClearsPending;
+        private long _chatHeardClearedMs;   // JTTY's Heard list shows only stations heard since
         // "Only text with my call": received text gathered by line, each line spoken if it has
         // my call in it.
         private ChatReader _chatCallReader;
@@ -170,6 +174,14 @@ namespace WSJTX_Controller
                 ChatLastCall = null;
                 _chatStations.Clear();
                 if (!_chatTranscripts.ContainsKey(now.Key)) _chatTranscripts[now.Key] = new StringBuilder();
+                if (now == ChatModes.Cw)
+                {
+                    var was = _chatTranscripts[now.Key];
+                    if (was.Length > 0 && was[was.Length - 1] != '\n') was.Append("\r\n");
+                    _cwLines.Clear();
+                    _cwLines.Apply(ReadSetting);
+                    _cwSoundCardKeyer = ChatModes.SoundCardKeyer(ReadSetting);
+                }
                 // The mode's dial for this band (Options > Chat Frequencies, or Nexus's), where the
                 // radio is not already there; CW goes to the CW part of the band.
                 if (bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
@@ -224,12 +236,18 @@ namespace WSJTX_Controller
             if (_chatReader?.FlushIfIdle(DateTime.UtcNow) is string idle) SpeakChat(idle);
             if (_chatCallReader?.FlushIfIdle(DateTime.UtcNow) is string line) SpeakIfMine(line);
             if (_chatSoundReader?.FlushIfIdle(DateTime.UtcNow) is string heardLine && ChatModes.HasCall(heardLine, myCall)) PlayCallingMe();
+            if (CurrentChatMode == ChatModes.Cw && _cwLines.Tick(DateTime.UtcNow, ChatWpm) is string ended && ended.Length > 0)
+            {
+                AddReceived(_chatTranscripts[ChatModes.Cw.Key], ended);
+                _chatWindow?.RefreshTranscript();
+            }
             if (_chatPollInFlight) return;
             _chatPollInFlight = true;
             EnqueueDirectCommand("CHAT_STATE", resp =>
             {
                 _chatPollInFlight = false;
                 if (resp == null || !resp.StartsWith("{") || !InChat) return;
+                if (_chatClearsPending > 0) return;   // asked for before the clear: old text
                 try { ApplyChatState(resp); }
                 catch (Exception ex) { DebugOutput($"{Time()} [CHAT] state unreadable: {ex.Message}"); }
             });
@@ -319,9 +337,7 @@ namespace WSJTX_Controller
                                 if (transcript.Length > 0 && transcript[transcript.Length - 1] != '\n') transcript.Append("\r\n");
                                 _chatJttyLastId = id;
                             }
-                            transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
-                            SpeakReceived(text);
-                            if (_chatSoundReader?.Add(text, DateTime.UtcNow) is string soundLine && ChatModes.HasCall(soundLine, myCall)) PlayCallingMe();
+                            AddReceived(transcript, m == ChatModes.Cw ? _cwLines.Add(text, DateTime.UtcNow, ChatWpm) : text);
                         }
                         if (ChatModes.LastCall(text, myCall) is string lc) ChatLastCall = lc;
                     }
@@ -336,7 +352,7 @@ namespace WSJTX_Controller
                     foreach (var h in hl.EnumerateArray()) NoteHeardStation(h);
                 }
                 if (r.TryGetProperty("heard", out hl) && hl.ValueKind == JsonValueKind.Array)
-                    foreach (var row in ChatHeardFields.Rows(m, hl.EnumerateArray(), call => LastMessageOf(m, call), ReadSetting, nowUtc, HeardContext(m)))
+                    foreach (var row in ChatHeardFields.Rows(m, System.Linq.Enumerable.Where(hl.EnumerateArray(), h => m != ChatModes.Jtty || HeardSinceClear(h)), call => LastMessageOf(m, call), ReadSetting, nowUtc, HeardContext(m)))
                         heard.Add(SpaceCallsAndGrids(row, ctrl?.spaceCallsignsAndGrids ?? true));
                 ChatHeard = heard;
                 Js8Line.Spaced = ctrl?.spaceCallsignsAndGrids ?? true;
@@ -370,6 +386,18 @@ namespace WSJTX_Controller
                 }
             }
             return ctx;
+        }
+
+        private bool HeardSinceClear(JsonElement h) =>
+            !h.TryGetProperty("atMs", out var at) || at.ValueKind != JsonValueKind.Number || at.GetDouble() > _chatHeardClearedMs;
+
+        // Received text (RTTY, PSK31, JTTY, CW) into the window's text, the speech and my-call sound.
+        private void AddReceived(StringBuilder transcript, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+            SpeakReceived(text);
+            if (_chatSoundReader?.Add(text, DateTime.UtcNow) is string soundLine && ChatModes.HasCall(soundLine, myCall)) PlayCallingMe();
         }
 
         // Received text as it arrives (RTTY, PSK31, JTTY, CW), by the Speak choice.
@@ -411,6 +439,7 @@ namespace WSJTX_Controller
                     {
                         if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append("\r\n");
                         sb.Append($"{(string.IsNullOrEmpty(myCall) ? "Me" : myCall)}: {one.Trim()}\r\n");
+                        if (sm == ChatModes.Cw) _cwLines.LineStarted();
                         _chatWindow?.RefreshTranscript();
                     }
                     done?.Invoke(null);
@@ -444,15 +473,32 @@ namespace WSJTX_Controller
             StopAntennaTunerForHalt();
         }
 
-        internal void ChatClear()
+        // The Clear key, and a band change (Jim, 2026-12-28): the received text or lists, the message
+        // being typed and what waits to be spoken. A band change clears every chat mode's, so none
+        // shows the old band when it is entered next.
+        internal void ChatClear(bool bandChanged = false)
         {
-            if (!(CurrentChatMode is ChatMode m)) return;
-            _chatTranscripts[m.Key].Clear();
-            if (m == ChatModes.Js8) { Js8Clear(); _chatWindow?.RefreshJs8Lists(); }
+            var m = CurrentChatMode;
+            if (m == null && !bandChanged) return;
+            foreach (var kv in _chatTranscripts) if (bandChanged || kv.Key == m.Key) kv.Value.Clear();
+            if (bandChanged || m == ChatModes.Cw) _cwLines.Clear();
+            if (bandChanged || m == ChatModes.Js8) Js8Clear();
+            if (bandChanged || m == ChatModes.Jtty)
+            {
+                _chatJttyLines.Clear();
+                _chatHeardClearedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                ChatHeard = new List<string>();
+            }
+            if (bandChanged) ChatLastCall = null;   // the menus must not offer the old band's station
             _chatReader?.Clear();
             _chatCallReader?.Clear();
-            EnqueueDirectCommand("CHAT_CLEAR", null);
-            _chatWindow?.RefreshTranscript();
+            _chatSoundReader?.Clear();
+            if (m != null)
+            {
+                _chatClearsPending++;
+                EnqueueDirectCommand(bandChanged ? "CHAT_CLEAR band" : "CHAT_CLEAR", resp => _chatClearsPending--);
+            }
+            _chatWindow?.ShowCleared();
         }
 
         // The window's Audio tone box: puts the decoder (and the transmit tone) on that tone.
@@ -466,6 +512,8 @@ namespace WSJTX_Controller
         internal void ApplyChatSettings()
         {
             if (_chatReader != null && CurrentChatMode is ChatMode m) _chatReader.Reading = ChatReadingFor(m);
+            _cwLines.Apply(ReadSetting);
+            _cwSoundCardKeyer = ChatModes.SoundCardKeyer(ReadSetting);
             if (_directConnected) EnqueueDirectCommand($"CHAT_SET {ChatModes.SettingsJson(ReadSetting)}", resp =>
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");

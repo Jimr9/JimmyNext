@@ -175,7 +175,7 @@ namespace WSJTX_Controller
             _inbox = MakeButton("Inbox", "Inbox", tab++);
             _inbox.Click += (s, e) => { using (var d = new Js8InboxDlg(_client)) d.ShowDialog(this); };
             _clear = MakeButton("Clear", "Clear received text and message", tab++);
-            _clear.Click += (s, e) => { _client.ChatClear(); _compose.Clear(); };
+            _clear.Click += (s, e) => _client.ChatClear();
             _close = MakeButton("Close", "Close, back to FT", tab++);
             _close.Click += (s, e) => Close();
             // The shared look (theme, text size, list colours). The layout below is in pixels at
@@ -254,18 +254,39 @@ namespace WSJTX_Controller
 
         internal string FocusedListCall() => ProtocolWindowKeys.FocusedListCall(ActiveControl);
 
-        // The station being worked: the one the focus is on in a list, else the one last picked
-        // (Enter on a call, a JS8 command), else the last call heard.
+        // The station being worked: the one the focus is on in a list, else the call typed at the
+        // start of the message (2026-12-28, Jim), else the one last picked (Enter on a call, a JS8
+        // command), else the last call heard.
         private string _pickedCall;
         private DateTime _pickedAt;
         private void Picked(string call) { if (!string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase)) { _pickedCall = call; _pickedAt = DateTime.UtcNow; } }
-        private string WorkingCall() => FocusedListCall() ?? _pickedCall ?? _client.ChatLastCall;
+        private string TypedCall() => ChatModes.TypedCall(_compose.Text, _client.myCall, _client.CurrentChatMode == ChatModes.Js8);
+        private string WorkingCall() => FocusedListCall() ?? TypedCall() ?? _pickedCall ?? _client.ChatLastCall;
+
+        // The station is no longer the one being worked, nor the one a message box with only its
+        // call in it is for.
+        private void EndConversation(string call)
+        {
+            if (_client.Js8Talk.Has(call))
+            {
+                if (string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase)) _pickedCall = null;
+                if (string.Equals(call, _compose.Text.Trim(), StringComparison.OrdinalIgnoreCase)) _compose.Clear();
+            }
+            _client.Js8EndConversation(call);
+        }
+
+        private void AddEndConversation(NativeMenu menu, string call)
+        {
+            if (_client.CurrentChatMode == ChatModes.Js8 && _client.Js8Talk.Has(call))
+                menu.Add($"End conversation with {call}", () => EndConversation(call));
+        }
 
         // Log contact (2026-12-25, Jim; Nexus's log strip): the Add QSO dialog filled in for the
         // station, the report received left to type; logged as an FT contact is, uploads and all.
         internal void LogContact(string call)
         {
             call = call ?? WorkingCall();
+            if (call != null && call.StartsWith("@")) call = null;   // a JS8 group is not a station to log
             var m = _client.CurrentChatMode;
             if (m == null) return;
             DateTime? picked = call != null && string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase) ? _pickedAt : (DateTime?)null;
@@ -294,6 +315,7 @@ namespace WSJTX_Controller
             {
                 if (keyData == hk[HotkeyAction.ChatReplyYes]) { _client.Js8AnswerReply(true); return true; }
                 if (keyData == hk[HotkeyAction.ChatReplyNo]) { _client.Js8AnswerReply(false); return true; }
+                if (keyData == hk[HotkeyAction.ChatEndConversation]) { EndConversation(FocusedListCall() ?? TypedCall() ?? _client.Js8Talk.Working); return true; }
             }
             if (ProtocolWindowKeys.CopyCall(ActiveControl, keyData)) return true;
             if (ProtocolWindowKeys.Handle(_client.ctrl, _keyTargets, keyData)) return true;
@@ -578,6 +600,15 @@ namespace WSJTX_Controller
         private string _displayed = "";
 
         // New text is added at the end without moving the place of someone reading the box.
+        internal void ShowCleared()
+        {
+            if (IsDisposed) return;
+            _compose.Clear();
+            RefreshTranscript();
+            RefreshJs8Lists();
+            RefreshStatus();
+        }
+
         internal void RefreshTranscript()
         {
             if (IsDisposed) return;
@@ -627,8 +658,9 @@ namespace WSJTX_Controller
         private void ShowMessageMenu(Point at)
         {
             var menu = new NativeMenu();
-            string call = WorkingCall();
-            menu.Add(call == null ? "Log contact…" : $"Log contact with {call}…", () => LogContact(call));
+            string call = TypedCall() ?? WorkingCall();   // a right-click can leave the focus in a list
+            menu.Add(call == null || call.StartsWith("@") ? "Log contact…" : $"Log contact with {call}…", () => LogContact(call));
+            AddEndConversation(menu, TypedCall() ?? _client.Js8Talk.Working);
             AddMacroItems(menu, call);
             if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(_compose, at); return; }
             menu.Separator();
@@ -731,21 +763,25 @@ namespace WSJTX_Controller
             }
             // Log contact first (2026-12-25), then, in JS8, the commands.
             menu.Add("Log contact…", () => LogContact(call));
+            AddEndConversation(menu, call);
             AddMacroItems(menu, call);
             if (_client.CurrentChatMode != ChatModes.Js8) { menu.Show(lb, at); return; }
             menu.Separator();
             // Each line reads only the command; the call goes in the message with it (Jim, 2026-12-24).
-            void Add((string Name, string Text) c) => menu.Add(c.Name, () =>
-            {
-                _compose.Text = Js8.CommandText(call, c.Text);
-                Picked(call);
-                _client.Js8Select(call);
-                FocusMessageEnd();
-            });
+            void Add((string Name, string Text) c) => menu.Add(c.Name, () => PutCommand(call, Js8.CommandText(call, c.Text)));
             foreach (var c in Js8.CommonCommands) Add(c);
             menu.Separator();
             foreach (var c in Js8.OtherCommands) Add(c);
             menu.Show(lb, at);
+        }
+
+        // A JS8 command or request for a call, in the message box to check before Enter sends it.
+        private void PutCommand(string call, string text)
+        {
+            _compose.Text = text;
+            Picked(call);
+            _client.Js8Select(call);
+            FocusMessageEnd();
         }
 
         // Macros (2026-12-25, Jim): Insert puts one in the message box to hear and change before
@@ -758,6 +794,7 @@ namespace WSJTX_Controller
         {
             if (_client.CurrentChatMode == ChatModes.Js8)
             {
+                Js8.AddAsk(menu, call, text => PutCommand(call, text));
                 menu.AddSub("Insert quick message", QuickMenu(call, false));
                 menu.AddSub("Send quick message", QuickMenu(call, true));
             }

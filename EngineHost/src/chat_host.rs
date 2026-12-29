@@ -21,7 +21,9 @@
 //!                                           "OK" or "ERR <why it was refused>".
 //!   CHAT_STOP                             -- Nexus's Stop TX (halt_tx), which ends every keyer's
 //!                                           sending at once and turns TX off. "OK".
-//!   CHAT_CLEAR                            -- empties the mode's transcript. "OK".
+//!   CHAT_CLEAR [band]                     -- empties the mode's transcript. "OK". With band (the
+//!                                           radio changed bands), JS8 messages still coming in on
+//!                                           the old band are dropped too.
 //!   CHAT_NET <hz>                         -- puts the decoder on an audio tone: RTTY/PSK netting,
 //!                                           JTTY's Rx frequency, CW's pitch. "OK" or "ERR".
 //!   CHAT_SET <json>                       -- the Options settings: {rttyBaud, rttyShift, pskMode,
@@ -205,7 +207,7 @@ pub fn handle(line: &str, engine: &Arc<Mutex<Engine>>) -> Option<String> {
         lock(engine).halt_tx();
         return Some("OK".into());
     }
-    if line == "CHAT_CLEAR" {
+    if line == "CHAT_CLEAR" || line == "CHAT_CLEAR band" {
         let mode = cursor().lock().unwrap_or_else(|e| e.into_inner()).mode.clone();
         let mut eng = lock(engine);
         match mode.as_str() {
@@ -215,9 +217,18 @@ pub fn handle(line: &str, engine: &Arc<Mutex<Engine>>) -> Option<String> {
             "cw" => eng.cw_clear(),
             _ => {}
         }
+        let js8: Vec<_> = if mode == "js8" && line.ends_with("band") {
+            eng.js8_state().activity.iter().map(js8_key).collect()
+        } else {
+            Vec::new()
+        };
         drop(eng);
         let mut c = cursor().lock().unwrap_or_else(|e| e.into_inner());
         c.stream.clear();
+        if line.ends_with("band") {
+            c.js8.extend(js8);
+            c.js8_open.clear();
+        }
         return Some("OK".into());
     }
     if let Some(v) = line.strip_prefix("CHAT_NET ") {

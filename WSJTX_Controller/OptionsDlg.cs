@@ -354,18 +354,9 @@ namespace WSJTX_Controller
             AddSupportCategories(categoryPanels);   // Support / Support Helper, when switched on (OptionsDlg.Support.cs)
             CategoryListNav.Wire(_categoryListBox, _categoryDetailHost, categoryPanels);
 
-            // Accessibility fix, 2026-09-17: every NumericUpDown here is a composite control --
-            // internally it hosts its own child TextBox (the editable number) plus spin buttons.
-            // JAWS was announcing both the NumericUpDown itself ("...edit spin box") AND that
-            // internal child ("...Edit") as two separate stops with the same borrowed name (e.g.
-            // "SWR halt threshold edit spin box" / "SWR halt threshold Edit" / "2.5"). The child
-            // is never an independent Tab stop -- this walks every category panel once, up
-            // front, to mark each NumericUpDown's internal TextBox as accessibility-invisible
-            // (AccessibleRole.None) so only the composite control itself is announced. Applies
-            // to every numeric control in the dialog, not just the ones named in the original
-            // report, and needs no changes at each individual NumericUpDown's own construction.
-            foreach (var panel in categoryPanels)
-                SuppressNumericUpDownChildAccessibility(panel);
+            // The text box inside each number box holds the focus, so it must stay visible to
+            // screen readers: hiding it (2026-09-17 to 2026-12-28, against a name read twice)
+            // kept JAWS from reading the number as the arrows changed it.
 
             UpdateAllButtons();
             dxccButtonEnabled = false;  // Phase 3: New DXCC exclusive mode removed
@@ -396,29 +387,6 @@ namespace WSJTX_Controller
         // The mechanism itself now lives in CategoryListNav.Wire (extracted 2026-09-25 once
         // Logbook Center and Contesting each needed their own copy of this same method) --
         // this call site, and this comment's own reasoning, are unchanged.
-
-        // Recursively finds every NumericUpDown under root and marks its internal editable
-        // TextBox part as accessibility-invisible. NumericUpDown is a composite Win32 control
-        // (an UpDownEdit TextBox plus spin buttons as real child controls); WinForms exposes
-        // that internal TextBox as its own separate, independently-named accessible object,
-        // which is what let JAWS announce the control twice under one borrowed name. The
-        // NumericUpDown's own composite accessible object (name/value/spin-button semantics)
-        // is untouched -- only its non-Tab-stop internal child is hidden from the tree.
-        private static void SuppressNumericUpDownChildAccessibility(Control root)
-        {
-            foreach (Control child in root.Controls)
-            {
-                if (child is NumericUpDown nud)
-                {
-                    foreach (Control nudChild in nud.Controls)
-                    {
-                        if (nudChild is TextBox)
-                            nudChild.AccessibleRole = AccessibleRole.None;
-                    }
-                }
-                SuppressNumericUpDownChildAccessibility(child);
-            }
-        }
 
         // ===== GENERAL TAB =====
 
@@ -6940,7 +6908,7 @@ namespace WSJTX_Controller
             HotkeyAction.ChatStopSend, HotkeyAction.ChatClear, HotkeyAction.ChatClose, HotkeyAction.ChatCallCq,
             HotkeyAction.ChatHeartbeat, HotkeyAction.ChatInbox, HotkeyAction.ChatSavedMessages,
             HotkeyAction.ChatReplyYes, HotkeyAction.ChatReplyNo,
-            HotkeyAction.ChatFocusMacroSet,
+            HotkeyAction.ChatFocusMacroSet, HotkeyAction.ChatEndConversation,
             HotkeyAction.ChatMacro1, HotkeyAction.ChatMacro2, HotkeyAction.ChatMacro3, HotkeyAction.ChatMacro4, HotkeyAction.ChatMacro5, HotkeyAction.ChatMacro6, HotkeyAction.ChatMacro7, HotkeyAction.ChatMacro8,
         };
 

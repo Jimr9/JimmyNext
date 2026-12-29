@@ -23538,6 +23538,40 @@ static class JimmyTests
         Check("by sentence: waits for the full stop", sn.Add("NAME IS JIM", t) == null, true);
         CheckStr("by sentence: said at the full stop", sn.Add(". QTH", t), "NAME IS JIM.");
 
+        // The mode expected of the radio in CW, and what agrees with it (2026-12-28, Nexus #593).
+        CheckStr("CW, radio's keyer: CW on every band", ChatModes.CwRadioMode(false, 7030000) + ChatModes.CwRadioMode(false, 14030000), "CWCW");
+        CheckStr("CW, sound card: LSB on 80, USB on 30", ChatModes.CwRadioMode(true, 3530000) + " " + ChatModes.CwRadioMode(true, 10110000), "LSB USB");
+        Check("CW expected, radio in CW: no warning", WsjtxClient.RigModeMismatchesCommandedSideband("CW", "CW"), false);
+        Check("CW expected, radio says CW-U: no warning", WsjtxClient.RigModeMismatchesCommandedSideband("CW", "CW-U"), false);
+        Check("CW expected, radio in LSB: warned", WsjtxClient.RigModeMismatchesCommandedSideband("CW", "LSB"), true);
+        Check("sound card on 80, radio in PKTLSB: no warning", WsjtxClient.RigModeMismatchesCommandedSideband("LSB", "PKTLSB"), false);
+
+        // Received CW on separate lines (2026-12-28).
+        var cl = new CwLines();
+        CheckStr("CW lines: a K with more right after it is not an end", cl.Add("NAME K ", t, 20) + cl.Add("JIM ", t.AddSeconds(1), 20), "NAME K JIM ");
+        CheckStr("CW lines: no break without an ending", cl.Tick(t.AddSeconds(4), 20), "");
+        CheckStr("CW lines: a long silence breaks", cl.Tick(t.AddSeconds(6.1), 20), "\n");
+        CheckStr("CW lines: only once", cl.Tick(t.AddSeconds(20), 20), "");
+        cl.Clear();
+        cl.Add("W1AW DE KB0UZT KN", t, 20);
+        CheckStr("CW lines: an ending waits for the pause", cl.Tick(t.AddSeconds(1), 20), "");
+        CheckStr("CW lines: an ending and a pause break", cl.Tick(t.AddSeconds(3), 20), "\n");
+        CheckStr("CW lines: the late space does not start the new line", cl.Add(" R R", t.AddSeconds(4), 20), "R R");
+        cl.Clear();
+        CheckStr("CW lines: HW? is an ending", cl.Add("HW?", t, 20) + cl.Tick(t.AddSeconds(3), 20), "HW?\n");
+        cl.Clear();
+        CheckStr("CW lines: BT and = break at once, BTU does not", cl.Add("TNX BT 5 BTU = RIG", t, 20), "TNX BT\n5 BTU =\nRIG");
+        cl.Clear();
+        CheckStr("CW lines: a CQ after a pause, its C first", cl.Add("GL ", t, 20) + cl.Add("C", t.AddSeconds(3), 20) + cl.Add("Q CQ", t.AddSeconds(4), 20), "GL \nCQ CQ");
+        cl.Clear();
+        CheckStr("CW lines: another word after a pause stays on the line", cl.Add("GL ", t, 20) + cl.Add("C", t.AddSeconds(3), 20) + cl.Add("U ", t.AddSeconds(4), 20), "GL CU ");
+        CheckStr("CW lines: an emptied list stays empty", CwLines.BoxText(CwLines.Saved(" \r\n"), CwLines.DefaultPause), "");
+        CheckStr("CW lines: never saved is the defaults", CwLines.BoxText("", CwLines.DefaultNow), "BT" + Environment.NewLine + "=");
+        CheckStr("CW lines: one per line saves as words", CwLines.Saved("k\r\n\r\n bk \r\nK"), "K BK");
+        cl.Apply(k => k == CwLines.SilenceKey ? "0" : "|");
+        cl.Clear();
+        CheckStr("CW lines: empty lists and 0 seconds never break", cl.Add("BT = K", t, 20) + cl.Tick(t.AddSeconds(90), 20), "BT = K");
+
         CheckStr("the last call in received text", ChatModes.LastCall("CQ CQ DE W1AW W1AW K", "KB0UZT"), "W1AW");
         CheckStr("my own call is not the last call", ChatModes.LastCall("W1AW DE KB0UZT K", "KB0UZT"), "W1AW");
         CheckStr("chat line spaced", WsjtxClient.SpaceCallsAndGrids("KD0LSE: EM17 SNR? RR73 73", true), "K D 0 L S E: E M 17 SNR? RR73 73");
@@ -23710,6 +23744,38 @@ static class JimmyTests
         string json = Js8.SettingsJson(k => "");
         Check("the engine gets the default CQ and reply texts when none are saved",
             json.Contains("\"cqText\":\"CQ CQ CQ <MYGRID4>\"") && json.Contains("\"replyText\":\"HW CPY?\""), true);
+
+        // Asking a station, and which station a typed message is for (2026-12-28).
+        string put = null;
+        var ask = new NativeMenu();
+        Js8.AddAsk(ask, "w1abc", t => put = t);
+        CheckStr("Ask names the station and lists the six requests", string.Join(" | ", ask.Lines),
+            "Ask W1ABC |   SNR?, how well they hear you |   GRID?, their location |   INFO?, their station information |   STATUS?, their status |   HEARING?, which stations they hear |   QUERY MSGS, whether they hold messages for you");
+        CheckStr("INFO? asks with the call first", Js8.CommandText("w1abc", Js8.Asks[2].Text), "W1ABC INFO?");
+        var noCall = new NativeMenu();
+        Js8.AddAsk(noCall, null, t => put = t);
+        CheckStr("Ask with no call says so", string.Join("|", noCall.Lines), "Ask, needs a call");
+        string Typed(string s, bool js8 = true) => ChatModes.TypedCall(s, "KB0UZT", js8) ?? "none";
+        CheckStr("a typed call is the station: alone, with text, lower case, a relay, portable, special event",
+            string.Join(",", Typed("W1ABC"), Typed("w1abc hello"), Typed("W1ABC>K1JT SNR?"), Typed("W1ABC/P 73"), Typed("TM2024JO SNR?"), Typed("@ARES SNR?")),
+            "W1ABC,W1ABC,W1ABC,W1ABC/P,TM2024JO,@ARES");
+        CheckStr("no typed station: empty, CQ, plain words, 73, RR73, 5NN, my own call, a group outside JS8",
+            string.Join(",", Typed(""), Typed("CQ CQ W1ABC"), Typed("HELLO W1ABC"), Typed("73"), Typed("RR73"), Typed("5NN TU"), Typed("KB0UZT TEST"), Typed("@ARES", false)),
+            "none,none,none,none,none,none,none,none");
+
+        // Conversations: several can be followed, one is being worked, each ended on its own.
+        var talk = new Js8.Talk();
+        CheckStr("no conversation adds nothing to Status", talk.StatusText(), "");
+        talk.Start("w1abc"); talk.Start("KF4CCG");
+        CheckStr("Status names the station being worked and counts the others", talk.StatusText(), " Working KF4CCG, following 1 other.");
+        Check("ending one I am not working leaves the engine's selected call alone", talk.End("W1ABC"), false);
+        Check("ending the one I am working clears it", talk.End("kf4ccg") && !talk.Has("KF4CCG"), true);
+        Check("an ended station's messages to others leave Conversation, its messages to me stay",
+            !Js8.IsConversation("KF4CCG", "KF4CCG: K1JT HI", false, "KB0UZT", talk.Followed)
+            && Js8.IsConversation("KF4CCG", "KF4CCG: KB0UZT HI", true, "KB0UZT", talk.Followed), true);
+        talk.Start("W1ABC"); talk.Start("@ARES");
+        CheckStr("a group is worked, not followed", talk.StatusText(), " Working @ARES, following 1 other.");
+        Check("a band change ends them all", talk.EndAll() && talk.StatusText() == "" && !talk.Has("W1ABC"), true);
 
         // Nexus's own table of cases for JS8Call's 13 words, every case.
         string table = FindRepoFile(Path.Combine("EngineHost", ".nexus-src", "crates", "js8", "tests", "fixtures", "js8-macros.json"));
@@ -25350,6 +25416,16 @@ static class JimmyTests
             wc.TestApplyDirectSnapshot(myCall, myGrid, snap20m);
             CheckStr("Setup: resolves to 20m before the band change under test", wc.CurrentBandStr, "20m");
 
+            // Chat lists and text (2026-12-28): kept while the band stays, cleared when it changes.
+            wc.Js8Activity.Add(new Js8Line(oldBandCall, "W5PF: CQ", DateTime.UtcNow));
+            wc.Js8Conversation.Add(new Js8Line(oldBandCall, "W5PF: KB0UZT HI", DateTime.UtcNow));
+            wc.TestApplyDirectSnapshot(myCall, myGrid, ParseDirectSnapshot(@"{
+                ""mycall"": """ + myCall + @""", ""mygrid"": """ + myGrid + @""",
+                ""radio"": { ""dialMhz"": 14.078, ""transmitting"": false, ""slot"": 5000 },
+                ""recentDecodes"": []
+            }"));
+            Check("chat: moving within the band keeps the JS8 lists", wc.Js8Activity.Count == 1 && wc.Js8Conversation.Count == 1, true);
+
             // Establish a genuinely ACTIVE (not completing/completed) QSO on the old band:
             // callInProg set, a mid-exchange report (NOT 73/RR73) as the last TX text, and the
             // retry/discard tracker armed -- everything item 2 says must survive to the moment
@@ -25400,6 +25476,7 @@ static class JimmyTests
             }");
             wc.TestApplyDirectSnapshot(myCall, myGrid, snap17m);
             CheckStr("Confirmed band change actually resolved to the new band (17m)", wc.CurrentBandStr, "17m");
+            Check("chat: a band change clears the JS8 lists", wc.Js8Activity.Count == 0 && wc.Js8Conversation.Count == 0, true);
 
             Check("THE FIX: callInProg is terminally cleared by the band change, not carried into the new band",
                 wc.callInProg == null, true);
@@ -27704,6 +27781,18 @@ static class JimmyTests
                 hk.FindConflict(System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.T, HotkeyAction.ChatFocusTone) == HotkeyAction.TuneMode, true);
 
             string chatHelp = ctrl.BuildProtocolHelpText(HotkeyWindow.Chat);
+            string top = ctrl.HelpVersionLine();
+            Check("Alt+K starts with the same version and build time in every window",
+                top.Contains(", built ") && help.StartsWith(top) && chatHelp.StartsWith(top)
+                && ctrl.BuildProtocolHelpText(HotkeyWindow.Wspr).StartsWith(top), true);
+            Check("Chat window Alt+K names the mode in use",
+                ctrl.BuildProtocolHelpText(HotkeyWindow.Chat, "JS8").Contains("JS8 window keys."), true);
+            string js8Help = ctrl.BuildProtocolHelpText(HotkeyWindow.Chat, "JS8"), cwHelp = ctrl.BuildProtocolHelpText(HotkeyWindow.Chat, "CW");
+            Check("JS8's Alt+K leaves out Reading, Audio tone and Macro set, and says how to ask a station",
+                !js8Help.Contains("Go to Reading") && !js8Help.Contains("Audio tone box") && !js8Help.Contains("Macro set box")
+                && js8Help.Contains("To ask a station") && js8Help.Contains("Send a JS8 heartbeat"), true);
+            Check("CW's Alt+K leaves out the JS8 keys and keeps its own",
+                !cwHelp.Contains("Send a JS8 heartbeat") && !cwHelp.Contains("To ask a station") && cwHelp.Contains("Go to Reading") && cwHelp.Contains("Audio tone box"), true);
             Check("Chat window Alt+K lists its own keys", chatHelp.Contains("Alt, W: Go to the Audio tone box"), true);
             Check("Chat window Alt+K lists the main keys that work there", chatHelp.Contains("Alt, T: Toggle Tune mode"), true);
             Check("Chat window Alt+K leaves out FT-only commands", chatHelp.Contains("Start calling CQ"), false);

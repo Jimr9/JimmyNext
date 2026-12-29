@@ -18,8 +18,8 @@ namespace WSJTX_Controller
         internal readonly List<Js8Line> Js8Conversation = new List<Js8Line>();
         internal int Js8ListsRevision { get; private set; }
 
-        // Stations I have sent to this session: their messages go in Conversation.
-        private readonly HashSet<string> _js8Worked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Stations I am in conversation with: their messages go in Conversation.
+        internal readonly Js8.Talk Js8Talk = new Js8.Talk();
         private readonly HashSet<string> _js8SeenStations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool _js8StationsPrimed;
         private int _js8UnreadToMe = -1;
@@ -68,6 +68,11 @@ namespace WSJTX_Controller
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_JS8 SET: {(resp ?? "<no response>")}");
             });
+            // The engine keeps its selected call while JS8 is closed: it follows ours again.
+            EnqueueDirectCommand($"CHAT_JS8 SELECT {Js8Talk.Working}".TrimEnd(), resp =>
+            {
+                if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_JS8 SELECT: {(resp ?? "<no response>")}");
+            });
             foreach (var sw in Js8.Switches)
                 if (sw.Key != null && sw.Wire != "confirm")
                     EnqueueDirectCommand($"CHAT_JS8 ARM {sw.Wire} {(ChatModes.Flag(ReadSetting, sw.Key, sw.Default) ? 1 : 0)}", resp =>
@@ -87,7 +92,7 @@ namespace WSJTX_Controller
             var item = new Js8Line(from, line, now);
             bool shown = ChatModes.Js8Shown(text, toMe, lowConf, ReadSetting);
             bool watched = Js8.IsWatched(text, toMe, myCall, Js8WatchWords());
-            bool talk = Js8.IsConversation(from, text, toMe, myCall, _js8Worked);
+            bool talk = Js8.IsConversation(from, text, toMe, myCall, Js8Talk.Followed);
             var kind = ChatModes.KindOf(text, false);
             bool cq = kind == Js8Kind.Cq && !string.IsNullOrEmpty(from);
             if (shown) PushFront(Js8Activity, details == null ? item : new Js8Line(from, line, now, details), Js8ActivityMax);
@@ -139,7 +144,7 @@ namespace WSJTX_Controller
         private void Js8ReplyNotSent(string why)
         {
             DebugOutput($"{Time()} [CHAT] JS8 {why}");
-            Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids(why, ctrl?.spaceCallsignsAndGrids ?? true), "JS8"));
+            Js8Say(why);
         }
 
         // JS8Call's message words for a macro used for `call` (null: no station), as Nexus makes
@@ -264,7 +269,7 @@ namespace WSJTX_Controller
 
         internal string Js8StatusExtra()
         {
-            string s = "";
+            string s = Js8Talk.StatusText();
             if (Js8Pending is var p && p.HasValue) s += $" Auto-reply to {p.Value.To} waiting: {p.Value.Display}.";
             if (Js8IdleTripped) s += " The idle watchdog stopped automatic sending; any send turns it back on.";
             int unread = Js8Inbox.Count(x => x.State == "Unread" && ChatModes.HasCall(x.To, myCall));
@@ -298,6 +303,7 @@ namespace WSJTX_Controller
                 _chatWindow?.RefreshStatus();
                 return;
             }
+            if (on && (sw.Wire == "hb" || sw.Wire == "cq")) Js8EndAllConversations($"{sw.Name} turned on");
             if (sw.Key != null) ctrl?.SettingsIni?.Write(sw.Key, on ? "1" : "0");
             if (sw.Wire == "confirm")
                 Js8Verb($"SET {{\"confirm\":{(on ? "true" : "false")}}}", "Ask before auto-reply not changed");
@@ -316,9 +322,41 @@ namespace WSJTX_Controller
         internal void Js8Select(string call)
         {
             if (CurrentChatMode != ChatModes.Js8 || string.IsNullOrWhiteSpace(call)) return;
-            if (!call.StartsWith("@")) _js8Worked.Add(call.Trim());
-            Js8Verb($"SELECT {call.Trim().ToUpperInvariant()}", "Station not selected");
+            Js8Talk.Start(call);
+            Js8Verb($"SELECT {Js8Talk.Working}", "Station not selected");
+            _chatWindow?.RefreshStatus();
         }
+
+        // End conversation (2026-12-28, Jim): nothing is sent. The engine's selected call clears when
+        // it was this one, so a paused heartbeat repeat goes on again, as emptying Nexus's To box does.
+        internal void Js8EndConversation(string call)
+        {
+            if (CurrentChatMode != ChatModes.Js8) return;
+            if (!Js8Talk.Has(call))
+            {
+                Js8Say(string.IsNullOrWhiteSpace(call) ? "No conversation to end." : $"No conversation with {call}.");
+                return;
+            }
+            if (Js8Talk.End(call)) Js8Verb("SELECT", "Conversation not ended");
+            if (string.Equals(ChatLastCall, call, StringComparison.OrdinalIgnoreCase)) ChatLastCall = null;
+            _chatWindow?.RefreshStatus();
+            DebugOutput($"{Time()} [CHAT] JS8 conversation with {call} ended by the operator");
+            Js8Say($"Conversation with {call} ended.");
+        }
+
+        // A band change, or the heartbeat or CQ repeat turned on, ends them all, unspoken, as each
+        // empties Nexus's To box.
+        internal void Js8EndAllConversations(string why)
+        {
+            if (Js8Talk.Working == null && Js8Talk.Followed.Count == 0) return;
+            DebugOutput($"{Time()} [CHAT] JS8 conversations ended: {why}");
+            // Outside JS8 the engine is told on the way back in (Js8OnEnter).
+            if (Js8Talk.EndAll() && CurrentChatMode == ChatModes.Js8) Js8Verb("SELECT", "Conversation not ended");
+            _chatWindow?.RefreshStatus();
+        }
+
+        private void Js8Say(string text) =>
+            Notify?.Publish(new ChatTextEvent(SpaceCallsAndGrids(text, ctrl?.spaceCallsignsAndGrids ?? true), "JS8"));
 
         internal void Js8InboxRead(long id) => Js8Verb($"READ {id}", "Message not marked read");
         internal void Js8InboxDelete(long id) => Js8Verb($"DELETE {id}", "Message not deleted");
