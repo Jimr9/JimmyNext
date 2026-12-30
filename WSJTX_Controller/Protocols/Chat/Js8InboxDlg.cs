@@ -36,6 +36,7 @@ namespace WSJTX_Controller
                 AccessibleName = "Messages", AccessibleDescription = "Enter marks a message read. Delete removes it.",
             };
             _list.KeyDown += List_KeyDown;
+            MouseRows.DoubleClickDoes(_list, MarkRead);
             Controls.Add(_list);
             var read = new Button { Text = "Mark read", AccessibleName = "Mark read", Location = new Point(8, 234), Width = 100, TabIndex = tab++ };
             read.Click += (s, e) => MarkRead();

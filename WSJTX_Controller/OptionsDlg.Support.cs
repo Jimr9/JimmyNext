@@ -244,9 +244,11 @@ namespace WSJTX_Controller
             return lv;
         }
 
-        // Enter on a list or box does its action, instead of pressing Options' OK.
+        // Enter on a list or box does its action, instead of pressing Options' OK. On a list a
+        // double-click does it too.
         private static void EnterDoes(Control c, Action action)
         {
+            if (c is ListView lv) MouseRows.DoubleClickDoes(lv, action);
             c.PreviewKeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) e.IsInputKey = true; };
             c.KeyDown += (s, e) =>
             {

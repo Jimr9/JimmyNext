@@ -425,8 +425,6 @@ namespace WSJTX_Controller
         private const int maxSkipCount = 20;
         private const string separateBySpaces = "(separate by spaces)";
         public string friendlyName = "";
-        private MouseEventArgs mouseEventArgs;
-        private int listBoxClickCount;
         private bool ignoreDirectedChange = false;
         private string helpSuffix = " Help";
         private bool ignoreExceptChange = false;
@@ -438,7 +436,6 @@ namespace WSJTX_Controller
         public System.Windows.Forms.Timer initialConnFaultTimer;
         public System.Windows.Forms.Timer debugHighlightTimer;
         public System.Windows.Forms.Timer guideTimer;
-        public System.Windows.Forms.Timer callListBoxClickTimer;
         public System.Windows.Forms.Timer helpTimer;
         public System.Windows.Forms.Timer spotWatchAgeTimer;
 
@@ -505,9 +502,6 @@ namespace WSJTX_Controller
             guideTimer = new System.Windows.Forms.Timer();
             guideTimer.Interval = 20;
             guideTimer.Tick += new System.EventHandler(guideTimer_Tick);
-            callListBoxClickTimer = new System.Windows.Forms.Timer();
-            callListBoxClickTimer.Interval = 250;
-            callListBoxClickTimer.Tick += new System.EventHandler(callListBoxClickTimer_Tick);
             helpTimer = new System.Windows.Forms.Timer();
             helpTimer.Interval = 20;
             helpTimer.Tick += new System.EventHandler(helpTimer_Tick);
@@ -2301,6 +2295,7 @@ namespace WSJTX_Controller
                 dlg.AcceptButton = okButton;
                 dlg.CancelButton = cancelButton;
                 dlg.ActiveControl = listBox;
+                MouseRows.DoubleClickDoes(listBox, okButton.PerformClick);
                 AppLook.Attach(dlg);   // the shared look
                 if (dlg.ShowDialog(this) != DialogResult.OK) return null;
                 return listBox.SelectedItem as string;
@@ -3729,7 +3724,18 @@ namespace WSJTX_Controller
             HotkeyAction? pressed = null;
             foreach (HotkeyAction a in Enum.GetValues(typeof(HotkeyAction)))
                 if (hotkeyConfig[a] == keyData && !HotkeyConfig.WindowOf.ContainsKey(a)) { pressed = a; break; }
-            if (pressed == null) return false;
+            if (pressed == null)
+            {
+                // The operator's own band keys (Options > Frequencies), as in the main window.
+                for (int bi = 0; bi < Frequencies.Bands.Length; bi++)
+                    foreach (var entry in Frequencies.Bands[bi])
+                        if (entry.Hotkey == keyData)
+                        {
+                            if (!repeat && wsjtxClient.SelectFrequencyHotkey(bi, entry)) _radioWindow?.BandKeyPressed($"{wsjtxClient.BandsMeters[bi]} meters");
+                            return true;
+                        }
+                return false;
+            }
             if (!HotkeyConfig.WorksInRadioWindow.Contains(pressed.Value)) return true;
             if (pressed == HotkeyAction.AudioUp || pressed == HotkeyAction.AudioDown)
             {
@@ -6682,8 +6688,10 @@ namespace WSJTX_Controller
             sb.Append($"{nl}{(string.IsNullOrEmpty(mode) ? title : mode + " window")} keys.");
             sb.Append($"{nl}Each command shows your current key. You can change them under Options, Hotkeys.");
             if (window == HotkeyWindow.Radio)
-                sb.Append($"{nl}{nl}This window:{nl}Up and Down: Move through the radio's settings.{nl}Left and Right: Change the setting."
-                    + $"{nl}Space: Turn the setting on or off, or change the VFO.{nl}Enter: Type a value."
+                sb.Append($"{nl}{nl}This window:{nl}Tab: Move from Readings, which you can only read, to Radio settings, which you can change, then the buttons and the status line.{nl}Up and Down: Move through the list.{nl}Left and Right: Change the setting, by 1 where it is a percent."
+                    + $"{nl}Ctrl+Left and Ctrl+Right: Change a percent by 5."
+                    + $"{nl}Space: Turn the setting on or off, or change the VFO. On other lines, hear the current value.{nl}Enter: Choose from a list, or type a value."
+                    + $"{nl}Your band keys: Put that band's own frequency and mode back."
                     + $"{nl}Escape: Stop a tune or the antenna tuner; otherwise close the window.");
             foreach (var section in HotkeyHelpReference.Sections)
             {
@@ -7773,58 +7781,28 @@ namespace WSJTX_Controller
             _ = (dxSpotWatcher?.UpdateWatchList(normalized)); // fire-and-observe -- see UpdateWatchList's own comment
         }
 
+        // Double-click does what Enter does (operator, 2026-12-30). Right-click selects the station
+        // and does what Delete does; Ctrl+click blocks it.
         private void callListBox_MouseDown(object sender, MouseEventArgs e)
         {
-            mouseEventArgs = e;
-            listBoxClickCount++;
-            callListBoxClickTimer.Start();
-        }
-
-        private void callListBoxClickTimer_Tick(object sender, EventArgs e)
-        {
-            callListBoxClickTimer.Stop();
-            bool dblClk = listBoxClickCount > 1;
-            listBoxClickCount = 0;
-            ProcessCallListBoxAnyClick(dblClk);
-        }
-
-        private void ProcessCallListBoxAnyClick(bool dblClk)
-        {
-            if (!formLoaded) return;
-
-            int idx = callListBox.IndexFromPoint(mouseEventArgs.Location);
-
-            if (mouseEventArgs.Button == MouseButtons.Right)
+            if (!formLoaded || callListBox.SelectionMode == SelectionMode.None) return;
+            int idx = MouseRows.DoubleClicked(callListBox, e);
+            if (idx >= 0)
             {
-                if (Control.ModifierKeys == Keys.Control)
-                {
-                    if (idx < 0 || callListBox.SelectionMode == SelectionMode.None) return;
-                    //available for ctrl/right-click action
-                }
-                else   //right-click (no modifier)
-                {
-                    if (idx >= 0 && idx < callListBox.Items.Count && callListBox.SelectionMode != SelectionMode.None) callListBox.SelectedIndex = idx;
-                    wsjtxClient.EditCallQueue(wsjtxClient.MapNormalListIndex(idx));
-                }
+                int mappedIdx = wsjtxClient.MapNormalListIndex(idx);
+                wsjtxClient.NextCall(false, mappedIdx, operatorSelected: true, expectedCall: wsjtxClient.GetCallAtIndex(mappedIdx));
+                BeginInvoke(new Action(() => MoveFocusToStatusIfEnabled()));
+                return;
             }
-            else   //left-click
+            idx = MouseRows.RowAt(callListBox, e);
+            if (idx < 0) return;
+            if (e.Button == MouseButtons.Right && Control.ModifierKeys != Keys.Control)
             {
-                if (dblClk)   //left-dbl-click (no modifier)
-                {
-                    if (callListBox.SelectionMode == SelectionMode.None) return;
-                    int mappedIdx = wsjtxClient.MapNormalListIndex(idx);
-                    wsjtxClient.NextCall(false, mappedIdx, operatorSelected: true, expectedCall: wsjtxClient.GetCallAtIndex(mappedIdx));
-                }
-                else
-                {
-                    if (idx < 0) return;
-
-                    if (Control.ModifierKeys == Keys.Control)
-                    {
-                        wsjtxClient.BlockCall(idx);
-                    }
-                }
+                callListBox.SelectedIndex = idx;
+                wsjtxClient.EditCallQueue(wsjtxClient.MapNormalListIndex(idx));
             }
+            else if (e.Button == MouseButtons.Left && e.Clicks == 1 && Control.ModifierKeys == Keys.Control)
+                wsjtxClient.BlockCall(wsjtxClient.MapNormalListIndex(idx));
         }
 
         private string MyCall()
@@ -8583,29 +8561,26 @@ namespace WSJTX_Controller
         }
 
         // Double-click on a station in the TX1/TX2/Raw Decodes lists does what Enter does there,
-        // so a mouse user can call from them too (operator, 2026-10-01). Only on a row: a
-        // double-click on empty space does nothing.
-        private void AdvListBox_MouseDoubleClick(object sender, MouseEventArgs e)
-        {
-            if (!formLoaded || e.Button != MouseButtons.Left) return;
-            var lb = (ListBox)sender;
-            int idx = lb.IndexFromPoint(e.Location);
-            if (idx < 0 || idx >= lb.Items.Count || !lb.GetItemRectangle(idx).Contains(e.Location)) return;
-            if (lb == advTx1ListBox) wsjtxClient.NextCallFromTx1(idx);
-            else if (lb == advTx2ListBox) wsjtxClient.NextCallFromTx2(idx);
-            else if (lb == advRawListBox) wsjtxClient.NextCallFromRawDecode(idx);
-            else return;
-            MoveFocusToStatusIfEnabled();
-        }
-
-        // Right-click on a station in the TX1/TX2 lists: selects it and does what Delete does,
-        // the same as right-click in the main call list. Only on a row.
+        // so a mouse user can call from them too (operator, 2026-10-01). Right-click in the
+        // TX1/TX2 lists selects the station and does what Delete does, as in the main call list.
+        // Only on a row.
         private void AdvListBox_MouseDown(object sender, MouseEventArgs e)
         {
-            if (!formLoaded || e.Button != MouseButtons.Right || Control.ModifierKeys != Keys.None) return;
+            if (!formLoaded) return;
             var lb = (ListBox)sender;
-            int idx = lb.IndexFromPoint(e.Location);
-            if (idx < 0 || idx >= lb.Items.Count || !lb.GetItemRectangle(idx).Contains(e.Location)) return;
+            int idx = MouseRows.DoubleClicked(lb, e);
+            if (idx >= 0)
+            {
+                if (lb == advTx1ListBox) wsjtxClient.NextCallFromTx1(idx);
+                else if (lb == advTx2ListBox) wsjtxClient.NextCallFromTx2(idx);
+                else if (lb == advRawListBox) wsjtxClient.NextCallFromRawDecode(idx);
+                else return;
+                BeginInvoke(new Action(() => MoveFocusToStatusIfEnabled()));
+                return;
+            }
+            if (e.Button != MouseButtons.Right || Control.ModifierKeys != Keys.None) return;
+            idx = MouseRows.RowAt(lb, e);
+            if (idx < 0) return;
             lb.SelectedIndex = idx;
             int queueIdx = lb == advTx1ListBox ? wsjtxClient.GetQueueIndexForTx1(idx)
                 : lb == advTx2ListBox ? wsjtxClient.GetQueueIndexForTx2(idx) : -1;

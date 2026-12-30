@@ -142,7 +142,7 @@ pub fn rules_status_json(dir: &std::path::Path) -> String {
     let m = rules_meta(dir);
     let active = tempo_core::fd_rules::active_generated().to_string();
     let wire = RulesStatusWire {
-        rules_year: tempo_core::fd_rules::active_rules_year(),
+        rules_year: tempo_core::fd_rules::active_rules_years().1,
         bundled_generated: tempo_core::fd_rules::seed_generated().to_string(),
         waiting_for_restart: !m.generated.is_empty() && m.generated.as_str() > active.as_str(),
         active_generated: active,

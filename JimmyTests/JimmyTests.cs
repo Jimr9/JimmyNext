@@ -1,4 +1,4 @@
-﻿﻿﻿using System;
+﻿﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -2130,6 +2130,8 @@ static class JimmyTests
         SmartModeCallAttemptTests();
         ManualCallAttemptTests();
         PotaUtcDayTests();
+        PotaParksTests();
+        MouseRowsTests();
         PotaMarkOrderTests();
         PagesNotTabsTests();
         NotificationHistoryServiceTests();
@@ -13716,6 +13718,109 @@ static class JimmyTests
         Check("POTA: another band is not a repeat", PotaLogTracker.IsRepeat(logged, d, "40m", "FT8", "US-1234"), false);
     }
 
+    // KC1QXL, 2026-12-30: WA9TT, picked from a spot that was gone when he was logged, went into
+    // the log with no POTA and was listed again. And a station in several parks at once is one
+    // contact for all of them.
+    static void PotaParksTests()
+    {
+        Console.WriteLine("\n── POTA: parks known when picked, several parks at once ──");
+        string prevDb = Environment.GetEnvironmentVariable("JIMMY_TEST_DB_PATH");
+        Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", System.IO.Path.Combine(System.IO.Path.GetTempPath(), "JimmyTest_PotaParks_" + Guid.NewGuid().ToString("N") + ".db"));
+        try
+        {
+            var ctrl = new Controller();
+            ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+            ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
+            var wc = new WsjtxClient(ctrl, 2341, false, false, WsjtxClient.TxModes.LISTEN);
+            wc.StatusView = ctrl;
+            wc.TestApplyDirectSnapshot("KB0UZT", "FN42", ParseDirectSnapshot(@"{ ""mycall"": ""KB0UZT"", ""mygrid"": ""FN42"",
+                ""radio"": { ""dialMhz"": 14.074, ""transmitting"": false, ""slot"": 5001 }, ""recentDecodes"": [], ""qso"": { ""state"": ""idle"" } }"));
+            wc.TestSetMode("FT8");
+            ParkChoices.ClearAll();
+            var now = DateTime.UtcNow;
+            OtaSpot Spot(string call, string park, int minutesAgo) => new OtaSpot { Program = "POTA", Reference = park, Activator = call,
+                FreqKhz = 14074, SpotTimeUnix = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo).ToUnixTimeSeconds() };
+            void Log(string call) => wc.TestRequestLog(call, new EnqueueDecodeMessage { Message = $"KB0UZT {call} -09", Snr = 2,
+                RxDate = DateTime.UtcNow.Date, SinceMidnight = DateTime.UtcNow.TimeOfDay }, null);
+
+            StationLocation.SetForTest(null, new[] { Spot("WA9TST", "US-4306", 29) });
+            wc.TestPotaPicked("WA9TST", now);
+            StationLocation.SetForTest(null, null);                       // the spot is gone before he is logged
+            Log("WA9TST");
+            CheckStr("spot gone at logging: the park from when he was picked", wc.TestLoggedPark("WA9TST"), "US-4306");
+            Check("...and he is not listed again, park unknown", wc.TestPotaAlreadyLogged("WA9TST", null), true);
+
+            StationLocation.SetForTest(null, new[] { Spot("K2TWO", "US-0001", 9), Spot("K2TWO", "US-0002", 3) });
+            Log("K2TWO");
+            CheckStr("two parks at once: both logged, Nexus's comma list", wc.TestLoggedPark("K2TWO"), "US-0002,US-0001");
+            Check("...not listed again at the first", wc.TestPotaAlreadyLogged("K2TWO", "US-0001"), true);
+            Check("...nor at the second", wc.TestPotaAlreadyLogged("K2TWO", "US-0002"), true);
+            Check("...but listed at a park he moves to", wc.TestPotaAlreadyLogged("K2TWO", "US-0003"), false);
+
+            StationLocation.SetForTest(null, new[] { Spot("K2TWO", "US-0001", 9), Spot("K2TWO", "US-0003", 1) });
+            Log("K2TWO");
+            CheckStr("moved: the new park only, not the old spot's", wc.TestLoggedPark("K2TWO"), "US-0003");
+
+            StationLocation.SetForTest(null, new[] { Spot("K3CHO", "US-0005", 5), Spot("K3CHO", "US-0006", 5) });
+            ParkChoices.Choose("K3CHO", "US-0005", "US-PA");
+            Log("K3CHO");
+            CheckStr("a chosen park is the one logged", wc.TestLoggedPark("K3CHO"), "US-0005");
+            Check("...and the other he is at does not list him again", wc.TestPotaAlreadyLogged("K3CHO", "US-0006"), true);
+
+            StationLocation.SetForTest(null, null);
+            wc.TestHeardCqPota("K4CQP", now);
+            Log("K4CQP");
+            CheckStr("CQ POTA heard, no spot: park blank", wc.TestLoggedPark("K4CQP"), "");
+            Check("...still POTA: not listed again", wc.TestPotaAlreadyLogged("K4CQP", "US-0009"), true);
+            Log("K5NOT");
+            Check("an ordinary station is not put on the POTA list", wc.TestPotaAlreadyLogged("K5NOT", null), false);
+
+            // Picked at one park, moved while waiting in Smart Mode: the new spot replaces the old.
+            StationLocation.SetForTest(null, new[] { Spot("K6MOV", "US-0010", 5) });
+            wc.TestPotaPicked("K6MOV", now);
+            StationLocation.SetForTest(null, new[] { Spot("K6MOV", "US-0011", 1) });
+            wc.TestPotaPicked("K6MOV", now);
+            Log("K6MOV");
+            CheckStr("moved while waiting: only the new park", wc.TestLoggedPark("K6MOV"), "US-0011");
+        }
+        catch (Exception ex) { Console.WriteLine($"  FAIL  PotaParksTests threw: {ex}"); failed++; }
+        finally
+        {
+            StationLocation.SetForTest(null, null);
+            ParkChoices.ClearAll();
+            Environment.SetEnvironmentVariable("JIMMY_TEST_DB_PATH", prevDb);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMouse(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    // A click selects; a double-click, as Windows reports it, does what Enter does (2026-12-30).
+    static void MouseRowsTests()
+    {
+        Console.WriteLine("\n── Mouse in lists: click selects, double-click is Enter ──");
+        using (var form = new System.Windows.Forms.Form { ShowInTaskbar = false })
+        {
+            var lb = new System.Windows.Forms.ListBox { Size = new System.Drawing.Size(200, 200) };
+            lb.Items.AddRange(new object[] { "one", "two", "three" });
+            form.Controls.Add(lb);
+            _ = form.Handle; _ = lb.Handle;
+            var did = new List<string>();
+            MouseRows.DoubleClickDoes(lb, () => did.Add((string)lb.SelectedItem));
+            void Send(int msg, int y) => SendMouse(lb.Handle, msg, (IntPtr)(msg == 0x202 ? 0 : 1), (IntPtr)((y << 16) | 5));
+            int row2 = lb.ItemHeight + lb.ItemHeight / 2;
+            Send(0x201, row2); Send(0x202, row2);
+            System.Windows.Forms.Application.DoEvents();
+            Check("one click does nothing but select", did.Count == 0, true);
+            Send(0x203, row2); Send(0x202, row2);
+            System.Windows.Forms.Application.DoEvents();
+            CheckStr("a double-click acts once, on the row clicked", string.Join(",", did), "two");
+            Send(0x203, 150); Send(0x202, 150);
+            System.Windows.Forms.Application.DoEvents();
+            Check("a double-click below the last row does nothing", did.Count == 1, true);
+        }
+    }
+
     // KC1QXL, 2026-12-21 (KF8DES): a POTA activator also needed for an award shows both labels, in
     // the operator's Priorities order (POTA ranks with Directed CQ); the order wins, new countries
     // included; with POTA calls turned off it never outranks.
@@ -22345,6 +22450,19 @@ static class JimmyTests
         Check("with a class set the message names it", wc.TxLockedMessage().Contains("United States, Technician"), true);
         ctrl.Station.LicenseClass = "";
         Check("with none set it is the split reason, not a licence", wc.TxLockedMessage().Contains("split") && !wc.TxLockedMessage().Contains("license"), true);
+        // Nexus's own reason (2026-12-30): choosing VFO B on a radio that cannot confirm it was
+        // said to be the licence class, or split.
+        ctrl.Station.LicenseClass = "technician";
+        string LockSaid(string flag)
+        {
+            var s = ParseDirectSnapshot(@"{ ""mycall"": ""KB0UZT"", ""mygrid"": ""EN34"", ""radio"": { ""dialMhz"": 14.074, ""txAllowed"": false" + flag + @" }, ""recentDecodes"": [], ""qso"": { ""state"": ""idle"" } }");
+            wc.TestApplyDirectSnapshot("KB0UZT", "EN34", s);
+            return wc.TxLockedMessage();
+        }
+        CheckStr("VFO B not confirmed: that is said, with the way out", LockSaid(@", ""txVfoBUnconfirmed"": true"), Wording.Get("Msg.TxLockedVfoB"));
+        CheckStr("VFO A not confirmed", LockSaid(@", ""txVfoAUnconfirmed"": true"), Wording.Get("Msg.TxLockedVfoA"));
+        CheckStr("split not confirmed", LockSaid(@", ""txSplitUnconfirmed"": true"), Wording.Get("Msg.TxLockedSplitUnconfirmed"));
+        Check("no such reason: the licence class again", LockSaid("").Contains("United States, Technician"), true);
         wc.ApplyTxLock(txAllowed: true);
         Check("...and released when the engine allows transmit again", wc.TestTxLocked, false);
         var snap = ParseDirectSnapshot(@"{ ""mycall"": ""KB0UZT"", ""mygrid"": ""EN34"", ""radio"": { ""dialMhz"": 14.074 } }");
@@ -27743,6 +27861,10 @@ static class JimmyTests
     // of that list -- the exact regression that dropped Report Clock Sync Status and the
     // four advanced-layout navigation commands from the old hand-maintained BuildHelpText.
     // The Radio window's rules (2026-12-29): what each line says, and what each key sends to Nexus.
+    private delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
+
     static void RadioWindowTests()
     {
         Console.WriteLine("\n── Radio window (Ctrl+R) ──");
@@ -27756,19 +27878,69 @@ static class JimmyTests
         var v = new RadioView { R = r, Caps = caps };
         CheckStr("a level reads as percent", RadioControls.RowText(Item("rfGain"), v), "RF gain, 52 percent");
         CheckStr("a switch reads on or off", RadioControls.RowText(Item("nb"), v), "Noise blanker, off");
-        CheckStr("an ability Hamlib lacks is unavailable at once", RadioControls.RowText(Item("notch"), v), "Automatic notch, unavailable");
-        CheckStr("RIT Hamlib cannot set is unavailable", RadioControls.RowText(Item("ritHz"), v), "RIT, unavailable");
+        CheckStr("an ability Hamlib lacks is unavailable at once", RadioControls.RowText(Item("notch"), v), "Automatic notch, unavailable, Hamlib does not offer it for this radio");
+        CheckStr("RIT Hamlib cannot set is unavailable", RadioControls.RowText(Item("ritHz"), v), "RIT, unavailable, Hamlib does not offer it for this radio");
         CheckStr("not reported yet", RadioControls.RowText(Item("preampDb"), v), "Preamp, no answer yet");
-        CheckStr("still not reported once Nexus had time", RadioControls.RowText(Item("preampDb"), new RadioView { R = r, Caps = caps, Settled = true }), "Preamp, unavailable");
+        CheckStr("still not reported once Nexus had time", RadioControls.RowText(Item("preampDb"), new RadioView { R = r, Caps = caps, Settled = true }), "Preamp, unavailable, the radio gives no answer");
         CheckStr("no CAT", RadioControls.RowText(Item("nb"), new RadioView { R = new DirectRadioStatus() }), "Noise blanker, no radio control");
         CheckStr("a text that is no model dump claims nothing", HamlibRigCaps.Parse("error") == null ? "null" : "caps", "null");
-        CheckStr("Right goes to the next whole step", RadioControls.Step(Item("rfGain"), v, 1, null, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.55}");
-        CheckStr("Right again counts from what was asked", RadioControls.Step(Item("rfGain"), v, 1, 0.55, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.6}");
-        CheckStr("Left from 5 percent is 0, and says what that does", RadioControls.RowText(Item("afGain"), v, RadioControls.Step(Item("afGain"), v, -1, null, out _).Asked), "Volume, 0 percent, decoding may stop");
+        CheckStr("Right moves a percent by 1", RadioControls.Step(Item("rfGain"), v, 1, null, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.53}");
+        CheckStr("Ctrl+Right by 5, to the next whole 5", RadioControls.Step(Item("rfGain"), v, 1, null, out _, true)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.55}");
+        CheckStr("Right again counts from what was asked", RadioControls.Step(Item("rfGain"), v, 1, 0.55, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.56}");
+        CheckStr("Ctrl+Left from 5 percent is 0, and says what that does", RadioControls.RowText(Item("afGain"), v, RadioControls.Step(Item("afGain"), v, -1, null, out _, true).Asked), "Volume, 0 percent, decoding may stop");
+        CheckStr("A radio with coarser steps moves by its own", RadioControls.Step(Item("rfGain"), new RadioView { R = r, Caps = HamlibRigCaps.Parse("Can set RIT:\tN\nGet level: RF(0..1/0.1)\nSet level: RF(0..1/0.1)\n") }, 1, null, out _)?.Command,
+            "SET_RADIO {\"item\":\"rfGain\",\"number\":0.6}");
+        Check("5 percent that reads back as 4 still stands, and 1 is not lost at 0", RadioControls.Holds(Item("rfGain"), 0.05, 0.039) && RadioControls.Holds(Item("rfGain"), 0.01, 0.0), true);
+        Check("the radio's own knob takes over", RadioControls.Holds(Item("rfGain"), 0.05, 0.08), false);
+        CheckStr("Attenuator on says so, with its dB", RadioControls.RowText(Item("attDb"), v) + "; " + RadioControls.RowText(Item("attDb"), v, "12"), "Attenuator, off; Attenuator, on, 12 dB");
+        CheckStr("A switch the radio leaves off", RadioControls.NotTaken(Item("comp"), "on", "off"), "Compressor: the radio did not turn it on");
+        CheckStr("An attenuator the radio leaves out", RadioControls.NotTaken(Item("attDb"), "12", "0"), "Attenuator: the radio did not take 12 dB, it is off");
+        var there = new RadioView { R = r, Caps = caps, Settled = true };
+        CheckStr("What can be changed, meters, and what is not there", $"{RadioControls.Place(Item("rfGain"), there, true)} {RadioControls.Place(Item("smeter"), there, true)} {RadioControls.Place(Item("notch"), there, false)} {RadioControls.Place(Item("rfPower"), there, false)}", "0 1 3 0");
+        CheckStr("One missed answer moves nothing", $"{RadioControls.Place(Item("preampDb"), there, false)} {RadioControls.Place(Item("preampDb"), there, true)}", "3 0");
+        var yaesu = new RadioView { R = new DirectRadioStatus { CatOk = true, RigMode = "USB", Contour = new DirectContour { On = true } }, Wanted = "PKTUSB" };
+        CheckStr("Contour in FT8 is a reading that says why", $"{RadioControls.Place(Item("contour"), yaesu, true)} {RadioControls.RowText(Item("contour"), yaesu)}", "2 Contour, on, can't be changed in data modes");
         CheckStr("Space turns a switch on", RadioControls.Toggle(Item("nb"), v, null, out _)?.Command, "SET_RADIO {\"item\":\"nb\",\"on\":true}");
         CheckStr("Attenuator steps are the radio's own", RadioControls.Step(Item("attDb"), v, 1, null, out _)?.Command, "SET_RADIO {\"item\":\"attDb\",\"number\":12}");
         Check("Attenuator stops at its last step", RadioControls.Step(Item("attDb"), v, 1, "12", out string end) == null && end == null, true);
-        Check("Filter width is refused in a data mode", RadioControls.Step(Item("filterWidthHz"), v, 1, null, out string data) == null && data.Contains("data mode"), true);
+        CheckStr("Filter width can be changed in FT8", RadioControls.Step(Item("filterWidthHz"), v, 1, null, out _)?.Command, "SET_HAMLIB {\"kind\":\"width\",\"name\":\"\",\"value\":\"3100\"}");
+        Check("Contour, which Nexus keeps, says why not", RadioControls.WhyNot(Item("contour"), new RadioView { R = new DirectRadioStatus { CatOk = true, RigMode = "USB", Contour = new DirectContour { On = true } }, Wanted = "PKTUSB" }) != null, true);
+        CheckStr("Frequency is typed", RadioControls.Typed(Item("frequency"), v, "14.205", out _)?.Command, "SET_HAMLIB {\"kind\":\"freq\",\"name\":\"\",\"value\":\"14205000\"}");
+        CheckStr("Mode is picked from the list", RadioControls.Pick(Item("mode"), v, "AM", out _)?.Command, "SET_HAMLIB {\"kind\":\"mode\",\"name\":\"\",\"value\":\"AM\"}");
+        Check("Left and Right leave the mode alone", RadioControls.Step(Item("mode"), v, 1, null, out string pick) == null && pick.Contains("Enter"), true);
+        // Hamlib's own list for a radio, as rigctl -u writes it.
+        var kw = HamlibRigCaps.Parse("AGC levels: 0=OFF 3=SLOW 5=MEDIUM 2=FAST 1=SUPERFAST \nCan set RIT:\tY\nSet functions: NB BC TUNER SEND_MORSE \nExtra functions:\n\tNR2\n\t\tType: CHECKBUTTON\n\t\tLabel: Noise reduction 2\n"
+            + "Set level: AF(0.000000..1.000000/0.003922) KEYSPD(4..60/1) VOXGAIN(0.000000..0.000000/0.000000) SPECTRUM_SPEED(0..2/1) \nExtra levels:\n\tDSP_RX\n\t\tType: COMBO\n\t\tLabel: DSP RX equalizer\n\t\tValues: 0=\"OFF\" 1=\"Hb1\"\n"
+            + "Get parameters: \nMode list: AM CW USB FM-D \n\t\tMode list: AM\n");
+        var tx = new TxReadings();
+        void Tx(double? w, double? swr, double? alc, bool on = true, double mhz = 14.074, int band = 5) => tx.Note(new DirectRadioStatus { CatOk = true, DialMhz = mhz, Transmitting = on, TxPoW = w, TxSwr = swr, TxAlc = alc }, band);
+        Tx(0, 5, 0); Tx(8, 1.3, 0.4); Tx(9, 1.4, 0.3); Tx(0.2, 4, 0); Tx(null, null, null, false);
+        CheckStr("After a transmission: highest power and ALC, SWR with real power out", FormattableString.Invariant($"{tx.Power} {tx.Swr} {tx.Alc}"), "9 1.4 0.4");
+        Tx(null, null, null, false, 14.080); Check("The same band keeps them", tx.Swr == 1.4, true);
+        Tx(null, null, null, false, 7.074, 3); Check("Another band clears them", tx.Power == null && tx.Swr == null && tx.Alc == null, true);
+        Tx(8, 1.3, 0.4); Tx(null, null, null, false); Tx(null, null, null);
+        Check("The next transmission replaces them", tx.Swr == null, true);
+        CheckStr("Power out says when Hamlib has none for the radio", RadioControls.RowText(Item("powerOut"), new RadioView { R = r, Caps = caps }), "Power out, Hamlib does not offer it for this radio");
+        CheckStr("The radio's name, for the title bar", HamlibRigCaps.Parse("Caps dump for model: 3087\r\nModel name:\tX6100\r\nMfg name:\tXiegu\r\nCan set RIT:\tN\r\n").RadioName, "Xiegu X6100");
+        CheckStr("The modes are the radio's own", string.Join(" ", kw.Modes), "AM CW USB FM-D");
+        CheckStr("So are the AGC speeds", string.Join(" ", Item("agc").List(new RadioView { R = r, Caps = kw })), "off slow mid fast");
+        var more = RadioControls.MoreFor(kw);
+        CheckStr("Its other settings each get a line, never one that transmits", string.Join(", ", more.Select(i => i.Name)), "CW speed, VOX gain, Beat cancel, Noise reduction 2, DSP RX equalizer");
+        var mv = new RadioView { R = r, Caps = kw, Hamlib = new Dictionary<string, string> { ["level:KEYSPD"] = "20", ["level:DSP_RX"] = "1" }, HamlibUnread = new HashSet<string> { "func:BC" } };
+        CheckStr("CW speed reads", RadioControls.RowText(more[0], mv), "CW speed, 20 words per minute");
+        var xiegu = RadioControls.MoreFor(HamlibRigCaps.Parse("Can set RIT:\tN\nSet level: KEYSPD(0..0/0) \n"))[0];
+        var xv = new RadioView { R = r, Hamlib = new Dictionary<string, string> { ["level:KEYSPD"] = "17" } };
+        Check("CW speed is read and never set where setting it crashes Hamlib", RadioControls.RowText(xiegu, xv) == "CW speed, 17 words per minute, Hamlib can't set it on this radio" && RadioControls.Place(xiegu, xv, true) == 2
+            && RadioControls.Step(xiegu, xv, 1, null, out string no) == null && RadioControls.Typed(xiegu, xv, "20", out _) == null && no.Contains("Hamlib"), true);
+        Check("Plain USB waits until Nexus has seen the radio take USB data", WsjtxClient.TooEarlyFor("USB", "PKTUSB", false, 5) && !WsjtxClient.TooEarlyFor("USB", "PKTUSB", true, 5)
+            && !WsjtxClient.TooEarlyFor("AM", "PKTUSB", false, 5) && !WsjtxClient.TooEarlyFor("USB", "PKTUSB", false, 61), true);
+        var pitch = RadioControls.MoreFor(HamlibRigCaps.Parse("Can set RIT:\tN\nSet level: CWPITCH(0..0/0) \n"))[0];
+        Check("CW pitch 710 that reads back as 709 was taken, and Right goes on from 710", RadioControls.Took(pitch, 710.0, 709.0) && RadioControls.Holds(pitch, 710.0, 709.0) && !RadioControls.Holds(pitch, 710.0, 700.0), true);
+        CheckStr("and steps by one", RadioControls.Step(more[0], mv, 1, null, out _)?.Command, "SET_HAMLIB {\"kind\":\"level\",\"name\":\"KEYSPD\",\"value\":\"21\"}");
+        Check("within the radio's range", RadioControls.Typed(more[0], mv, "70", out string fast) == null && fast.Contains("4 to 60"), true);
+        CheckStr("A setting the radio does not read back can still be set", RadioControls.RowText(more[2], mv) + "; " + RadioControls.Toggle(more[2], mv, null, out _)?.Command,
+            "Beat cancel, not read from this radio, Space turns it on; SET_HAMLIB {\"kind\":\"func\",\"name\":\"BC\",\"value\":\"1\"}");
+        CheckStr("A radio's own list is sent by number", RadioControls.RowText(more[4], mv) + "; " + RadioControls.Pick(more[4], mv, "OFF", out _)?.HamlibValue, "DSP RX equalizer, Hb1; 0");
         CheckStr("The tuner is switched out, never in, from the list", RadioControls.Toggle(Item("tunerOut"), v, null, out _)?.Command, "SET_RADIO {\"item\":\"tunerOut\"}");
         Check("Tuner in needs its own key", RadioControls.Toggle(Item("tunerOut"), v, "off", out string tuner) == null && tuner != null, true);
         CheckStr("Transmit power that is never read can still be typed", RadioControls.Typed(Item("rfPower"), v, "25", out _)?.Command, "SET_RADIO {\"item\":\"rfPower\",\"number\":0.25}");
@@ -27790,10 +27962,14 @@ static class JimmyTests
         Check("Still in CW in FT8: the mode goes again", WsjtxClient.ResendRadioMode(6, "PKTUSB", Radio("CW")), true);
         Check("Right already: nothing is sent", WsjtxClient.ResendRadioMode(6, "PKTUSB", Radio("PKTUSB")), false);
         Check("The radio's report may still be the old one", WsjtxClient.ResendRadioMode(3, "CW", Radio("PKTUSB")), false);
-        Check("After a move the mode goes again whatever the radio reports", WsjtxClient.SendModeAgain(1, "CW", Radio("CW")), true);
-        Check("Not before the dial is there", WsjtxClient.SendModeAgain(0.3, "CW", Radio("PKTUSB")), false);
-        Check("The quick send never goes while transmitting", WsjtxClient.SendModeAgain(1, "CW", Radio("PKTUSB", tx: true)), false);
-        Check("The quick send never goes with mode None", WsjtxClient.SendModeAgain(1, "", Radio("CW")), false);
+        Check("After a move the mode goes again whatever the radio reports", WsjtxClient.SendModeAgain(2, "CW", Radio("CW")), true);
+        Check("Not while Hamlib would send nothing", WsjtxClient.SendModeAgain(1, "CW", Radio("PKTUSB")), false);
+        Check("The quick send never goes while transmitting", WsjtxClient.SendModeAgain(2, "CW", Radio("PKTUSB", tx: true)), false);
+        Check("The quick send never goes with mode None", WsjtxClient.SendModeAgain(2, "", Radio("CW")), false);
+        Check("Into CW the dial goes first", WsjtxClient.NeedsDialFirst("FT8", "CW"), true);
+        Check("Back from WSPR the dial goes first", WsjtxClient.NeedsDialFirst("WSPR", "FT8"), true);
+        Check("Between two chat modes too", WsjtxClient.NeedsDialFirst("RTTY", "CW"), true);
+        Check("FT8 to FT4 stays Nexus's own move", WsjtxClient.NeedsDialFirst("FT8", "FT4"), false);
         Check("A mode set at the radio later stays", WsjtxClient.ResendRadioMode(13, "PKTUSB", Radio("CW")), false);
         Check("Never while transmitting", WsjtxClient.ResendRadioMode(6, "CW", Radio("PKTUSB", tx: true)), false);
         Check("Mode None in Options: never", WsjtxClient.ResendRadioMode(6, "", Radio("CW")), false);
@@ -27825,25 +28001,90 @@ static class JimmyTests
             _ = w.Handle;
             var list = (System.Windows.Forms.ListBox)typeof(RadioWindow).GetField("_list", any).GetValue(w);
             var status = (System.Windows.Forms.TextBox)typeof(RadioWindow).GetField("_status", any).GetValue(w);
-            _ = list.Handle;
+            var readings = (System.Windows.Forms.ListBox)typeof(RadioWindow).GetField("_readings", any).GetValue(w);
+            _ = list.Handle; _ = readings.Handle;
             object Call(string m, params object[] args) => typeof(RadioWindow).GetMethod(m, any).Invoke(w, args);
-            int At(string id) => Array.FindIndex(RadioControls.Items, i => i.Id == id);
+            w.InUse = box => true;
+            object active = typeof(RadioWindow).GetField("_active", any).GetValue(w);
+            Check("The window starts on Readings", ReferenceEquals(active, typeof(RadioWindow).GetField("_readingsPane", any).GetValue(w)), true);
+            CheckStr("Tab: Readings, Radio settings, the buttons, then the status line",
+                string.Join(", ", w.Controls.Cast<System.Windows.Forms.Control>().Where(c => c.TabStop && !(c is System.Windows.Forms.Label)).OrderBy(c => c.TabIndex).Select(c => c.Text.Length > 0 && c is System.Windows.Forms.Button ? c.Text : c == list ? "settings" : c == readings ? "readings" : "status")),
+                "readings, settings, Set value, Tune, Antenna tuner, Close, status");
+            CheckStr("No radio picked: the title is just Radio", w.Text, "Radio");
+            typeof(RadioWindow).GetField("_active", any).SetValue(w, typeof(RadioWindow).GetField("_settingsPane", any).GetValue(w));   // as Tab does
+            int In(System.Windows.Forms.ListBox box, string id) => box.Items.Cast<object>().Select(o => o.ToString()).ToList().FindIndex(t => t.StartsWith(Item(id).Name + ",", StringComparison.Ordinal));
+            int At(string id) => In(list, id);
+            Check("Meters are in Readings only", In(readings, "smeter") >= 0 && At("smeter") < 0 && At("rfGain") >= 0 && In(readings, "rfGain") < 0, true);
             list.SelectedIndex = At("rfGain");
-            Call("Step", 1, false);
-            CheckStr("Right shows the new value on the same line", $"{list.SelectedIndex == At("rfGain")} {list.SelectedItem}", "True RF gain, 55 percent");
-            Call("Step", 1, true);
-            CheckStr("A held key does not race ahead", (string)list.SelectedItem, "RF gain, 55 percent");
+            CheckStr("Set value says which setting", w.Controls.OfType<System.Windows.Forms.Button>().First(b => b.Text == "Set value").AccessibleName, "Set value, RF gain");
+            Call("Step", 1, false, false);
+            CheckStr("Right shows the new value on the same line", $"{list.SelectedIndex == At("rfGain")} {list.SelectedItem}", "True RF gain, 53 percent");
+            Call("Step", 1, true, false);
+            CheckStr("A held key does not race ahead", list.SelectedItem.ToString(), "RF gain, 53 percent");
+            System.Threading.Thread.Sleep(220);
+            Call("Step", 1, false, true);
+            CheckStr("Ctrl+Right goes on to 55", list.SelectedItem.ToString(), "RF gain, 55 percent");
             list.SelectedIndex = At("notch");
             Call("Toggle");
             CheckStr("Space on what the radio lacks says so", status.Text, "Automatic notch, no answer yet");
-            list.SelectedIndex = At("smeter");
-            string before = (string)list.SelectedItem;
+            readings.SelectedIndex = In(readings, "smeter");
             r.SmeterDb = 0; Report();
             Call("RefreshView");
-            CheckStr("A moving reading does not rewrite the line in focus", (string)list.SelectedItem, before);
-            list.SelectedIndex = 0;
+            CheckStr("The line in use follows its value, and stays selected", readings.SelectedItem.ToString(), "S-meter, S9");
+            var panes = new[] { "_readingsPane", "_settingsPane" }.Select(p => typeof(RadioWindow).GetField(p, any).GetValue(w)).ToArray();
+            var act = typeof(RadioWindow).GetField("_active", any);
+            act.SetValue(w, panes[0]);
+            Call("Toggle");
+            CheckStr("Space on a reading reads it and changes nothing", $"{readings.SelectedItem} {((System.Collections.IDictionary)typeof(RadioWindow).GetField("_pending", any).GetValue(w)).Contains("smeter")}", "S-meter, S9 False");
+            r.Transmitting = true; r.TxPoW = 8; r.TxSwr = 1.3; r.TxAlc = 0.4; Report(); Call("RefreshView");
+            CheckStr("Live while transmitting", readings.Items[In(readings, "powerOut")].ToString(), "Power out, 8 watts");
+            r.Transmitting = false; r.TxPoW = null; r.TxSwr = null; r.TxAlc = null; Report(); Call("RefreshView");
+            CheckStr("Kept after it", readings.Items[In(readings, "swr")].ToString(), "SWR, 1.3, may not match the radio's own meter, last transmission");
+            act.SetValue(w, panes[1]);
+            // Changed at the radio while the operator is on the line; one of his own on its way wins.
+            list.SelectedIndex = At("squelch"); r.Squelch = 0.2; Report(); Call("RefreshView");
+            CheckStr("A setting changed at the radio shows on the line in use", list.SelectedItem.ToString(), "Squelch, 20 percent");
+            System.Threading.Thread.Sleep(220);
+            Call("Step", 1, false, false); r.Squelch = 0.1; Report(); Call("RefreshView");
+            CheckStr("An old reading does not replace a change on its way", list.SelectedItem.ToString(), "Squelch, 21 percent");
+            readings.SelectedIndex = 1;
             Call("RefreshView");
-            CheckStr("but is current once focus has moved on", (string)list.Items[At("smeter")], "S-meter, S9");
+            CheckStr("but is current once focus has moved on", readings.Items[In(readings, "smeter")].ToString(), "S-meter, S9");
+            // What a screen reader is told: nothing at all while other rows change, however often.
+            w.InUse = box => box == list;
+            list.SelectedIndex = At("rfGain"); Call("RefreshView");
+            int told = 0;
+            WinEventProc hear = (hook, ev, hwnd, obj, child, thread, time) => { if (hwnd == list.Handle || hwnd == readings.Handle) told++; };
+            IntPtr hookId = SetWinEventHook(0x8000, 0x8001, IntPtr.Zero, hear, (uint)Environment.ProcessId, 0, 0);
+            void Listen() { for (int k = 0; k < 10; k++) { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(10); } }
+            for (int k = 0; k < 9; k++) { r.AfGain = 0.3 + k / 100.0; r.NrLevel = 0.1 + k / 100.0; r.SmeterDb = k; Report(); Call("RefreshView"); }
+            Listen();
+            CheckStr("Nine changes on other rows tell a screen reader nothing, and are on the screen", $"{told} {list.Items[At("afGain")]}", "0 Volume, 38 percent");
+            r.RfGain = 0.7; Report(); System.Threading.Thread.Sleep(30);
+            typeof(RadioWindow).GetField("_held", any).GetValue(w).GetType().GetMethod("Clear").Invoke(typeof(RadioWindow).GetField("_held", any).GetValue(w), null);
+            ((System.Collections.IDictionary)typeof(RadioWindow).GetField("_pending", any).GetValue(w)).Clear();
+            told = 0; Call("RefreshView"); Listen();
+            Check("The operator's own line is told, once", told == 2 && list.SelectedItem.ToString() == "RF gain, 70 percent", true);   // out and in again
+            told = 0; Call("TellBeforeMove", System.Windows.Forms.Keys.Up); Listen();
+            Check("The next line is told just before the operator gets there", told == 2, true);
+            UnhookWinEvent(hookId); GC.KeepAlive(hear);
+            // The radio's own tuner button.
+            r.RigKeyed = true; r.TxSwr = 1.6; r.TxAlc = 0.1; Report(); r.TxSwr = 1.0; Report();
+            r.RigKeyed = false; r.TxSwr = null; r.TxAlc = null; Report(); Call("RefreshView");
+            CheckStr("SWR from the radio's own tuner is kept", readings.Items[In(readings, "swr")].ToString(), "SWR, 1.6, may not match the radio's own meter, last transmission");
+            // Settled: what the radio does not have leaves the settings, but never the picked line, and
+            // not while the operator is in a list.
+            typeof(WsjtxClient).GetField("_radioCatUpUtc", any).SetValue(wc, DateTime.UtcNow.AddMinutes(-5));
+            list.SelectedIndex = At("notch");
+            Call("RefreshView");
+            Check("Nothing moves while the operator is in a list", At("manualNotch") >= 0, true);
+            w.InUse = box => false;
+            Call("RefreshView");
+            Check("The line in use stays, and stays selected", (list.SelectedItem.ToString()).StartsWith("Automatic notch,"), true);
+            Check("the others not there move to the end of Readings", At("manualNotch") < 0 && In(readings, "manualNotch") > In(readings, "alc"), true);
+            list.SelectedIndex = At("rfGain");
+            Call("RefreshView");
+            Check("and it follows once left, with the selection kept", At("notch") < 0 && In(readings, "notch") >= 0 && (list.SelectedItem.ToString()).StartsWith("RF gain,"), true);
             var atu = typeof(WsjtxClient).GetField("_atuRequestInFlight", any);
             atu.SetValue(wc, true);
             bool closed = false; w.FormClosed += (s, e) => closed = true;

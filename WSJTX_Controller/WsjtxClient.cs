@@ -741,6 +741,7 @@ namespace WSJTX_Controller
         public NotificationCenter Notify;
         public LiveQsoUploadOrchestrator LiveQsoUploader;
         private readonly PotaLogTracker _potaLog;
+        private readonly PotaOnAir _potaOnAir = new PotaOnAir();
         private readonly AwardTagger _awardTagger;
         private readonly CallQueueStore _callQueueStore;
         string toCallTxStart = null;
@@ -3235,10 +3236,12 @@ namespace WSJTX_Controller
             // and its state only when the park lies in one state and the grid heard does not point
             // elsewhere (then: blank, and a review note). No park chosen: POTA with the park blank,
             // logging never waits; the newest spot is kept only as a suggestion, apart from SIG_INFO.
-            // 2026-10-05: no park chosen -- the one park this station was spotted at (same band, last
-            // 30 minutes) is logged, marked unconfirmed, with no state from it; spotted at several:
-            // none, the candidates kept as a note. The received grid stays the grid either way. The
-            // state of a contact without a chosen park is decided with the others (AdifImporter).
+            // 2026-10-05: no park chosen -- the park this station was spotted at is logged, marked
+            // unconfirmed, with no state from it. 2026-12-30 (KC1QXL/WA9TT): spotted now or when it
+            // was picked, and every park when it is in several at once -- one contact counts for
+            // each; written as Nexus writes them, "US-0001,US-0002". The received grid stays the
+            // grid either way. The state of a contact without a chosen park is decided with the
+            // others (AdifImporter).
             var chosen = ParkChoices.Take(call);
             string parkRef = chosen?.Reference;
             string theirState = null;
@@ -3257,33 +3260,35 @@ namespace WSJTX_Controller
                     notes.Add(new KeyValuePair<string, string>("APP_JIMMY_LOC_FROM", $"STATE {theirState} from park {parkRef}, chosen in the Spots window"));
                 }
             }
-            else if (chosen == null)
+            var spotted = _potaOnAir.Parks(call, band, DateTime.UtcNow);
+            if (chosen == null && spotted.Count > 0)
             {
-                var spotted = StationLocation.SpotParks(call, band, DateTime.UtcNow);
+                string Ref(OtaSpot s) => s.Reference.Trim().ToUpperInvariant();
                 string When(OtaSpot s) => DateTimeOffset.FromUnixTimeSeconds(s.SpotTimeUnix.Value).UtcDateTime.ToString("yyyy-MM-dd HH:mm") + "Z";
                 // A second contact the same UTC day on this band and mode counts only at another
-                // park (POTA's rule): a spot still naming the park already logged today is the
-                // activator's old spot, not proof of the new park -- park left blank, noted.
-                string onlySpotted = spotted.Count == 1 ? spotted[0].Reference.Trim().ToUpperInvariant() : null;
-                bool spotIsWorkedPark = onlySpotted != null && logList.Contains(call)
-                    && _potaLog.TryGetValue(call, out var workedToday)
-                    && PotaLogTracker.IsRepeat(workedToday, PotaLogTracker.Today, band, mode, onlySpotted);
-                if (spotIsWorkedPark)
+                // park (POTA's rule): a spot still naming a park already logged today is the
+                // activator's old spot, not proof of the new park -- left out, and noted when it
+                // is the only one.
+                List<string> workedToday = null;
+                if (logList.Contains(call)) _potaLog.TryGetValue(call, out workedToday);
+                var parks = spotted.Where(s => workedToday == null
+                    || !PotaLogTracker.IsRepeat(workedToday, PotaLogTracker.Today, band, mode, Ref(s))).ToList();
+                if (parks.Count > 0)
                 {
-                    notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_SUGGESTED",
-                        $"spotted at {onlySpotted} ({When(spotted[0])}), the park already logged today on this band and mode; not logged"));
-                    DebugOutput($"{spacer}[PARK] {call}: only spot is {onlySpotted}, already logged today -- park left blank");
+                    parkRef = string.Join(",", parks.Select(Ref));
+                    notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_FROM", parks.Count == 1
+                        ? $"SIG_INFO {parkRef} from a POTA spot at {When(parks[0])}, not confirmed"
+                        : $"SIG_INFO {parkRef} from POTA spots: {string.Join(", ", parks.Select(s => $"{Ref(s)} at {When(s)}"))}, not confirmed"));
                 }
-                else if (spotted.Count == 1)
+                else
                 {
-                    parkRef = onlySpotted;
-                    notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_FROM", $"SIG_INFO {parkRef} from a POTA spot at {When(spotted[0])}, not confirmed"));
-                }
-                else if (spotted.Count > 1)
+                    string old = string.Join(", ", spotted.Select(s => $"{Ref(s)} ({When(s)})"));
                     notes.Add(new KeyValuePair<string, string>("APP_JIMMY_PARK_SUGGESTED",
-                        "spotted at " + string.Join(", ", spotted.Select(s => $"{s.Reference.Trim().ToUpperInvariant()} ({When(s)})")) + "; none logged"));
+                        $"spotted at {old}, already logged today on this band and mode; not logged"));
+                    DebugOutput($"{spacer}[PARK] {call}: only spotted at {old}, already logged today -- park left blank");
+                }
             }
-            bool pota = parkRef != null || isPota;
+            bool pota = parkRef != null || isPota || _potaOnAir.CalledCqPota(call, band, DateTime.UtcNow);
             if (pota)
                 DebugOutput($"{Time()} [PARK] {call} {band}: " + (chosen != null ? $"park {parkRef} (chosen), state {theirState ?? "(decided at logging)"}"
                     : parkRef != null ? $"park {parkRef} (from a spot, unconfirmed)"
@@ -3375,7 +3380,14 @@ namespace WSJTX_Controller
             // for a contact SQLite never actually stored would itself be a false-success signal
             // (the same class of problem this whole block exists to prevent), not a separate
             // over-the-air-event exception like the TX-hold counters below.
-            if (pota && !localWriteFailed) _potaLog.Add(call, DateTime.UtcNow, band, mode, parkRef);      // UTC: the POTA day; the park when known
+            if (pota && !localWriteFailed)      // UTC: the POTA day; each park when known, so none of them lists it again today
+            {
+                var parks = (parkRef ?? "").Split(',').ToList();
+                if (chosen != null) parks.AddRange(spotted.Select(s => s.Reference));   // the others it is at, too
+                foreach (string park in parks.Select(p => p.Trim().ToUpperInvariant()).Distinct())
+                    _potaLog.Add(call, DateTime.UtcNow, band, mode, park);
+            }
+            if (!localWriteFailed) _potaOnAir.Logged(call);
             consecCqCount = 0;
             consecTimeoutCount = 0;
             consecTxCount = 0;
@@ -3708,6 +3720,7 @@ namespace WSJTX_Controller
                 if (!confirm || Confirm($"Reply to {call}?") == DialogResult.Yes)
                 {
                     if (!callQueue.Contains(call)) return;          //call has already been removed or processed
+                    _potaOnAir.Picked(call, FreqToBandStr(dialFrequency / 1e6), DateTime.UtcNow);
 
                     // Smart QSO Start (2.0.63): an operator's own Enter press ("operatorSelected"
                     // -- never an internal auto-dispatch) is captured instead of replied to
@@ -3962,6 +3975,7 @@ namespace WSJTX_Controller
             {
                 _qsoStartCall = call;
                 _qsoStartUtc = call != null ? DateTime.UtcNow : (DateTime?)null;
+                if (call != null) _potaOnAir.Picked(call, FreqToBandStr(dialFrequency / 1e6), DateTime.UtcNow);
             }
             DebugOutput($"{spacer}SetCallInProg: callInProg:'{CallPriorityString(call)}' (was '{CallPriorityString(callInProg)}')");
 

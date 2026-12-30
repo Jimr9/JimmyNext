@@ -242,6 +242,7 @@ namespace WSJTX_Controller
                 this.Load += (s, e) => ShowHeldDuplicates();
                 this.FormClosed += (s, e) => _nexusOutbox.DuplicateRefused -= OnNexusDuplicateRefused;
                 _statusTb.KeyDown += StatusTb_KeyDown;
+                _statusTb.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ReviewHeldDuplicates(); };
             }
 
             this.KeyDown    += LogbookWindow_KeyDown;
@@ -2774,13 +2775,20 @@ namespace WSJTX_Controller
         private void StatusTb_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Enter || e.Modifiers != Keys.None) return;
-            if (_nexusOutbox == null || _nexusOutbox.Refused.Count == 0) return;
+            if (!ReviewHeldDuplicates()) return;
             e.Handled = true;
             e.SuppressKeyPress = true;
+        }
+
+        // Enter, or a double-click, on Status; false when nothing is held.
+        private bool ReviewHeldDuplicates()
+        {
+            if (_nexusOutbox == null || _nexusOutbox.Refused.Count == 0) return false;
             using (var dlg = new NexusRefusedReviewDlg(_nexusOutbox))
                 dlg.ShowDialog(this);
             if (_nexusOutbox.Refused.Count > 0) ShowHeldDuplicates();
             else SetStatus("No duplicate contacts held.");
+            return true;
         }
 
         public void SetStatus(string msg)

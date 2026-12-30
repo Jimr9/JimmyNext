@@ -1003,6 +1003,7 @@ namespace WSJTX_Controller
             _contestList = MakeListBox("Contests list");
             _contestList.TabIndex = 0;
             _contestList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenContestDetails(); e.Handled = true; e.SuppressKeyPress = true; } };
+            MouseRows.DoubleClickDoes(_contestList, OpenContestDetails);
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
             var detailsBtn = new Button { Text = "Open &Details", AccessibleName = "Open details", AutoSize = true, TabIndex = 2 };
@@ -1347,6 +1348,7 @@ namespace WSJTX_Controller
 
             _dxpedList = MakeListBox("DXpeditions list");
             _dxpedList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenDxpeditionWebsite(); e.Handled = true; e.SuppressKeyPress = true; } };
+            MouseRows.DoubleClickDoes(_dxpedList, OpenDxpeditionWebsite);
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
             var websiteBtn = new Button { Text = "Open &Website", AccessibleName = "Open website", AutoSize = true };

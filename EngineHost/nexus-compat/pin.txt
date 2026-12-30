@@ -6,7 +6,13 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-26 (operator's request): pinned PRE-RELEASE v1.27.0-beta.1 (2026-12-26, an
+# TESTER BUILD 2026-12-30 (operator's request): pinned PRE-RELEASE v1.27.0-beta.2 (2026-12-29, an
+# ANNOTATED tag, commit 8b991387) from v1.27.0-beta.1: Stop TX no longer waits for a radio that does
+# not answer, a key goes out within ten seconds of the press or never, power limits only turn a radio
+# down, XIT per radio. Nine patches, same payload, all apply by offset with no fuzz. tempo-app-cq-none
+# is ours to KEEP: Nexus #538's "none" was declined 2026-12-30. EQSL_PROGRAM_VERSION 1.27.0-beta.2.
+# Move to v1.27.0 stable when it ships. Rollback: the v1.27.0-beta.1 pin below.
+# Was: TESTER BUILD 2026-12-26 (operator's request): pinned PRE-RELEASE v1.27.0-beta.1 (2026-12-26, an
 # ANNOTATED tag, commit f4ac894d) from v1.26.4. Retired, all upstream in 1.27: tempo-base-v127-applog,
 # tempo-app-v127-decoder (#583 kept preset, auto threads; only comments differ) and tempo-audio-v127-cat.
 # tempo-app-engine.patch re-derived: 1.27 keeps a period's earlier passes beside the last one
@@ -140,10 +146,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.27.0-beta.1
-NEXUS_COMMIT=f4ac894d9188d3a3029d0bc25e3b375304b2c1c2
+NEXUS_TAG=v1.27.0-beta.2
+NEXUS_COMMIT=8b9913879eb3f13dd77e9c06d7ed23390f8ec989
 
-# DISPOSITION: 2026-12-26 -- pinned AT pre-release v1.27.0-beta.1 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2026-12-30 -- pinned AT pre-release v1.27.0-beta.2 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-26 -- pinned AT pre-release v1.27.0-beta.1 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-23 -- pinned AT stable v1.26.4 (operator asked), plus the 1.27 backports above.
 # Was: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.
 # Was: 2026-12-11 -- pinned AT stable v1.26.1 (operator asked), nothing from main.

@@ -1803,7 +1803,9 @@ namespace WSJTX_Controller
             // therefore its SWR reading -- exists independently of it; Jimmy no longer runs any
             // separate CAT session), so this now also protects operators under
             // RadioControlMode.WsjtxCat, which the old RigctldClient-based polling never could.
-            ApplyTxLock(radio.TxAllowed);
+            ApplyTxLock(radio.TxAllowed, radio.TxVfoBUnconfirmed ? "Msg.TxLockedVfoB"
+                : radio.TxVfoAUnconfirmed ? "Msg.TxLockedVfoA"
+                : radio.TxSplitUnconfirmed ? "Msg.TxLockedSplitUnconfirmed" : null);
 
             _swrHighCount = SwrHighCount(_swrHighCount, ctrl.Radio.HaltTxOnHighSwr, radio.TxSwr,
                 ctrl.Radio.SwrHaltThreshold, radio.Transmitting || radio.Tuning);
@@ -1886,7 +1888,7 @@ namespace WSJTX_Controller
                 }
             }
             string expectedMode = cwMode ?? _lastCommandedSideband;
-            bool sidebandMismatch = RigModeMismatchesCommandedSideband(expectedMode, radio.RigMode);
+            bool sidebandMismatch = !_radioModeByHand && RigModeMismatchesCommandedSideband(expectedMode, radio.RigMode);
             bool withinTransitionGrace = _lastCommandedSidebandChangedUtc.HasValue &&
                 (DateTime.UtcNow - _lastCommandedSidebandChangedUtc.Value) < SidebandMismatchGraceWindow
                 || DateTime.UtcNow < _modeResentGraceUntilUtc;   // the mode was just sent again
@@ -2376,7 +2378,7 @@ namespace WSJTX_Controller
                 // own comment and this method's startup-restore block below for where these get
                 // applied on the NEXT connection.
                 // Never a WSPR dial or tier: the next start comes back on the FT mode, not beaconing.
-                if (!InWspr && !InChat && FtDialMaySave(newDialFrequency, bandIdx))
+                if (!InWspr && !InChat && _dialMovedFirstHz == 0 && FtDialMaySave(newDialFrequency, bandIdx))
                 {
                     ctrl.Radio.LastDialFrequencyHz = newDialFrequency;
                     if (!string.IsNullOrEmpty(this.mode)) ctrl.Radio.LastTier = this.mode;
@@ -3664,10 +3666,13 @@ namespace WSJTX_Controller
         private DateTime _txLockedSaidUtc = DateTime.MinValue;
         internal bool TestTxLocked => _directTxLocked;
 
-        // With a licence class set the lock is its privileges; with none it can only be the
-        // engine's other reason, a split it cannot see.
+        // The engine's own reason when it gives one (Nexus 1.27: a VFO or split the radio has not
+        // confirmed, 2026-12-30). Otherwise, with a licence class set the lock is its privileges;
+        // with none it can only be a split the engine cannot see.
+        private string _txLockReasonKey;
         internal string TxLockedMessage() =>
-            ctrl.Station.EngineLicenseClass.Length > 0
+            _txLockReasonKey != null ? Wording.Get(_txLockReasonKey)
+            : ctrl.Station.EngineLicenseClass.Length > 0
                 ? Wording.Fill("Msg.TxLockedLicense", ("Class", ctrl.Station.LicenseClassName))
                 : Wording.Get("Msg.TxLockedSplit");
 
@@ -3682,9 +3687,10 @@ namespace WSJTX_Controller
 
         // Each status: remember the lock; if it begins while Jimmy has transmit on, stop (the
         // engine is already silent) and say why once.
-        internal void ApplyTxLock(bool txAllowed)
+        internal void ApplyTxLock(bool txAllowed, string reasonKey = null)
         {
             bool locked = !txAllowed;
+            _txLockReasonKey = locked ? reasonKey : null;
             bool began = locked && !_directTxLocked;
             _directTxLocked = locked;
             if (began && (txEnabled || tuning))
@@ -4658,6 +4664,12 @@ namespace WSJTX_Controller
         // exercise RequestLog's own "never invent a value" contract directly.
         internal void TestRequestLog(string call, EnqueueDecodeMessage reptMsg, EnqueueDecodeMessage recdMsg)
             => RequestLog(call, reptMsg, recdMsg);
+        // POTA (KC1QXL/WA9TT, 2026-12-30): picking a station, hearing its CQ POTA, the park logged
+        // with its newest contact, and whether it would be left out of the list at `park` now.
+        internal void TestPotaPicked(string call, DateTime utc) => _potaOnAir.Picked(call, CurrentBandStr, utc);
+        internal void TestHeardCqPota(string call, DateTime utc) => _potaOnAir.HeardCqPota(call, CurrentBandStr, utc);
+        internal string TestLoggedPark(string call) => _sessionLogged.FindLast(e => e.Call == call)?.Park;
+        internal bool TestPotaAlreadyLogged(string call, string park) => _potaLog.AlreadyLogged(call, CurrentBandStr, mode, park);
         // Presentation-only "<sent>, <rcvd>" report pair the auto-logged list shows on the call's
         // row; null when nothing captured. Proves it is populated at log time and cleared with logList.
         internal string TestLoggedReport(string call) => _loggedReports.TryGetValue(call, out var r) ? $"{r.Sent}, {r.Received}" : null;
@@ -5287,6 +5299,9 @@ namespace WSJTX_Controller
         // Human-readable detail paired with CatOk above (tempo-app/src/dto.rs: RadioStatus.
         // cat_detail), e.g. "rigctld not reachable..." -- used as the failure reason text.
         public string CatDetail { get; set; }
+        // The radio transmits by itself: its own tuner button, a microphone or a key (RadioStatus.
+        // rig_keyed). Nexus asks about once a second, and reads the transmit meters meanwhile.
+        public bool RigKeyed { get; set; }
         // T17 fix, 2026-08-23 (PARTIAL/CONFIRMED -- radio ended up in LSB on 30m FT4, reported
         // 2026-08-21): the rig's own CAT-reported mode readback (tempo-app/src/dto.rs:
         // RadioStatus.rig_mode -- "the rig's actual mode read back over CAT... Display-only --
@@ -5329,6 +5344,11 @@ namespace WSJTX_Controller
         // (RadioStatus.tx_allowed). True when no class is set, and when an older engine does not
         // send it.
         public bool TxAllowed { get; set; } = true;
+        // Why TxAllowed is false when it is not the licence (Nexus 1.27, the same names): the radio
+        // has not confirmed VFO B, VFO A, or the split asked for. Absent when false.
+        public bool TxVfoBUnconfirmed { get; set; }
+        public bool TxVfoAUnconfirmed { get; set; }
+        public bool TxSplitUnconfirmed { get; set; }
         // Nexus 1.25 (RadioStatus.audio_error / audio_error_kind): the station's audio-error line,
         // one sentence in Nexus's words, and what it is about ("noReceiveAudio", "soundCard",
         // "ptt", "pttUnconfirmed", ...). Absent while there is none. Said by WsjtxClient.AudioWatch.

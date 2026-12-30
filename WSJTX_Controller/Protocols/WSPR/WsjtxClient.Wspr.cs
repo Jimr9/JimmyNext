@@ -108,10 +108,15 @@ namespace WSJTX_Controller
                 bool retune = _wsprReturnPending && newMode == _wsprReturnMode && bandIdx is int b
                     && b == _wsprReturnBandIdx && _wsprReturnDialHz > 0
                     && bandToFreq(b) is decimal homeKHz && (ulong)(homeKHz * 1000) != _wsprReturnDialHz;
-                if (retune) RetuneBand((int)bandIdx, (uint)_wsprReturnDialHz, "WsprReturn", bandToSideband((int)bandIdx));
+                if (retune)
+                {
+                    _dialMovedFirstHz = 0;
+                    RetuneBand((int)bandIdx, (uint)_wsprReturnDialHz, "WsprReturn", bandToSideband((int)bandIdx));
+                }
                 if (!ChatModes.IsChat(newMode)) HoldFtDialForReturn(retune ? _wsprReturnDialHz : 0);
                 _wsprReturnPending = false;
             }
+            FinishDialMovedFirst(newMode);
         }
 
         // The WSPR window's Transmit box.

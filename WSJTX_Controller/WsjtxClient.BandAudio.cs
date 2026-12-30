@@ -52,7 +52,9 @@ namespace WSJTX_Controller
         }
 
         // kHz, to the tenth (2026-12-26).
-        private decimal? bandToFreq(int? idx)
+        private decimal? bandToFreq(int? idx) => bandToFreq(idx, mode);
+
+        private decimal? bandToFreq(int? idx, string mode)
         {
             if (idx == null || (int)idx < 0 || !HasBandTable(mode) || (int)idx >= bands.Count) return null;
             int i = (int)idx;
@@ -83,7 +85,9 @@ namespace WSJTX_Controller
         // instead of RetuneBand hardcoding "USB" for every band regardless of what Options >
         // Frequencies actually has configured. "USB" (FrequencyEntry's own default) for a band
         // never customized -- preserves prior behavior exactly.
-        private string bandToSideband(int? idx)
+        private string bandToSideband(int? idx) => bandToSideband(idx, mode);
+
+        private string bandToSideband(int? idx, string mode)
         {
             if (idx == null || (int)idx < 0 || (int)idx >= ctrl.Frequencies.Bands.Length) return "USB";
             return FrequencySettings.MainFor(ctrl.Frequencies.Bands[(int)idx], mode)?.Sideband ?? "USB";
@@ -139,7 +143,8 @@ namespace WSJTX_Controller
             if (!HasBandTable(mode)) return false;
             if (targetIdx < 0 || targetIdx >= bands.Count) return false;
             if (bandToFreq(targetIdx) == null) return false;
-            if (bandIdx != null && (int)bandIdx == targetIdx) return false;
+            // The band it is already on too (2026-12-29): its key puts the band's own frequency and
+            // mode back, after a change in the Radio window or at the radio.
 
             ClearAudioOffsets();
             // See BandUp() -- not arming _requireOffsetForActive on band change (2026-07-12).

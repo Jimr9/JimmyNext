@@ -144,6 +144,7 @@ namespace WSJTX_Controller
             _nextBtn.Click += (s, e) => NextClicked();
             Controls.Add(_nextBtn);
             AcceptButton = _nextBtn;
+            MouseRows.DoubleClickDoes(_presetLb, _nextBtn.PerformClick);
 
             var cancelBtn = new Button
             {

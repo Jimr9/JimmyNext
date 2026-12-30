@@ -85,7 +85,7 @@ namespace WSJTX_Controller
 
             new Section("Radio and audio controls", new[]
             {
-                new Item(HotkeyAction.OpenRadioWindow, "Open the Radio window: the radio's status and its settings, such as volume, RF gain, filter and noise reduction."),
+                new Item(HotkeyAction.OpenRadioWindow, "Open the Radio window: the radio's status and every setting it can change, such as band, frequency, mode, filter and volume."),
                 new Item(HotkeyAction.TuneMode,  "Toggle Tune mode to set the audio output level to the radio."),
                 new Item(HotkeyAction.AntennaTuner, "Start the radio's automatic antenna tuner, like its TUNE button; press again to stop (Kenwood, Yaesu, Icom and Xiegu radios)."),
                 new Item(HotkeyAction.AudioUp,   "Increase the audio output level to the radio (during tune or transmit)."),

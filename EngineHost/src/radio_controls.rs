@@ -124,6 +124,138 @@ fn apply(a: &SetRadio, eng: &mut Engine) -> Result<(), String> {
     Ok(())
 }
 
+/// SET_HAMLIB / GET_HAMLIB (2026-12-29): the Radio window as the radio's control center. What the
+/// operator picks there goes to the radio as it is, in whatever section Nexus is: the mode, the
+/// frequency, the filter width, and every setting Hamlib offers that Nexus has no control for. It
+/// goes through the rigctld Nexus already runs (as ATU_START does), never a second connection to
+/// the radio. To Nexus it is a change made at the radio, which it lets stand until its own next
+/// move sets the frequency and mode again.
+#[derive(serde::Deserialize)]
+struct HamlibArg {
+    kind: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: String,
+}
+
+// Hamlib's settings that key the transmitter, or that Nexus's own link depends on.
+const NEVER_SET: [&str; 6] = ["TUNER", "TBURST", "SEND_MORSE", "SEND_VOICE_MEM", "TRANSCEIVE", "SATMODE"];
+
+fn hamlib_name(name: &str) -> Result<&str, String> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return Err("bad setting name".into());
+    }
+    Ok(name)
+}
+
+fn hamlib_number(value: &str) -> Result<f64, String> {
+    value.trim().parse::<f64>().ok().filter(|n| n.is_finite()).ok_or_else(|| "needs a number".to_string())
+}
+
+// The rigctld line for a level, function or parameter; `set` false reads it.
+fn hamlib_line(a: &HamlibArg, set: bool) -> Result<String, String> {
+    let name = hamlib_name(&a.name)?;
+    let verb = match a.kind.as_str() {
+        "level" => 'l',
+        "func" => 'u',
+        "parm" => 'p',
+        other => return Err(format!("unknown kind of setting: {other}")),
+    };
+    if !set {
+        return Ok(format!("{verb} {name}"));
+    }
+    if NEVER_SET.contains(&name) {
+        return Err("that one is not set from here".into());
+    }
+    let n = hamlib_number(&a.value)?;
+    Ok(format!("{} {name} {n}", verb.to_ascii_uppercase()))
+}
+
+// The port of Nexus's rigctld, and never while the transmitter is on.
+fn hamlib_port(engine: &Arc<Mutex<Engine>>) -> Result<u16, String> {
+    let e = engine.lock().unwrap_or_else(|e| e.into_inner());
+    if e.on_air() || e.tuning() {
+        return Err("Still transmitting, stop first".into());
+    }
+    Ok(e.settings().rigctld_port)
+}
+
+/// Runs `f` with Hamlib's memory of the radio off, so a mode is sent even where Hamlib believes the
+/// radio is in it already: a radio with a mode for each part of a band changes it by itself.
+fn unremembered<T>(port: u16, f: impl FnOnce() -> T) -> T {
+    let before = crate::rigctld_line(port, "\\get_cache").and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(500);
+    let _ = crate::rigctld_line(port, "\\set_cache 0");
+    let out = f();
+    let _ = crate::rigctld_line(port, &format!("\\set_cache {before}"));
+    out
+}
+
+const REFUSED: &str = "the radio did not take it";
+
+pub fn set_hamlib(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
+    let a: HamlibArg = serde_json::from_str(json).map_err(|e| format!("bad SET_HAMLIB args: {e}"))?;
+    let rig = |port: u16| tempo_audio::rig::Rig::rigctld(&format!("127.0.0.1:{port}"));
+    match a.kind.as_str() {
+        "mode" => {
+            let mode = hamlib_name(&a.value)?;
+            // -1: the radio keeps the filter it has for that mode.
+            let port = hamlib_port(engine)?;
+            unremembered(port, || rig(port).set_mode(mode, -1)).map_err(|_| REFUSED.to_string())
+        }
+        "width" => {
+            let hz = hamlib_number(&a.value)?.clamp(50.0, 20_000.0) as i32;
+            let mut rig = rig(hamlib_port(engine)?);
+            let mode = rig.read_mode().ok_or("No answer from the radio")?;
+            rig.set_mode(&mode, hz).map_err(|_| REFUSED.to_string())
+        }
+        "freq" => {
+            let hz = hamlib_number(&a.value)?;
+            if !(10_000.0..=3e9).contains(&hz) {
+                return Err("not a frequency".into());
+            }
+            let port = hamlib_port(engine)?;
+            let mut rig = rig(port);
+            let mode = rig.read_mode();
+            rig.set_freq(hz.round() as u64).map_err(|_| REFUSED.to_string())?;
+            // A radio with a mode for each part of a band may have brought another one back: the
+            // mode it was in goes again.
+            if let Some(mode) = mode {
+                std::thread::sleep(DIAL_FIRST_WAIT);
+                hamlib_port(engine)?;
+                unremembered(port, || {
+                    if rig.read_mode().is_some_and(|now| now != mode) {
+                        let _ = rig.set_mode(&mode, -1);
+                    }
+                });
+            }
+            Ok(())
+        }
+        _ => {
+            let line = hamlib_line(&a, true)?;
+            match crate::rigctld_line(hamlib_port(engine)?, &line).as_deref() {
+                Some("RPRT 0") => Ok(()),
+                Some(_) => Err(REFUSED.into()),
+                None => Err("No answer from the radio".into()),
+            }
+        }
+    }
+}
+
+pub fn get_hamlib(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<String, String> {
+    let a: HamlibArg = serde_json::from_str(json).map_err(|e| format!("bad GET_HAMLIB args: {e}"))?;
+    let line = hamlib_line(&a, false)?;
+    match crate::rigctld_line(hamlib_port(engine)?, &line) {
+        Some(v) if !v.is_empty() && !v.starts_with("RPRT") => Ok(v),
+        Some(_) => Err("not read from this radio".into()),
+        None => Err("No answer from the radio".into()),
+    }
+}
+
+/// MOVE_DIAL_FIRST waits this long between the dial and the mode. The X6100 brings back the mode it
+/// kept for that part of the band when the dial arrives; a mode sent after that stays.
+pub const DIAL_FIRST_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// RESEND_MODE (2026-12-29): Nexus sends its section's mode to the radio once more, the dial and
 /// everything else left alone. For a radio that keeps a mode for each part of a band (the X6100's
 /// 40 m and 20 m): Nexus sends the mode, then the dial, and the new part brings its own mode back.
@@ -146,6 +278,23 @@ mod tests {
 
     fn arg(json: &str) -> SetRadio {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn hamlib_settings_are_one_checked_line_and_never_key() {
+        let a = |j: &str| serde_json::from_str::<HamlibArg>(j).unwrap();
+        assert_eq!(hamlib_line(&a(r#"{"kind":"level","name":"KEYSPD","value":"20"}"#), true).unwrap(), "L KEYSPD 20");
+        assert_eq!(hamlib_line(&a(r#"{"kind":"func","name":"NB2"}"#), false).unwrap(), "u NB2");
+        assert_eq!(hamlib_line(&a(r#"{"kind":"parm","name":"BEEP","value":"1"}"#), true).unwrap(), "P BEEP 1");
+        for bad in [
+            r#"{"kind":"level","name":"KEYSPD\nT 1","value":"1"}"#,
+            r#"{"kind":"level","name":"KEYSPD","value":"1 T 1"}"#,
+            r#"{"kind":"func","name":"TUNER","value":"1"}"#,
+            r#"{"kind":"func","name":"SEND_MORSE","value":"1"}"#,
+            r#"{"kind":"ptt","name":"X","value":"1"}"#,
+        ] {
+            assert!(hamlib_line(&a(bad), true).is_err(), "{bad}");
+        }
     }
 
     #[test]

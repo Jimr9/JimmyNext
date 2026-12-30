@@ -1464,7 +1464,7 @@ fn atu_route(rig_model: u32) -> AtuRoute {
 
 /// One line to the rigctld Nexus already runs, as a new client of it (never a second
 /// connection to the radio), and its answer: for a set, Hamlib's "RPRT <n>".
-fn rigctld_line(port: u16, line: &str) -> Option<String> {
+pub(crate) fn rigctld_line(port: u16, line: &str) -> Option<String> {
     use std::io::{BufRead, Write};
     let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
     let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).ok()?;
@@ -1743,23 +1743,16 @@ fn handle_control_connection(
             // (WsjtxClient.cs) already computes curCmd/qsoState locally on every Call-CQ start
             // AND on every post-QSO auto-resume, but under Direct mode neither one ever reached
             // the engine -- Jimmy could believe it was calling CQ while the radio transmitted
-            // nothing. Deliberately Engine::call_cq, NOT Engine::start_cq: start_cq calls
-            // set_mode("qso-run"), which hands the ENTIRE pileup -- who to answer next -- to
-            // Nexus's own auto-answer sequencer (see its own doc comment: "including the
-            // return-to-CQ after each pileup contact"). Jimmy's CallQueueRanker already owns
-            // that decision (award-priority ranking, not "first/strongest caller"); using
-            // start_cq would put two different callers-choosers in the same seat -- exactly the
-            // kind of duplicate ownership this whole audit pass was watching for. call_cq queues
-            // one structured CQ frame and arms TX without touching self.mode at all, matching
-            // call_station_ctx's existing REPLY role: Jimmy decides what happens next, the
-            // engine only executes the one transmission it was just told to make. dir is the
+            // nothing. Outside a contest this is Nexus's CQ run (`start_cq`) with best_caller
+            // "none", so the run answers nobody by itself: Jimmy's CallQueueRanker, or the
+            // operator, picks the caller (see call_cq_outside_contest). dir is the
             // directed-CQ token Jimmy's own NextDirCq() already resolved (e.g. "DX"), or None
             // for a plain CQ -- see parse_call_cq_line's own comment for why this can no longer
             // silently reject the plain-CQ case.
             // 2026-10-31 (Nexus 1.21): while a contest session is active, Call CQ is the
             // contest's Running (`start_running_with_cq`: "CQ FD", the contest's own sequencer),
             // as in Nexus -- 1.21's Running turns TX off after each contact, and this is how it
-            // calls again. Never a plain CQ in a contest. Outside one, call_cq as above.
+            // calls again. Never a plain CQ in a contest. Outside one, the CQ run as above.
             let in_contest = contest_bridge_state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -1824,6 +1817,16 @@ fn handle_control_connection(
         } else if let Some(json) = line.strip_prefix("SET_RADIO ") {
             let _ = match radio_controls::set_radio(json, &engine) {
                 Ok(()) => writeln!(stream, "OK"),
+                Err(e) => writeln!(stream, "ERR {e}"),
+            };
+        } else if let Some(json) = line.strip_prefix("SET_HAMLIB ") {
+            let _ = match radio_controls::set_hamlib(json, &engine) {
+                Ok(()) => writeln!(stream, "OK"),
+                Err(e) => writeln!(stream, "ERR {e}"),
+            };
+        } else if let Some(json) = line.strip_prefix("GET_HAMLIB ") {
+            let _ = match radio_controls::get_hamlib(json, &engine) {
+                Ok(v) => writeln!(stream, "OK {v}"),
                 Err(e) => writeln!(stream, "ERR {e}"),
             };
         } else if line == "RESEND_MODE" {
@@ -2082,6 +2085,24 @@ fn handle_control_connection(
                 }
                 Err(e) => {
                     let _ = writeln!(stream, "{e}");
+                }
+            }
+        } else if let Some(json) = line.strip_prefix("MOVE_DIAL_FIRST ") {
+            // Sent just before CHAT_ENTER, CHAT_LEAVE or a WSPR SET_TIER (2026-12-29): the dial goes
+            // first, and OK only after the radio has had time to follow, so the mode that comes next
+            // is set in the new part of the band (see radio_controls::DIAL_FIRST_WAIT). The engine is
+            // not held meanwhile, so HALT_TX and SNAPSHOT are answered as always.
+            let checked = serde_json::from_str::<SetFrequencyArgs>(json)
+                .map_err(|e| e.to_string())
+                .and_then(|a| validate_set_frequency(&a).map(|()| a));
+            match checked {
+                Ok(a) => {
+                    engine.lock().unwrap_or_else(|e| e.into_inner()).set_frequency(a.hz / 1_000_000.0, &a.band, &a.mode);
+                    std::thread::sleep(radio_controls::DIAL_FIRST_WAIT);
+                    let _ = writeln!(stream, "OK");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR bad MOVE_DIAL_FIRST args: {e}");
                 }
             }
         } else if let Some(json) = line.strip_prefix("SET_FREQUENCY ") {

@@ -677,7 +677,9 @@ answer (CallQueueRanker), so the run must never answer a caller by itself. This 
 the run then answers nobody and keeps calling CQ, as when every caller is blocked. EngineHost
 sets it. Test `cq_run_none_answers_nobody_and_keeps_calling_cq`.
 
-Asked upstream as Nexus #538 (part 1). **Retire** when a release's `pick_caller` (or
+Asked upstream as Nexus #538 (part 1) and DECLINED by the maintainer on 2026-12-30: a Nexus CQ run
+will go on picking its caller. So this patch is ours to KEEP, and to check at every upgrade. Only if
+that ever changes, **retire** it when a release's `pick_caller` (or
 `best_caller` docs) has a "none" choice that answers nobody: delete this patch and its
 `$PatchTargets` line, keep EngineHost's `best_caller` setting (use upstream's word if it differs),
 and keep EngineHost's `call_cq_goes_on_the_air_after_a_reply` test.

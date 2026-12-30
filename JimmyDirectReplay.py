@@ -174,8 +174,7 @@ def _post_listbox_click(hwnd, index):
     """Simulate a real operator double-click on listbox row `index`, entirely via
     posted Win32 messages -- no real mouse movement, no keyboard input, no focus
     change to any other window. This is what drives Jimmy's real double-click-to-
-    reply path (Controller.callListBox_MouseDown -> callListBoxClickTimer_Tick ->
-    ProcessCallListBoxAnyClick(dblClk=True) -> WsjtxClient.NextCall -> ReplyTo ->
+    reply path (Controller.callListBox_MouseDown -> WsjtxClient.NextCall -> ReplyTo ->
     DirectSendReply) end to end through the real running app, the same way
     JimmyVerifier already reads Jimmy's controls end to end through the real app.
 
@@ -187,19 +186,23 @@ def _post_listbox_click(hwnd, index):
     lParam) and IndexFromPoint -- neither requires real hardware input or window
     focus; a directly posted WM_LBUTTONDOWN triggers the identical code path.
 
-    Two posts within callListBoxClickTimer's own 250ms window (Controller.cs) is
-    what makes Jimmy itself recognize this as a double-click (listBoxClickCount > 1
-    when the timer fires) -- there is no OS-level WM_LBUTTONDBLCLK involved at all.
+    Posts what Windows itself sends for a double-click: down, up, double-click, up
+    (2026-12-30: the list now follows Windows' own double-click, not a 250 ms timer).
     """
     _user32.SendMessageW(hwnd, LB_SETTOPINDEX, index, 0)
     height = _user32.SendMessageW(hwnd, LB_GETITEMHEIGHT, 0, 0)
     if height <= 0:
         height = 16
-    x, y = 5, height // 2
+    # A list with few rows cannot scroll the row to the top: click where the row really is
+    # (2026-12-30; it always clicked the top row, so other stations were picked).
+    top = _user32.SendMessageW(hwnd, 0x018E, 0, 0)            # LB_GETTOPINDEX
+    x, y = 5, (index - top) * height + height // 2
     lparam = (y << 16) | (x & 0xFFFF)
     _user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
+    _user32.PostMessageW(hwnd, 0x0202, 0, lparam)             # WM_LBUTTONUP
     time.sleep(0.08)
-    _user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lparam)
+    _user32.PostMessageW(hwnd, 0x0203, MK_LBUTTON, lparam)    # WM_LBUTTONDBLCLK
+    _user32.PostMessageW(hwnd, 0x0202, 0, lparam)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1265,6 +1268,51 @@ def group23_second_contact_logged(engine, v):
     engine.clear_qso()
 
 
+def group24_cq_pota_heard_while_calling(engine, v):
+    print("  ─ Group 24: a CQ POTA heard while we are calling the station makes it a POTA contact ─")
+    print("    From KC1QXL's 12-30 report: WA9TT picked from an ordinary message, his CQ POTA heard")
+    print("    during our calls, logged with no POTA; his next CQ POTA listed him again.")
+    global _test_num
+    call = "WA9TST"
+    engine.send_decode(f"CQ {call} EN54", from_call=call)
+    reply = None
+    for attempt in range(6):
+        if not v.double_click_queue_row(call):
+            continue
+        reply = engine.wait_for_reply(timeout=5.0)
+        if reply and (reply.get("dxcall") or "").upper() == call:
+            break
+        reply = None
+    if reply is None:
+        print(f"    ⚠ WARN  D{_test_num + 1:02d}: could not pick {call} (click automation) -- skipped")
+        return
+    engine.set_transmitting(True)
+    engine.set_qso_txnow(f"{call} {MY_CALL} {MY_GRID}")
+    time.sleep(1.5)
+    engine.set_transmitting(False)
+    engine.send_decode(f"CQ POTA {call} EN54", from_call=call, snr=-5)
+    time.sleep(1.5)
+    engine.send_decode(f"{MY_CALL} {call} -09", from_call=call, snr=2)
+    time.sleep(1.5)
+    engine.set_transmitting(True)
+    engine.set_qso_txnow(f"{call} {MY_CALL} R+02")
+    time.sleep(1.5)
+    engine.set_transmitting(False)
+    engine.send_decode(f"{MY_CALL} {call} RR73", from_call=call, snr=-6)
+    time.sleep(1.5)
+    engine.complete_qso_now(call, final="73")
+    time.sleep(2.5)
+    engine.set_transmitting(False)
+    engine.clear_qso()
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_log_contains(call, f"D{_test_num:02d}: {call} is logged")
+    engine.send_decode(f"CQ POTA {call} EN54", from_call=call, snr=-8)
+    time.sleep(2.0)
+    _test_num += 1
+    v.check_queue_not_contains(call, f"D{_test_num:02d}: {call}'s next CQ POTA does not list it again")
+
+
 def run_tests(engine, v):
     print("──── Direct-protocol test sequence ────")
     print(f"  Format: [DESTINATION] [SOURCE] [payload], injected via the fake engine's")
@@ -1295,6 +1343,7 @@ def run_tests(engine, v):
     group21_report_after_new_call(engine, v)
     group22_multi_signal_station(engine, v)
     group23_second_contact_logged(engine, v)
+    group24_cq_pota_heard_while_calling(engine, v)
 
     print("──── Test sequence complete ────")
     if v.available:

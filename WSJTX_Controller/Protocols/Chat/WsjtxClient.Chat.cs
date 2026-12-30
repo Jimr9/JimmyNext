@@ -104,6 +104,8 @@ namespace WSJTX_Controller
             });
             string wire = m == ChatModes.Psk && ChatModes.Pick(ReadSetting, ChatModes.PskModeKey, ChatModes.PskModes, 0) == "QPSK31" ? "qpsk" : m.Key;
             _chatEnterInFlight = true;
+            ulong dialBefore = dialFrequency;
+            MoveDialFirst(m.Label);
             EnqueueDirectCommand($"CHAT_ENTER {wire}", resp =>
             {
                 _chatEnterInFlight = false;
@@ -112,6 +114,11 @@ namespace WSJTX_Controller
                     DebugOutput($"{Time()} [CHAT] CHAT_ENTER {wire}: {(resp ?? "<no response>")}");
                     Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Error, $"{m.Label} could not start",
                         resp != null && resp.StartsWith("ERR ") ? resp.Substring(4) : "the engine did not confirm"));
+                    if (_dialMovedFirstHz > 0)
+                    {
+                        _dialMovedFirstHz = (long)dialBefore;   // and back to its dial
+                        FinishDialMovedFirst(mode);
+                    }
                     if (InChat) StartChatPoll();   // still in the mode we were in
                     return;
                 }
@@ -186,8 +193,11 @@ namespace WSJTX_Controller
                 // The mode's dial for this band (Options > Chat Frequencies, or Nexus's), where the
                 // radio is not already there; CW goes to the CW part of the band.
                 if (bandIdx is int b && ChatModes.DialHz(now, b, ReadSetting) is long hz
-                    && ChatModes.RetuneOnEntry(now, (long)dialFrequency, hz))
+                    && (_dialMovedFirstHz == hz || ChatModes.RetuneOnEntry(now, (long)dialFrequency, hz)))
+                {
+                    _dialMovedFirstHz = 0;
                     RetuneBand(b, (uint)hz, "ChatEnter", ChatSideband(now));
+                }
                 if (now == ChatModes.Js8) Js8OnEnter();
                 ShowChatWindow();
                 StartChatPoll();
@@ -199,7 +209,11 @@ namespace WSJTX_Controller
                 bool retune = _chatReturnPending && newMode == _chatReturnMode && bandIdx is int b
                     && b == _chatReturnBandIdx && _chatReturnDialHz > 0
                     && bandToFreq(b) is decimal homeKHz && (ulong)(homeKHz * 1000) != _chatReturnDialHz;
-                if (retune) RetuneBand((int)bandIdx, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband((int)bandIdx));
+                if (retune)
+                {
+                    _dialMovedFirstHz = 0;
+                    RetuneBand((int)bandIdx, (uint)_chatReturnDialHz, "ChatReturn", bandToSideband((int)bandIdx));
+                }
                 if (newMode != WsprMode) HoldFtDialForReturn(retune ? _chatReturnDialHz : 0);
                 _chatReturnPending = false;
             }

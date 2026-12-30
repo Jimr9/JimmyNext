@@ -169,6 +169,7 @@ namespace WSJTX_Controller
             {
                 lb.KeyDown += CallList_KeyDown;
                 lb.MouseUp += CallList_MouseUp;
+                MouseRows.DoubleClickDoes(lb, () => PutSelectedCall(lb));
             }
 
             _composeLabel = L("Type a message, Enter sends:");
@@ -766,10 +767,7 @@ namespace WSJTX_Controller
             var lb = (ListBox)sender;
             if (e.KeyCode == Keys.Enter && e.Modifiers == Keys.None)
             {
-                string call = Js8.CallOf(lb.SelectedItem);
-                if (call == null) return;
-                e.SuppressKeyPress = true;
-                PutCallInMessage(call);
+                if (PutSelectedCall(lb)) e.SuppressKeyPress = true;
                 return;
             }
             if (e.KeyCode == Keys.Apps || (e.KeyCode == Keys.F10 && e.Modifiers == Keys.Shift))
@@ -778,6 +776,15 @@ namespace WSJTX_Controller
                 var r = lb.SelectedIndex >= 0 ? lb.GetItemRectangle(lb.SelectedIndex) : new Rectangle(0, 0, 0, 0);
                 ShowCommands(lb, new Point(r.Left + 20, r.Bottom));
             }
+        }
+
+        // Enter or a double-click on a call; false when the line has no call.
+        private bool PutSelectedCall(ListBox lb)
+        {
+            string call = Js8.CallOf(lb.SelectedItem);
+            if (call == null) return false;
+            PutCallInMessage(call);
+            return true;
         }
 
         private void CallList_MouseUp(object sender, MouseEventArgs e)

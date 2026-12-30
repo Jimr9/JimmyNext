@@ -617,7 +617,7 @@ namespace WSJTX_Controller
         // ── remembered window places ────────────────────────────────────────────
         // Where the larger windows were and how big, per computer (never part of an exported
         // customization). The main window keeps its own, as it always has.
-        public static readonly string[] BoundsKeys = { "Options", "Logbook", "Spots", "SmartMode", "Contesting", "NotificationHistory" };
+        public static readonly string[] BoundsKeys = { "Options", "Logbook", "Spots", "SmartMode", "Contesting", "NotificationHistory", "Radio" };
         private static readonly Dictionary<string, string> _bounds = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private static int _boundsGeneration;
 

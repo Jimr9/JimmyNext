@@ -147,8 +147,14 @@ namespace WSJTX_Controller
                     return;
                 }
 
+                if (isCq && emsg.IsPota())
+                    _potaOnAir.HeardCqPota(deCall, FreqToBandStr(dialFrequency / 1e6), DateTime.UtcNow);
+
                 if (deCall == callInProg)
                 {
+                    // Heard while we call it: kept as the CQ we answered would be (its grid, and
+                    // that it is POTA), for the log (KC1QXL/WA9TT, 2026-12-30).
+                    if (isCq) AddAllCallDict(deCall, emsg);
                     if (isCq || sem.Is73 || sem.IsRr73 || sem.IsRrr)
                     {
                         toCallStatus = "ready";
