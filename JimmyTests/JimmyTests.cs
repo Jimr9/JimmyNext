@@ -2034,6 +2034,7 @@ static class JimmyTests
         PollWayTests();
         HotkeyConfigNewActionConflictTests();
         HotkeyHelpReferenceParityTests();
+        RadioWindowTests();
         TxLevelPerBandDurablePersistenceTests();
         TxLevelDbStepTests();
         RxTxFreqControlsFeatureTests();
@@ -27715,6 +27716,93 @@ static class JimmyTests
     // (one ordered definition). This guard fails if a newly added HotkeyAction is left out
     // of that list -- the exact regression that dropped Report Clock Sync Status and the
     // four advanced-layout navigation commands from the old hand-maintained BuildHelpText.
+    // The Radio window's rules (2026-12-29): what each line says, and what each key sends to Nexus.
+    static void RadioWindowTests()
+    {
+        Console.WriteLine("\n── Radio window (Ctrl+R) ──");
+        RadioItem Item(string id) => RadioControls.Items.Single(i => i.Id == id);
+        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+        var r = System.Text.Json.JsonSerializer.Deserialize<DirectRadioStatus>(
+            "{\"catOk\":true,\"dialMhz\":14.074,\"rigMode\":\"PKTUSB\",\"activeVfo\":\"A\",\"rfGain\":0.52,\"afGain\":0.05,\"nb\":false,\"attDb\":0,"
+            + "\"attStepsDb\":[12],\"filterWidthHz\":3000,\"ritHz\":0,\"atu\":true,\"vox\":false,\"smeterDb\":-12,\"txSwr\":1.5,\"swrScaleVerified\":false}", opts);
+        var caps = HamlibRigCaps.Parse("Can set RIT:\tN\nCan set XIT:\tN\nCan set VFO:\tY\nCan set Split VFO:\tY\n"
+            + "Get functions: NB VOX TUNER \nSet functions: NB VOX TUNER \nGet level: PREAMP(0..0/0) RF(0..1/0.01) AF(0..1/0.01) ATT(0..0/0) RFPOWER(0..1/0.01)\nSet level: RFPOWER(0..1/0.01)\n");
+        var v = new RadioView { R = r, Caps = caps };
+        CheckStr("a level reads as percent", RadioControls.RowText(Item("rfGain"), v), "RF gain, 52 percent");
+        CheckStr("a switch reads on or off", RadioControls.RowText(Item("nb"), v), "Noise blanker, off");
+        CheckStr("an ability Hamlib lacks is unavailable at once", RadioControls.RowText(Item("notch"), v), "Automatic notch, unavailable");
+        CheckStr("RIT Hamlib cannot set is unavailable", RadioControls.RowText(Item("ritHz"), v), "RIT, unavailable");
+        CheckStr("not reported yet", RadioControls.RowText(Item("preampDb"), v), "Preamp, no answer yet");
+        CheckStr("still not reported once Nexus had time", RadioControls.RowText(Item("preampDb"), new RadioView { R = r, Caps = caps, Settled = true }), "Preamp, unavailable");
+        CheckStr("no CAT", RadioControls.RowText(Item("nb"), new RadioView { R = new DirectRadioStatus() }), "Noise blanker, no radio control");
+        CheckStr("a text that is no model dump claims nothing", HamlibRigCaps.Parse("error") == null ? "null" : "caps", "null");
+        CheckStr("Right goes to the next whole step", RadioControls.Step(Item("rfGain"), v, 1, null, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.55}");
+        CheckStr("Right again counts from what was asked", RadioControls.Step(Item("rfGain"), v, 1, 0.55, out _)?.Command, "SET_RADIO {\"item\":\"rfGain\",\"number\":0.6}");
+        CheckStr("Left from 5 percent is 0, and says what that does", RadioControls.RowText(Item("afGain"), v, RadioControls.Step(Item("afGain"), v, -1, null, out _).Asked), "Volume, 0 percent, decoding may stop");
+        CheckStr("Space turns a switch on", RadioControls.Toggle(Item("nb"), v, null, out _)?.Command, "SET_RADIO {\"item\":\"nb\",\"on\":true}");
+        CheckStr("Attenuator steps are the radio's own", RadioControls.Step(Item("attDb"), v, 1, null, out _)?.Command, "SET_RADIO {\"item\":\"attDb\",\"number\":12}");
+        Check("Attenuator stops at its last step", RadioControls.Step(Item("attDb"), v, 1, "12", out string end) == null && end == null, true);
+        Check("Filter width is refused in a data mode", RadioControls.Step(Item("filterWidthHz"), v, 1, null, out string data) == null && data.Contains("data mode"), true);
+        CheckStr("The tuner is switched out, never in, from the list", RadioControls.Toggle(Item("tunerOut"), v, null, out _)?.Command, "SET_RADIO {\"item\":\"tunerOut\"}");
+        Check("Tuner in needs its own key", RadioControls.Toggle(Item("tunerOut"), v, "off", out string tuner) == null && tuner != null, true);
+        CheckStr("Transmit power that is never read can still be typed", RadioControls.Typed(Item("rfPower"), v, "25", out _)?.Command, "SET_RADIO {\"item\":\"rfPower\",\"number\":0.25}");
+        Check("Out of range is refused", RadioControls.Typed(Item("rfPower"), v, "250", out string far) == null && far.Contains("0 to 100"), true);
+        CheckStr("Split takes MHz", RadioControls.Typed(Item("split"), v, "14.205", out _)?.Command, "SET_RADIO {\"item\":\"split\",\"number\":14.205}");
+        CheckStr("Split off", RadioControls.Typed(Item("split"), v, "off", out _)?.Command, "SET_RADIO {\"item\":\"split\"}");
+        Check("A reading rounded by the radio still counts as taken", RadioControls.Took(Item("rfGain"), 0.55, 0.549), true);
+        Check("An old value does not", RadioControls.Took(Item("nb"), "on", "off"), false);
+        CheckStr("Status line, receiving", RadioControls.StatusText(v), "14.074 MHz, PKTUSB, VFO A, receiving, S7");
+        r.Transmitting = true;
+        Check("SWR warns when Nexus has no scale for it", RadioControls.StatusText(v).Contains("SWR 1.5, may not match"), true);
+        CheckStr("Ctrl+R by default", HotkeyConfig.FormatKeys(HotkeyConfig.Defaults[HotkeyAction.OpenRadioWindow]), "Ctrl+R");
+        Check("Works in the chat windows too", HotkeyConfig.WorksInProtocolWindows.Contains(HotkeyAction.OpenRadioWindow), true);
+        Check("Station keys do nothing in the Radio window", HotkeyConfig.WorksInRadioWindow.Contains(HotkeyAction.LookupStation), false);
+
+        // The window itself, never shown (so it cannot take the focus) and with no engine behind it.
+        const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+        var ctrl = new Controller { hotkeyConfig = new HotkeyConfig() };
+        _ = ctrl.Handle;
+        ctrl.callCqOptionsButton = new System.Windows.Forms.Button { Visible = false };
+        ctrl.minSnrNumUpDown = new System.Windows.Forms.NumericUpDown { Minimum = -30, Maximum = 20, Value = -30 };
+        var wc = new WsjtxClient(ctrl, 2237, false, false, WsjtxClient.TxModes.LISTEN);
+        r.Transmitting = false;
+        void Report() => typeof(WsjtxClient).GetMethod("NoteRadioStatus", any).Invoke(wc, new object[] { r });
+        Report();
+        using (var w = new RadioWindow(wc))
+        {
+            _ = w.Handle;
+            var list = (System.Windows.Forms.ListBox)typeof(RadioWindow).GetField("_list", any).GetValue(w);
+            var status = (System.Windows.Forms.TextBox)typeof(RadioWindow).GetField("_status", any).GetValue(w);
+            _ = list.Handle;
+            object Call(string m, params object[] args) => typeof(RadioWindow).GetMethod(m, any).Invoke(w, args);
+            int At(string id) => Array.FindIndex(RadioControls.Items, i => i.Id == id);
+            list.SelectedIndex = At("rfGain");
+            Call("Step", 1, false);
+            CheckStr("Right shows the new value on the same line", $"{list.SelectedIndex == At("rfGain")} {list.SelectedItem}", "True RF gain, 55 percent");
+            Call("Step", 1, true);
+            CheckStr("A held key does not race ahead", (string)list.SelectedItem, "RF gain, 55 percent");
+            list.SelectedIndex = At("notch");
+            Call("Toggle");
+            CheckStr("Space on what the radio lacks says so", status.Text, "Automatic notch, no answer yet");
+            list.SelectedIndex = At("smeter");
+            string before = (string)list.SelectedItem;
+            r.SmeterDb = 0; Report();
+            Call("RefreshView");
+            CheckStr("A moving reading does not rewrite the line in focus", (string)list.SelectedItem, before);
+            list.SelectedIndex = 0;
+            Call("RefreshView");
+            CheckStr("but is current once focus has moved on", (string)list.Items[At("smeter")], "S-meter, S9");
+            var atu = typeof(WsjtxClient).GetField("_atuRequestInFlight", any);
+            atu.SetValue(wc, true);
+            bool closed = false; w.FormClosed += (s, e) => closed = true;
+            Call("CloseOrStop");
+            Check("Escape and Close end a tune-up first", !closed && (bool)typeof(WsjtxClient).GetField("_atuCancelRequested", any).GetValue(wc), true);
+            atu.SetValue(wc, false);
+            Call("CloseOrStop");
+            Check("and close the window when none is running", closed || w.IsDisposed, true);
+        }
+    }
+
     static void HotkeyHelpReferenceParityTests()
     {
         Console.WriteLine("\n── Alt+K Help: HotkeyHelpReference covers every registered HotkeyAction ──");

@@ -266,6 +266,7 @@ static class LookShots
         yield return ("ChatRtty", () => new ChatWindow(InMode("RTTY")));
         yield return ("ChatJtty", () => new ChatWindow(InMode("JTTY")));
         yield return ("Wspr", () => new WsprWindow(InMode("WSPR")));
+        yield return ("Radio", () => new RadioWindow(InMode("FT8")));
         yield return ("Js8Inbox", () => new Js8InboxDlg(InMode("JS8")));
         yield return ("ChatMacroEdit", () => new ChatMacroEditDlg(ChatModes.Rtty, 0, ChatMacros.Load(ChatModes.Rtty, 0, k => null), ""));
         yield return ("Js8WordList", () => new Js8WordListDlg("Watch words", "Words to watch for, one per line:", "QRP|POTA"));

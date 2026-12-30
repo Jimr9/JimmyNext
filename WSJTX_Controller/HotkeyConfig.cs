@@ -32,6 +32,8 @@ namespace WSJTX_Controller
         ToggleHound,
         // 2026-12-22: a menu of every protocol (FT8, FT4, FT2, WSPR); Alt+M still cycles the FT modes.
         ProtocolMenu,
+        // 2026-12-29: the Radio window -- the radio's status and settings.
+        OpenRadioWindow,
         // Frequency Control
         AnnounceFreq,
         TxFreqUp,
@@ -140,7 +142,7 @@ namespace WSJTX_Controller
     }
 
     // The window a hotkey works in. Keys of different windows may share a key.
-    public enum HotkeyWindow { Main, Chat, Wspr }
+    public enum HotkeyWindow { Main, Chat, Wspr, Radio }
 
     public class HotkeyConfig
     {
@@ -186,6 +188,7 @@ namespace WSJTX_Controller
             // down/up: F12 = up / transmit side, F11 = down / receive side; Shift nudges Tx,
             // Ctrl+Shift nudges Rx, Ctrl snaps one marker to the other. Alt+V / Alt+W were the
             // last two free Alt-letters. None of these collide with a Windows or JAWS/NVDA key.
+            [HotkeyAction.OpenRadioWindow] = Keys.Control | Keys.R,
             [HotkeyAction.AnnounceFreq]    = Keys.Alt | Keys.V,
             [HotkeyAction.TxFreqUp]        = Keys.Shift | Keys.F12,
             [HotkeyAction.TxFreqDown]      = Keys.Shift | Keys.F11,
@@ -315,6 +318,7 @@ namespace WSJTX_Controller
             [HotkeyAction.ToggleMode]      = "Toggle Mode (FT8 / FT4 / FT2)",
             [HotkeyAction.ToggleHound]     = "Toggle Hound (FT8 DXpedition)",
             [HotkeyAction.ProtocolMenu]    = "Protocol Menu (FT, WSPR and chat modes)",
+            [HotkeyAction.OpenRadioWindow] = "Open Radio",
             [HotkeyAction.AnnounceFreq]    = "Announce Rx / Tx Frequencies",
             [HotkeyAction.TxFreqUp]        = "Transmit Frequency Up",
             [HotkeyAction.TxFreqDown]      = "Transmit Frequency Down",
@@ -493,11 +497,20 @@ namespace WSJTX_Controller
             HotkeyAction.BandUp, HotkeyAction.BandDown, HotkeyAction.HaltTx, HotkeyAction.TuneMode,
             HotkeyAction.AntennaTuner, HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown,
             HotkeyAction.NotificationHistory, HotkeyAction.NavStatus, HotkeyAction.Prompts, HotkeyAction.ClockStatus,
-            HotkeyAction.LookupStation, HotkeyAction.AddManualQso,
+            HotkeyAction.LookupStation, HotkeyAction.AddManualQso, HotkeyAction.OpenRadioWindow,
+        };
+
+        // Main-window keys that also work in the Radio window (Controller.HandleRadioWindowKey).
+        // The rest do nothing there: they are about stations, not the radio.
+        public static readonly HashSet<HotkeyAction> WorksInRadioWindow = new HashSet<HotkeyAction>
+        {
+            HotkeyAction.Help, HotkeyAction.Options, HotkeyAction.HaltTx, HotkeyAction.TuneMode, HotkeyAction.AntennaTuner,
+            HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown, HotkeyAction.BandUp, HotkeyAction.BandDown,
+            HotkeyAction.NavStatus,
         };
 
         public static bool WorksIn(HotkeyAction a, HotkeyWindow w) =>
-            WindowOf.TryGetValue(a, out var aw) ? aw == w : (w == HotkeyWindow.Main || WorksInProtocolWindows.Contains(a));
+            WindowOf.TryGetValue(a, out var aw) ? aw == w : (w == HotkeyWindow.Main || (w == HotkeyWindow.Radio ? WorksInRadioWindow : WorksInProtocolWindows).Contains(a));
 
         // Two actions may not share a key when both work in one window.
         public static bool CanClash(HotkeyAction a, HotkeyAction b)
@@ -545,6 +558,7 @@ namespace WSJTX_Controller
             HotkeyAction.ToggleHound,
             // 2026-12-22: the same.
             HotkeyAction.ProtocolMenu,
+            HotkeyAction.OpenRadioWindow,
             // Ships with no default key (operator request, 2026-09-12) -- unassigned is expected,
             // not an error.
             HotkeyAction.SmartStartStatus,
@@ -638,6 +652,8 @@ namespace WSJTX_Controller
             HotkeyAction.TransmitOn,
             // 2026-12-22 -- same protection for Alt+Shift+M.
             HotkeyAction.ProtocolMenu,
+            // 2026-12-29 -- same protection for Ctrl+R.
+            HotkeyAction.OpenRadioWindow,
             // 2026-12-24 -- the chat and WSPR window keys.
             HotkeyAction.ChatFocusBand,
             HotkeyAction.ChatFocusGoTo,

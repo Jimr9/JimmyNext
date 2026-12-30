@@ -584,6 +584,7 @@ namespace WSJTX_Controller
         {
             if (_chatWindow != null && !_chatWindow.IsDisposed) _chatWindow.ApplyKeyNames();
             if (_wsprWindow != null && !_wsprWindow.IsDisposed) _wsprWindow.ApplyKeyNames();
+            ctrl?.RefreshRadioWindowKeyNames();
         }
 
         // The chat and WSPR status boxes, updated as a link problem starts or clears.

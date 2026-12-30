@@ -3654,6 +3654,7 @@ namespace WSJTX_Controller
                     ShowHelp(protocolWindow is WsprWindow ? BuildProtocolHelpText(HotkeyWindow.Wspr)
                         : BuildProtocolHelpText(HotkeyWindow.Chat, wsjtxClient.CurrentChatMode?.Label));
                 else if (Is(HotkeyAction.Options)) optionsButton_Click(null, null);
+                else if (Is(HotkeyAction.OpenRadioWindow)) OpenRadioWindow();
                 else if (Is(HotkeyAction.ProtocolMenu)) ProtocolMenu.Show(protocolWindow, wsjtxClient);
                 else if (Is(HotkeyAction.ToggleMode)) wsjtxClient.ToggleOperatingMode();
                 else if (Is(HotkeyAction.BandUp)) wsjtxClient.BandUp();
@@ -3682,9 +3683,100 @@ namespace WSJTX_Controller
             return handled;
         }
 
+        // Halt Transmit (Alt+H), from the main window or the Radio window.
+        private void HaltFromKey()
+        {
+            if (!wsjtxClient.ConnectedToWsjtx()) return;
+            // Captured BEFORE the halt sequence (which clears these) and gated the same
+            // way Escape is -- Alt+H used to announce "Tx halted" unconditionally, even
+            // in idle Listen mode with nothing to halt. Actions stay unconditional.
+            bool hadSomethingToHalt = wsjtxClient.HasActiveTxOrCycle;
+            bool smartStartWasActive = wsjtxClient.SmartStartActive;
+            string smartStartTarget = wsjtxClient.SmartStartTarget;
+            wsjtxClient.AbortContact();
+            wsjtxClient.ResetTxToCq();
+            listenModeButton_Click(null, null);
+            if (hadSomethingToHalt) ShowMsg(Wording.Get("Msg.TxHalted"), true);
+            else if (smartStartWasActive)
+                ShowMsg(string.IsNullOrEmpty(smartStartTarget) ? Wording.Get("Msg.SmartModeStopped") : Wording.Fill("Msg.SmartModeStoppedFor", ("Call", WsjtxClient.DisplayCallsign(smartStartTarget, spaceCallsignsAndGrids))), true);
+        }
+
+        // The Radio window (Ctrl+R, 2026-12-29).
+        private RadioWindow _radioWindow;
+        internal void RefreshRadioWindowKeyNames() => _radioWindow?.ApplyKeyNames();
+
+        internal void OpenRadioWindow()
+        {
+            if (wsjtxClient == null) return;
+            if (_radioWindow == null || _radioWindow.IsDisposed)
+            {
+                _radioWindow = new RadioWindow(wsjtxClient);
+                _radioWindow.FormClosed += (s, e) => _radioWindow = null;
+                _radioWindow.Show();
+            }
+            else
+            {
+                if (_radioWindow.WindowState == FormWindowState.Minimized) _radioWindow.WindowState = FormWindowState.Normal;
+                _radioWindow.Activate();
+            }
+        }
+
+        // The main-window keys that are about the radio (HotkeyConfig.WorksInRadioWindow). Every
+        // other hotkey is taken here and does nothing.
+        internal bool HandleRadioWindowKey(ref Message msg, Keys keyData, bool repeat)
+        {
+            if (!formLoaded || keyData == Keys.None || wsjtxClient == null) return false;
+            HotkeyAction? pressed = null;
+            foreach (HotkeyAction a in Enum.GetValues(typeof(HotkeyAction)))
+                if (hotkeyConfig[a] == keyData && !HotkeyConfig.WindowOf.ContainsKey(a)) { pressed = a; break; }
+            if (pressed == null) return false;
+            if (!HotkeyConfig.WorksInRadioWindow.Contains(pressed.Value)) return true;
+            if (pressed == HotkeyAction.AudioUp || pressed == HotkeyAction.AudioDown)
+            {
+                string prev = _activeHotkeyOrigin;
+                _activeHotkeyOrigin = HotkeyConfig.FormatKeys(keyData);
+                try { AudioLevelKey(ref msg, pressed == HotkeyAction.AudioUp); }
+                finally { _activeHotkeyOrigin = prev; }
+            }
+            else if (!repeat) RunFromRadioWindow(pressed.Value);
+            return true;
+        }
+
+        internal void RunFromRadioWindow(HotkeyAction action)
+        {
+            if (wsjtxClient == null) return;
+            string prev = _activeHotkeyOrigin;
+            _activeHotkeyOrigin = hotkeyConfig[action] == Keys.None ? "Radio" : HotkeyConfig.FormatKeys(hotkeyConfig[action]);
+            try
+            {
+                switch (action)
+                {
+                    case HotkeyAction.Help: ShowHelp(BuildProtocolHelpText(HotkeyWindow.Radio)); break;
+                    case HotkeyAction.Options: optionsButton_Click(null, null); break;
+                    // The main window's halt, or the chat and WSPR windows' own while one of those runs.
+                    case HotkeyAction.HaltTx:
+                        if (wsjtxClient.InChat || wsjtxClient.InWspr) wsjtxClient.ProtocolHalt(); else HaltFromKey();
+                        break;
+                    case HotkeyAction.TuneMode: wsjtxClient.ToggleTuningProcess(); break;
+                    case HotkeyAction.AntennaTuner: wsjtxClient.ToggleAntennaTuner(); break;
+                    case HotkeyAction.PowerSwr: wsjtxClient.ReportPowerSwr(); break;
+                    case HotkeyAction.BandUp: _radioWindow?.BandKeyPressed(); wsjtxClient.BandUp(); break;
+                    case HotkeyAction.BandDown: _radioWindow?.BandKeyPressed(); wsjtxClient.BandDown(); break;
+                }
+            }
+            finally { _activeHotkeyOrigin = prev; }
+        }
+
         private bool ProcessCmdKeyCore(ref Message msg, Keys keyData)
         {
             if (!formLoaded) return false;
+
+            // The radio can be looked at, and its problem read, whether or not it is answering.
+            if (keyData == hotkeyConfig[HotkeyAction.OpenRadioWindow] && hotkeyConfig[HotkeyAction.OpenRadioWindow] != Keys.None)
+            {
+                OpenRadioWindow();
+                return true;
+            }
 
             if (keyData == hotkeyConfig[HotkeyAction.Help])
             {
@@ -3846,21 +3938,7 @@ namespace WSJTX_Controller
             if (keyData == hotkeyConfig[HotkeyAction.HaltTx])
             {
                 var focused = this.ActiveControl;
-                if (wsjtxClient.ConnectedToWsjtx())
-                {
-                    // Captured BEFORE the halt sequence (which clears these) and gated the same
-                    // way Escape is -- Alt+H used to announce "Tx halted" unconditionally, even
-                    // in idle Listen mode with nothing to halt. Actions stay unconditional.
-                    bool hadSomethingToHalt = wsjtxClient.HasActiveTxOrCycle;
-                    bool smartStartWasActive = wsjtxClient.SmartStartActive;
-                    string smartStartTarget = wsjtxClient.SmartStartTarget;
-                    wsjtxClient.AbortContact();
-                    wsjtxClient.ResetTxToCq();
-                    listenModeButton_Click(null, null);
-                    if (hadSomethingToHalt) ShowMsg(Wording.Get("Msg.TxHalted"), true);
-                    else if (smartStartWasActive)
-                        ShowMsg(string.IsNullOrEmpty(smartStartTarget) ? Wording.Get("Msg.SmartModeStopped") : Wording.Fill("Msg.SmartModeStoppedFor", ("Call", WsjtxClient.DisplayCallsign(smartStartTarget, spaceCallsignsAndGrids))), true);
-                }
+                HaltFromKey();
                 BeginInvoke((Action)(() => RestoreFocus(focused)));
                 return true;
             }
@@ -5196,6 +5274,8 @@ namespace WSJTX_Controller
         {
             // A message whose wording is set silent (Wording "") is neither said nor shown.
             if (string.IsNullOrWhiteSpace(text)) return;
+            // The answer to a key pressed in the Radio window is said there, while it is in front.
+            if (_activeHotkeyOrigin != null && _radioWindow != null && Form.ActiveForm == _radioWindow) _radioWindow.Say(text);
             // No raw Windows system beep here, ever -- confirmed with the user, 2026-08-11:
             // only Jimmy's own configured notification sounds (Options > Sounds) should ever
             // be audible; hotkeys, Escape, and invalid-key rejection must stay silent. `sound`
@@ -6596,11 +6676,15 @@ namespace WSJTX_Controller
                 return k == Keys.None ? "Not assigned" : HotkeyConfig.FormatKeysForHelp(k);
             }
             ChatMode chat = ChatModes.ByLabel(mode);   // null: not a chat mode, every key is listed
-            string title = window == HotkeyWindow.Wspr ? HotkeyHelpReference.WsprTitle : HotkeyHelpReference.ChatTitle;
+            string title = window == HotkeyWindow.Wspr ? HotkeyHelpReference.WsprTitle : window == HotkeyWindow.Radio ? "Radio window" : HotkeyHelpReference.ChatTitle;
             var sb = new System.Text.StringBuilder();
             sb.Append(HelpVersionLine());
             sb.Append($"{nl}{(string.IsNullOrEmpty(mode) ? title : mode + " window")} keys.");
             sb.Append($"{nl}Each command shows your current key. You can change them under Options, Hotkeys.");
+            if (window == HotkeyWindow.Radio)
+                sb.Append($"{nl}{nl}This window:{nl}Up and Down: Move through the radio's settings.{nl}Left and Right: Change the setting."
+                    + $"{nl}Space: Turn the setting on or off, or change the VFO.{nl}Enter: Type a value."
+                    + $"{nl}Escape: Stop a tune or the antenna tuner; otherwise close the window.");
             foreach (var section in HotkeyHelpReference.Sections)
             {
                 if (section.Title != title) continue;

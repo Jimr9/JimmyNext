@@ -328,6 +328,7 @@ mod log_tools;
 mod lotw_batch;
 mod lotw_users;
 mod osn_host;
+mod radio_controls;
 mod chat_host;
 mod station_antenna;
 mod wsjtx_out;
@@ -1820,6 +1821,11 @@ fn handle_control_connection(
         } else if let Some(v) = line.strip_prefix("SET_PSKREPORTER ") {
             engine.lock().unwrap_or_else(|e| e.into_inner()).set_pskreporter(v.trim() == "1");
             let _ = writeln!(stream, "OK");
+        } else if let Some(json) = line.strip_prefix("SET_RADIO ") {
+            let _ = match radio_controls::set_radio(json, &engine) {
+                Ok(()) => writeln!(stream, "OK"),
+                Err(e) => writeln!(stream, "ERR {e}"),
+            };
         } else if let Some(v) = line.strip_prefix("SET_MIC_GAIN ") {
             match v.trim().parse::<f32>() {
                 Ok(frac) => {

@@ -6855,6 +6855,7 @@ namespace WSJTX_Controller
             HotkeyAction.ToggleMode,
             HotkeyAction.ToggleHound,
             HotkeyAction.ProtocolMenu,
+            HotkeyAction.OpenRadioWindow,
             HotkeyAction.AnnounceFreq,
             HotkeyAction.TxFreqUp,
             HotkeyAction.TxFreqDown,

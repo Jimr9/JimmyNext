@@ -1730,6 +1730,7 @@ namespace WSJTX_Controller
             _finishingCallSetThisPoll = false;
             var radio = snap.Radio;
             if (radio == null) return;
+            NoteRadioStatus(radio);   // the Radio window (Ctrl+R)
 
             // Mirror the engine's live TX drive level so F11/F12 and the Options spinner always
             // step from / show what the engine actually has. Held while a SET_TX_LEVEL round-trip
@@ -5324,6 +5325,65 @@ namespace WSJTX_Controller
         // "ptt", "pttUnconfirmed", ...). Absent while there is none. Said by WsjtxClient.AudioWatch.
         public string AudioError { get; set; }
         public string AudioErrorKind { get; set; }
+        // The radio's own settings (RadioStatus, the same names), for the Radio window
+        // (2026-12-29). Null: the radio does not report it. RIT, XIT, VFO and split are what Nexus
+        // last commanded, except where the radio answers for its VFO.
+        public double? AfGain { get; set; }
+        public double? RfGain { get; set; }
+        public double? Squelch { get; set; }
+        public double? NrLevel { get; set; }
+        public double? CompLevel { get; set; }
+        public double? MonitorGain { get; set; }
+        public double? NotchFreqHz { get; set; }
+        public bool? Nb { get; set; }
+        public bool? Nr { get; set; }
+        public bool? Notch { get; set; }          // the automatic notch
+        public bool? ManualNotch { get; set; }
+        public bool? Comp { get; set; }
+        public bool? Vox { get; set; }
+        public bool? Monitor { get; set; }
+        public int? AttDb { get; set; }
+        public int? PreampDb { get; set; }
+        public List<int> AttStepsDb { get; set; }
+        public List<int> PreampStepsDb { get; set; }
+        public string Agc { get; set; }
+        public bool? Atu { get; set; }
+        public double? FilterWidthHz { get; set; }
+        public double? IfShiftHz { get; set; }
+        public DirectIfShiftRange IfShiftRange { get; set; }
+        public DirectContour Contour { get; set; }
+        public double RitHz { get; set; }
+        public double XitHz { get; set; }
+        public bool XitUnsupported { get; set; }
+        public string ActiveVfo { get; set; }
+        public double? SplitTxMhz { get; set; }
+        public string TxBw { get; set; }
+        public List<string> TxBwSteps { get; set; }
+        // False: Nexus has no scale for this radio's SWR meter, so TxSwr may not match it.
+        public bool SwrScaleVerified { get; set; }
+    }
+
+    internal class DirectIfShiftRange
+    {
+        public double MinHz { get; set; }
+        public double MaxHz { get; set; }
+        public double StepHz { get; set; }
+    }
+
+    internal class DirectContour
+    {
+        public bool? On { get; set; }
+        public double? FreqHz { get; set; }
+        public double? LevelDb { get; set; }
+        public DirectRadioRange FreqRange { get; set; }
+        public DirectRadioRange LevelRange { get; set; }
+    }
+
+    internal class DirectRadioRange
+    {
+        public double Min { get; set; }
+        public double Max { get; set; }
+        public double Step { get; set; }
     }
 
     // When (Unix seconds) and what the radio link answered, in its own words.

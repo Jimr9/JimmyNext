@@ -125,6 +125,25 @@ namespace WSJTX_Controller
             return result;
         }
 
+        // What Hamlib says this model can do (rigctl -u), for HamlibRigCaps. No port is given and
+        // none is opened. "" when it cannot be had.
+        internal static string DumpModelCaps(int model)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(LocateBundledExe() ?? "");
+                string exe = string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, "rigctl.exe");
+                if (exe == null || !File.Exists(exe)) return "";
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe, Arguments = $"-m {model} -u", UseShellExecute = false,
+                    RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+                };
+                using (var proc = Process.Start(psi)) return ReadStdoutBounded(proc, 10_000);
+            }
+            catch { return ""; }
+        }
+
         // Reads a short-lived child process's stdout with a real upper bound. ReadToEndAsync()
         // still has no timeout of its own, so it is raced against timeoutMs; on overrun the
         // process is killed (which lets the read complete) and whatever was captured so far --
