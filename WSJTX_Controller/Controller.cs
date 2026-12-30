@@ -6690,7 +6690,7 @@ namespace WSJTX_Controller
                 if (section.Title != title) continue;
                 sb.Append($"{nl}{nl}This window:");
                 foreach (var item in section.Items)
-                    if (HotkeyHelpReference.ChatKeyWorksIn(item.Action, chat))
+                    if (HotkeyHelpReference.ChatKeyWorksIn(item.Action, chat, k => SettingsIni?.Read(k)))
                         sb.Append($"{nl}{K(item.Action)}: {item.Description}");
                 if (chat == null || chat == ChatModes.Js8)
                     foreach (var line in section.Js8Lines) sb.Append($"{nl}{line}");

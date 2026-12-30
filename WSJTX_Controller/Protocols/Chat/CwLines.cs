@@ -9,6 +9,8 @@ namespace WSJTX_Controller
     // Two lists the operator edits in Options > Chat Modes, one ending per line: endings that need a
     // pause after them, and ones that start a new line at once. A long silence starts one too.
     // Letters and digits match a whole word; a sign (? + = () matches a word that ends with it.
+    // A long line goes on to the next one at a space, and at a CQ or DE once it has some length
+    // (2026-12-29: contacts still ran on as one line). Those are Wrap, not an end: the message goes on.
     // No text is ever taken out.
     internal sealed class CwLines
     {
@@ -19,7 +21,11 @@ namespace WSJTX_Controller
 
         private List<string> _afterPause = Split(DefaultPause), _now = Split(DefaultNow);
         private int _silence = DefaultSilence;
+        internal const char Wrap = '\v';
+        private const int LongLine = 60, SomeText = 30;
         private bool _lineStart = true, _afterSpace;
+        private int _length;
+        private string _part = "";   // the start of a word that may be CQ or DE, until it is whole
         private string _word = "", _lastWord = "", _held = "";
         private DateTime _lastUtc = DateTime.MinValue;
 
@@ -48,19 +54,31 @@ namespace WSJTX_Controller
         {
             _lineStart = true;
             _afterSpace = false;
+            _length = 0;
             _word = _lastWord = "";
         }
 
         internal void Clear()
         {
             LineStarted();
-            _held = "";
+            _held = _part = "";
             _lastUtc = DateTime.MinValue;
+        }
+
+        // Text held back for its next letters, when no more is coming.
+        internal string Rest()
+        {
+            string rest = _held + _part;
+            _held = _part = "";
+            return rest;
         }
 
         // The decoder delivers text about every second or two, so a pause is longer than that,
         // and longer again for slow sending.
         private static double PauseSeconds(int wpm) => 2.0 + 10.0 / Math.Max(5, Math.Min(40, wpm > 0 ? wpm : 20));
+
+        // The other station answering after an ending: shorter, since its word is known to be whole.
+        private static double AnswerSeconds(int wpm) => 1.0 + 6.0 / Math.Max(5, Math.Min(40, wpm > 0 ? wpm : 20));
 
         private static bool IsSign(string entry) => !entry.Any(char.IsLetterOrDigit);
         private static bool Matches(List<string> list, string word) =>
@@ -70,6 +88,15 @@ namespace WSJTX_Controller
         internal string Add(string text, DateTime nowUtc, int wpm)
         {
             if (string.IsNullOrEmpty(text)) return "";
+            if (_part.Length > 0) { text = _part + text; _part = ""; }
+            if (!_lineStart && !string.IsNullOrWhiteSpace(text) && (_afterSpace || char.IsWhiteSpace(text[0]))
+                && (nowUtc - _lastUtc).TotalSeconds >= AnswerSeconds(wpm) && Matches(_afterPause, _word.Length > 0 ? _word : _lastWord))
+            {
+                _lastUtc = nowUtc;
+                text = _held + text;
+                _held = "";
+                return EndLine() + Lines(text);
+            }
             if (_held.Length > 0) { text = _held + text; _held = ""; }
             else if (string.IsNullOrWhiteSpace(text) || _lineStart || (nowUtc - _lastUtc).TotalSeconds < PauseSeconds(wpm))
             {
@@ -96,6 +123,12 @@ namespace WSJTX_Controller
                 held = Lines(_held);
                 _held = "";
             }
+            if (_part.Length > 0 && quiet >= PauseSeconds(wpm))
+            {
+                string part = _part;
+                _part = "";
+                held += Lines(part, whole: true);
+            }
             if (_lineStart) return held;
             string last = _word.Length > 0 ? _word : _lastWord;
             if ((quiet >= PauseSeconds(wpm) && Matches(_afterPause, last)) || (_silence > 0 && quiet >= _silence)) return held + EndLine();
@@ -108,22 +141,45 @@ namespace WSJTX_Controller
             return "\n";
         }
 
-        private string Lines(string text)
+        private string WrapLine()
+        {
+            LineStarted();
+            return Wrap.ToString();
+        }
+
+        // whole: nothing more is coming for the last word.
+        private string Lines(string text, bool whole = false)
         {
             var sb = new StringBuilder();
-            foreach (char c in text)
+            for (int i = 0; i < text.Length; i++)
             {
+                char c = text[i];
+                if (_afterSpace && _length >= SomeText && (c == 'C' || c == 'c' || c == 'D' || c == 'd'))
+                {
+                    int end = i;
+                    while (end < text.Length && !char.IsWhiteSpace(text[end])) end++;
+                    string word = text.Substring(i, end - i).ToUpperInvariant();
+                    if (end == text.Length && !whole && (word == "C" || word == "CQ" || word == "D" || word == "DE"))
+                    {
+                        _part = text.Substring(i);
+                        return sb.ToString();
+                    }
+                    if ((word == "CQ" || word == "DE") && _lastWord != "CQ") sb.Append(WrapLine());
+                }
                 if (char.IsWhiteSpace(c))
                 {
                     if (_lineStart) continue;
                     if (c == '\n' || Matches(_now, _word)) { sb.Append(EndLine()); continue; }
                     if (_word.Length > 0) _lastWord = _word;
                     _word = "";
+                    if (_length >= LongLine) { sb.Append(WrapLine()); continue; }
                     _afterSpace = true;
+                    _length++;
                     sb.Append(c);
                     continue;
                 }
                 sb.Append(c);
+                _length++;
                 _word += char.ToUpperInvariant(c);
                 _lineStart = _afterSpace = false;
                 // A sign ends the line where it is; a word waits for the space, so BTU is not BT.

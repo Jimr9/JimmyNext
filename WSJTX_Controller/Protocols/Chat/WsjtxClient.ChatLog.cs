@@ -46,8 +46,7 @@ namespace WSJTX_Controller
             long snr = Num("snr");
             if (snr != long.MinValue) s.Snr = (int)snr;
             if (h.TryGetProperty("grid", out var g) && g.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(g.GetString())) s.Grid = g.GetString().Trim().ToUpperInvariant();
-            long hz = Num("offsetHz");
-            if (hz == long.MinValue) hz = Num("freqHz");
+            long hz = Num("offsetHz");   // JS8; JTTY's freqHz is the whole radio frequency, not a tone
             if (hz > 0) s.AudioHz = hz;
         }
 
@@ -85,12 +84,17 @@ namespace WSJTX_Controller
             };
         }
 
-        // The frequency logged: the dial plus the station's audio frequency, or the window's tone.
-        internal long ChatContactFreqHz(string call, int toneHz)
+        // How far from the dial a contact logs in the mode, from the engine.
+        private (ChatMode Mode, int Hz) _chatLogOffset;
+
+        // The frequency logged, as Nexus logs it; a JS8 station at its own offset.
+        internal long ChatContactFreqHz(string call)
         {
-            long audio = ChatStation(call)?.AudioHz ?? (toneHz > 0 ? toneHz : 0);
-            return (long)dialFrequency + audio;
+            var m = CurrentChatMode;
+            return ContactFreqHz((long)dialFrequency, m == ChatModes.Js8 ? ChatStation(call)?.AudioHz : null, _chatLogOffset.Mode == m ? _chatLogOffset.Hz : 0);
         }
+
+        internal static long ContactFreqHz(long dialHz, long? stationHz, int logOffsetHz) => dialHz + (stationHz ?? logOffsetHz);
 
         // The contact, logged as an FT contact is: the Nexus logbook, then the uploads. Null when
         // it is saved or queued; otherwise why not, for the dialog to show.

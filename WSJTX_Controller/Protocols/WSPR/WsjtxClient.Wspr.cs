@@ -88,6 +88,7 @@ namespace WSJTX_Controller
         // Called by SetOperatingMode once the engine has confirmed a mode change.
         private void OnOperatingModeApplied(string previousMode, string newMode)
         {
+            WatchRadioMode();
             OnChatModeApplied(previousMode, newMode);   // the chat window in or out (Protocols\Chat)
             if (newMode == WsprMode && previousMode != WsprMode)
             {

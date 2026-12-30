@@ -1826,6 +1826,11 @@ fn handle_control_connection(
                 Ok(()) => writeln!(stream, "OK"),
                 Err(e) => writeln!(stream, "ERR {e}"),
             };
+        } else if line == "RESEND_MODE" {
+            let _ = match radio_controls::resend_mode(&engine) {
+                Ok(()) => writeln!(stream, "OK"),
+                Err(e) => writeln!(stream, "ERR {e}"),
+            };
         } else if let Some(v) = line.strip_prefix("SET_MIC_GAIN ") {
             match v.trim().parse::<f32>() {
                 Ok(frac) => {
@@ -2042,8 +2047,13 @@ fn handle_control_connection(
         } else if let Some(v) = line.strip_prefix("SET_TX_OFFSET ") {
             match parse_offset_arg("SET_TX_OFFSET", v) {
                 Ok(hz) => {
-                    engine.lock().unwrap_or_else(|e| e.into_inner()).set_tx_offset(hz);
-                    let _ = writeln!(stream, "OK");
+                    // The tone it is really on: WSPR keeps 1400-1600 Hz, JS8 holds it while sending.
+                    let on = {
+                        let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+                        eng.set_tx_offset(hz);
+                        eng.tx_offset_hz().round() as i64
+                    };
+                    let _ = writeln!(stream, "OK {on}");
                 }
                 Err(e) => {
                     let _ = writeln!(stream, "{e}");
@@ -2063,8 +2073,12 @@ fn handle_control_connection(
             // where it was for one more cycle.
             match parse_offset_arg("SET_RX_OFFSET", v) {
                 Ok(hz) => {
-                    engine.lock().unwrap_or_else(|e| e.into_inner()).set_rx_offset(hz);
-                    let _ = writeln!(stream, "OK");
+                    let on = {
+                        let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+                        eng.set_rx_offset(hz);
+                        eng.rx_offset_hz().round() as i64
+                    };
+                    let _ = writeln!(stream, "OK {on}");
                 }
                 Err(e) => {
                     let _ = writeln!(stream, "{e}");
@@ -3051,7 +3065,7 @@ fn snapshot_line(
     // ability to report state down with it.
     // split_provenance is read under the SAME lock as the snapshot, so its flags line up
     // with this snapshot's recent_decodes rows (built 1:1, in order, from last_decodes).
-    let (mut snap, special_op, mut split_provenance, counted, earlier_flags, last_rows, all_txt, band, mode) = {
+    let (mut snap, special_op, mut split_provenance, counted, earlier_flags, last_rows, all_txt, band, mode, rig_mode_wanted) = {
         let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
         // Nexus-owned logbook only (logbook_host.rs): Nexus's own resend of a change the
         // disk refused for a reason that can pass -- where the Nexus desktop makes the same
@@ -3071,6 +3085,8 @@ fn snapshot_line(
             eng.take_all_txt_pending(),
             eng.settings().band.clone(),
             eng.tier().label().to_string(),
+            // The mode Nexus's radio loop commands now, for Jimmy's check of the radio's own (2026-12-29).
+            eng.rig_mode_effective(),
         )
     };
     flush_all_txt(&all_txt);
@@ -3154,6 +3170,7 @@ fn snapshot_line(
     match serde_json::to_value(&snap) {
         Ok(serde_json::Value::Object(mut obj)) => {
             obj.insert("sessionToken".to_string(), serde_json::Value::String(session_token.to_string()));
+            obj.insert("rigModeWanted".to_string(), serde_json::Value::String(rig_mode_wanted));
             obj.insert("pid".to_string(), serde_json::Value::Number(std::process::id().into()));
             obj.insert(
                 "decodeSemantics".to_string(),

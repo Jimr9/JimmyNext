@@ -155,7 +155,7 @@ namespace WSJTX_Controller
             {
                 new Item(HotkeyAction.ChatFocusBand,     "Go to the Band list."),
                 new Item(HotkeyAction.ChatFocusGoTo,     "Go to the Frequency box: where the radio is. Type a frequency in MHz and press Enter; Up and Down step it."),
-                new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box. Type a tone and press Enter."),
+                new Item(HotkeyAction.ChatFocusTone,     "Go to the Audio tone box, or CW pitch. Type a tone and press Enter."),
                 new Item(HotkeyAction.ChatFocusReading,  "Go to Reading: how received text is spoken."),
                 new Item(HotkeyAction.ChatFocusSpeak,    "Go to Speak what: everything, only text with my call, or nothing."),
                 new Item(HotkeyAction.ChatList1, "Go to the first list: Received text, or in JS8 the Watch list."),
@@ -176,6 +176,7 @@ namespace WSJTX_Controller
                 new Item(HotkeyAction.ChatReplyNo, "Drop the JS8 automatic reply that is waiting."),
                 new Item(HotkeyAction.ChatEndConversation, "End the JS8 conversation with the station you are on. Nothing is sent."),
                 new Item(HotkeyAction.ChatFocusMacroSet, "Go to the Macro set box: Everyday or Contest, in RTTY, PSK and JTTY."),
+                new Item(HotkeyAction.ChatFocusCwDecoder, "Go to the Decoder box, in CW: the AI decoder or the regular one."),
                 new Item(HotkeyAction.ChatMacro1, "Put macro 1 in the message box, filled in for the station you are on."),
                 new Item(HotkeyAction.ChatMacro2, "Put macro 2 in the message box, filled in for the station you are on."),
                 new Item(HotkeyAction.ChatMacro3, "Put macro 3 in the message box, filled in for the station you are on."),
@@ -217,15 +218,16 @@ namespace WSJTX_Controller
 
         // Whether a chat window key does something in this mode, so Alt+K lists only those: the
         // boxes and buttons ChatWindow.LayoutFor shows. No mode given: every key.
-        internal static bool ChatKeyWorksIn(HotkeyAction a, ChatMode m)
+        internal static bool ChatKeyWorksIn(HotkeyAction a, ChatMode m, Func<string, string> read = null)
         {
             if (m == null) return true;
             bool js8 = m == ChatModes.Js8;
             switch (a)
             {
-                case HotkeyAction.ChatFocusTone:
+                case HotkeyAction.ChatFocusTone: return ChatModes.HasTone(m, read ?? (k => null));
                 case HotkeyAction.ChatFocusReading: return !js8;
                 case HotkeyAction.ChatFocusMacroSet: return !js8 && ChatMacros.SetCount(m) > 1;
+                case HotkeyAction.ChatFocusCwDecoder: return m == ChatModes.Cw;
                 case HotkeyAction.ChatList2: return m.HasHeardList;
                 case HotkeyAction.ChatList3:
                 case HotkeyAction.ChatList4:

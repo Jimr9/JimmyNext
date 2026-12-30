@@ -6909,7 +6909,7 @@ namespace WSJTX_Controller
             HotkeyAction.ChatStopSend, HotkeyAction.ChatClear, HotkeyAction.ChatClose, HotkeyAction.ChatCallCq,
             HotkeyAction.ChatHeartbeat, HotkeyAction.ChatInbox, HotkeyAction.ChatSavedMessages,
             HotkeyAction.ChatReplyYes, HotkeyAction.ChatReplyNo,
-            HotkeyAction.ChatFocusMacroSet, HotkeyAction.ChatEndConversation,
+            HotkeyAction.ChatFocusMacroSet, HotkeyAction.ChatFocusCwDecoder, HotkeyAction.ChatEndConversation,
             HotkeyAction.ChatMacro1, HotkeyAction.ChatMacro2, HotkeyAction.ChatMacro3, HotkeyAction.ChatMacro4, HotkeyAction.ChatMacro5, HotkeyAction.ChatMacro6, HotkeyAction.ChatMacro7, HotkeyAction.ChatMacro8,
         };
 

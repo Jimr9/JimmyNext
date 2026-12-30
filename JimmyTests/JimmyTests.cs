@@ -23566,6 +23566,32 @@ static class JimmyTests
         CheckStr("CW lines: a CQ after a pause, its C first", cl.Add("GL ", t, 20) + cl.Add("C", t.AddSeconds(3), 20) + cl.Add("Q CQ", t.AddSeconds(4), 20), "GL \nCQ CQ");
         cl.Clear();
         CheckStr("CW lines: another word after a pause stays on the line", cl.Add("GL ", t, 20) + cl.Add("C", t.AddSeconds(3), 20) + cl.Add("U ", t.AddSeconds(4), 20), "GL CU ");
+        cl.Clear();
+        string over = string.Concat(Enumerable.Repeat("RIG HR IS FT 991 ES ANT IS DIPOLE UP 40 FT ", 4));
+        var parts = new StringBuilder();
+        foreach (char ch in over) parts.Append(cl.Add(ch.ToString(), t, 20));   // a letter at a time, no pause
+        var rows = parts.ToString().Split(CwLines.Wrap);
+        Check("CW lines: a long transmission goes on to new lines", rows.Length >= 3 && rows.All(r => r.Length <= 72), true);
+        CheckStr("CW lines: a long line loses no text and splits no word", string.Join(" ", rows).Trim(), over.Trim());
+        cl.Clear();
+        CheckStr("CW lines: an answer soon after a K starts a line", cl.Add("W1AW DE KB0UZT K", t, 20) + cl.Add(" KB0UZT DE W1AW", t.AddSeconds(1.5), 20), "W1AW DE KB0UZT K\nKB0UZT DE W1AW");
+        cl.Clear();
+        CheckStr("CW lines: a call that begins with K is not split", cl.Add("DE K", t, 20) + cl.Add("B0UZT ", t.AddSeconds(1.5), 20), "DE KB0UZT ");
+        cl.Clear();
+        CheckStr("CW lines: DE after some text starts a line, its letters apart",
+            cl.Add("TNX FER THE NICE CONTACT BOB W1AW D", t, 20) + cl.Add("E", t, 20) + cl.Add(" KB0UZT", t, 20), "TNX FER THE NICE CONTACT BOB W1AW " + CwLines.Wrap + "DE KB0UZT");
+        cl.Clear();
+        CheckStr("CW lines: DEAR and a short line's DE do not", cl.Add("W1AW DE KB0UZT GE TNX FER CALL ES DEAR BOB ", t, 20), "W1AW DE KB0UZT GE TNX FER CALL ES DEAR BOB ");
+        cl.Clear();
+        CheckStr("CW lines: CQ CQ CQ DE stays together", cl.Add("TNX FER THE NICE CONTACT 73 GL CQ CQ CQ DE W1AW ", t, 20), "TNX FER THE NICE CONTACT 73 GL " + CwLines.Wrap + "CQ CQ CQ DE W1AW ");
+        cl.Clear();
+        CheckStr("CW lines: a D at the very end still comes out", cl.Add("TNX FER THE NICE CONTACT BOB W1AW D", t, 20) + cl.Tick(t.AddSeconds(3), 20), "TNX FER THE NICE CONTACT BOB W1AW D");
+        cl.Clear();
+        CheckStr("CW decoder change: a letter held back is kept", cl.Add("TNX FER THE NICE CONTACT BOB W1AW D", t, 20) + cl.Rest(), "TNX FER THE NICE CONTACT BOB W1AW D");
+        CheckStr("CW decoder change: its own line", WsjtxClient.DecoderLine("CQ CQ", " D", ChatModes.CwDecoders[1]), " D\r\nCW decoder: Regular decoder\r\n");
+        CheckStr("CW decoder change: first line of an empty window", WsjtxClient.DecoderLine("", "", ChatModes.CwDecoders[0]), "CW decoder: AI decoder\r\n");
+        Check("The Decoder key works in CW only", HotkeyHelpReference.ChatKeyWorksIn(HotkeyAction.ChatFocusCwDecoder, ChatModes.Cw)
+            && !HotkeyHelpReference.ChatKeyWorksIn(HotkeyAction.ChatFocusCwDecoder, ChatModes.Rtty), true);
         CheckStr("CW lines: an emptied list stays empty", CwLines.BoxText(CwLines.Saved(" \r\n"), CwLines.DefaultPause), "");
         CheckStr("CW lines: never saved is the defaults", CwLines.BoxText("", CwLines.DefaultNow), "BT" + Environment.NewLine + "=");
         CheckStr("CW lines: one per line saves as words", CwLines.Saved("k\r\n\r\n bk \r\nK"), "K BK");
@@ -27758,6 +27784,32 @@ static class JimmyTests
         Check("Works in the chat windows too", HotkeyConfig.WorksInProtocolWindows.Contains(HotkeyAction.OpenRadioWindow), true);
         Check("Station keys do nothing in the Radio window", HotkeyConfig.WorksInRadioWindow.Contains(HotkeyAction.LookupStation), false);
 
+        // The mode check after a move (WsjtxClient.CheckRadioMode).
+        DirectRadioStatus Radio(string mode, bool tx = false) => new DirectRadioStatus { CatOk = true, RigMode = mode, Transmitting = tx };
+        Check("Still in FT8's mode in CW: the mode goes again", WsjtxClient.ResendRadioMode(6, "CW", Radio("PKTUSB")), true);
+        Check("Still in CW in FT8: the mode goes again", WsjtxClient.ResendRadioMode(6, "PKTUSB", Radio("CW")), true);
+        Check("Right already: nothing is sent", WsjtxClient.ResendRadioMode(6, "PKTUSB", Radio("PKTUSB")), false);
+        Check("The radio's report may still be the old one", WsjtxClient.ResendRadioMode(3, "CW", Radio("PKTUSB")), false);
+        Check("After a move the mode goes again whatever the radio reports", WsjtxClient.SendModeAgain(1, "CW", Radio("CW")), true);
+        Check("Not before the dial is there", WsjtxClient.SendModeAgain(0.3, "CW", Radio("PKTUSB")), false);
+        Check("The quick send never goes while transmitting", WsjtxClient.SendModeAgain(1, "CW", Radio("PKTUSB", tx: true)), false);
+        Check("The quick send never goes with mode None", WsjtxClient.SendModeAgain(1, "", Radio("CW")), false);
+        Check("A mode set at the radio later stays", WsjtxClient.ResendRadioMode(13, "PKTUSB", Radio("CW")), false);
+        Check("Never while transmitting", WsjtxClient.ResendRadioMode(6, "CW", Radio("PKTUSB", tx: true)), false);
+        Check("Mode None in Options: never", WsjtxClient.ResendRadioMode(6, "", Radio("CW")), false);
+
+        // CW's pitch box: shown only where the pitch does something.
+        Func<string, string> Cw(string decoder, string keyer) => k => k == ChatModes.CwDecoderKey ? decoder : k == ChatModes.CwKeyerKey ? keyer : null;
+        Check("AI decoder and the radio's keyer: no pitch box", ChatModes.HasTone(ChatModes.Cw, Cw(ChatModes.CwDecoders[0], ChatModes.CwKeyers[0])), false);
+        Check("Regular decoder: pitch box", ChatModes.HasTone(ChatModes.Cw, Cw(ChatModes.CwDecoders[1], ChatModes.CwKeyers[0])), true);
+        Check("Sound card keyer: pitch box", ChatModes.HasTone(ChatModes.Cw, Cw(ChatModes.CwDecoders[0], ChatModes.CwKeyers[1])), true);
+        Check("WSPR: the tone said is the one the engine is on", WsjtxClient.OffsetApplied("OK 1600", 1700) == 1600, true);
+        Check("An older engine's plain OK: the tone asked for", WsjtxClient.OffsetApplied("OK", 1700) == 1700, true);
+        Check("RTTY on lower sideband logs below the dial", WsjtxClient.ContactFreqHz(14080000, null, -2125) == 14077875L, true);
+        Check("CW with the radio's keyer logs the dial", WsjtxClient.ContactFreqHz(7030000, null, 0) == 7030000L, true);
+        Check("JS8 logs at the station's offset", WsjtxClient.ContactFreqHz(14078000, 1200, 1500) == 14079200L, true);
+        Check("RTTY keeps its tone", ChatModes.HasTone(ChatModes.Rtty, k => null), true);
+
         // The window itself, never shown (so it cannot take the focus) and with no engine behind it.
         const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
         var ctrl = new Controller { hotkeyConfig = new HotkeyConfig() };
@@ -27880,7 +27932,8 @@ static class JimmyTests
                 !js8Help.Contains("Go to Reading") && !js8Help.Contains("Audio tone box") && !js8Help.Contains("Macro set box")
                 && js8Help.Contains("To ask a station") && js8Help.Contains("Send a JS8 heartbeat"), true);
             Check("CW's Alt+K leaves out the JS8 keys and keeps its own",
-                !cwHelp.Contains("Send a JS8 heartbeat") && !cwHelp.Contains("To ask a station") && cwHelp.Contains("Go to Reading") && cwHelp.Contains("Audio tone box"), true);
+                !cwHelp.Contains("Send a JS8 heartbeat") && !cwHelp.Contains("To ask a station") && cwHelp.Contains("Go to Reading"), true);
+            Check("CW's Alt+K leaves out the pitch box the AI decoder and the radio's keyer do not use", cwHelp.Contains("Audio tone box"), false);
             Check("Chat window Alt+K lists its own keys", chatHelp.Contains("Alt, W: Go to the Audio tone box"), true);
             Check("Chat window Alt+K lists the main keys that work there", chatHelp.Contains("Alt, T: Toggle Tune mode"), true);
             Check("Chat window Alt+K leaves out FT-only commands", chatHelp.Contains("Start calling CQ"), false);

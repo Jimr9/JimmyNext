@@ -124,6 +124,22 @@ fn apply(a: &SetRadio, eng: &mut Engine) -> Result<(), String> {
     Ok(())
 }
 
+/// RESEND_MODE (2026-12-29): Nexus sends its section's mode to the radio once more, the dial and
+/// everything else left alone. For a radio that keeps a mode for each part of a band (the X6100's
+/// 40 m and 20 m): Nexus sends the mode, then the dial, and the new part brings its own mode back.
+/// Clearing Phone's sideband pick, which no other section reads, is Nexus's own way to ask for it.
+pub fn resend_mode(engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
+    let mut eng = engine.lock().unwrap_or_else(|e| e.into_inner());
+    if eng.on_air() {
+        return Err("transmitting".into());
+    }
+    if eng.settings().operating_mode == tempo_app::settings::OperatingMode::Phone {
+        return Err("not in Phone".into());
+    }
+    eng.request_sideband_override(None);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +157,22 @@ mod tests {
         assert!(whole(&arg(r#"{"item":"ritHz","number":20000}"#), -9999.0, 9999.0).is_err());
         assert_eq!(whole(&arg(r#"{"item":"ritHz","number":-120}"#), -9999.0, 9999.0), Ok(-120));
         assert!(switch(&arg(r#"{"item":"nb"}"#)).is_err());
+    }
+
+    #[test]
+    fn the_mode_goes_again_with_nothing_else_changed() {
+        let eng = Arc::new(Mutex::new(Engine::new("KB0UZT", "EN34", 0)));
+        let before = {
+            let mut e = eng.lock().unwrap();
+            e.set_operating_mode("cw", true);
+            e.take_immediate_retune();
+            (e.settings().dial_mhz, e.rig_mode_effective())
+        };
+        resend_mode(&eng).unwrap();
+        let mut e = eng.lock().unwrap();
+        assert!(e.take_immediate_retune(), "the radio loop is asked to send the mode");
+        assert_eq!((e.settings().dial_mhz, e.rig_mode_effective()), before);
+        assert_eq!(before.1, "CW");
     }
 
     #[test]

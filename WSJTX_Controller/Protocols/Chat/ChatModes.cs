@@ -204,6 +204,15 @@ namespace WSJTX_Controller
 
         // The mode the engine puts the radio in for CW, as Nexus's cwSectionMode: CW for the radio's
         // keyer, a sideband for the sound card's tone, LSB below 10 MHz and USB above.
+        // CW's tone is the pitch the regular decoder listens on and the sound card keyer sends. The
+        // AI decoder hears the whole passband, and the radio's keyer has the radio's own pitch.
+        internal static bool HasTone(ChatMode m, Func<string, string> read) =>
+            m != Js8 && (m != Cw || SoundCardKeyer(read) || Pick(read, CwDecoderKey, CwDecoders, 0) == CwDecoders[1]);
+
+        // The tones Nexus takes in each mode.
+        internal static (int Min, int Max) ToneRange(ChatMode m) =>
+            m == Cw ? (300, 1200) : m == Jtty ? (200, 5000) : (300, 3700);
+
         internal static bool SoundCardKeyer(Func<string, string> read) => Pick(read, CwKeyerKey, CwKeyers, 0) == CwKeyers[1];
         internal static string CwRadioMode(bool soundCard, long dialHz) => !soundCard ? "CW" : dialHz < 10000000 ? "LSB" : "USB";
 

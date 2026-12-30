@@ -1731,6 +1731,7 @@ namespace WSJTX_Controller
             var radio = snap.Radio;
             if (radio == null) return;
             NoteRadioStatus(radio);   // the Radio window (Ctrl+R)
+            CheckRadioMode(snap.RigModeWanted, radio);
 
             // Mirror the engine's live TX drive level so F11/F12 and the Options spinner always
             // step from / show what the engine actually has. Held while a SET_TX_LEVEL round-trip
@@ -1887,7 +1888,8 @@ namespace WSJTX_Controller
             string expectedMode = cwMode ?? _lastCommandedSideband;
             bool sidebandMismatch = RigModeMismatchesCommandedSideband(expectedMode, radio.RigMode);
             bool withinTransitionGrace = _lastCommandedSidebandChangedUtc.HasValue &&
-                (DateTime.UtcNow - _lastCommandedSidebandChangedUtc.Value) < SidebandMismatchGraceWindow;
+                (DateTime.UtcNow - _lastCommandedSidebandChangedUtc.Value) < SidebandMismatchGraceWindow
+                || DateTime.UtcNow < _modeResentGraceUntilUtc;   // the mode was just sent again
             if (sidebandMismatch && withinTransitionGrace)
             {
                 // Still within normal transition latency -- neither announce nor count yet.
@@ -4136,13 +4138,17 @@ namespace WSJTX_Controller
         // marker never moved. true = the engine returned OK; false = ERR/timeout/no response.
         // The automatic pre-reply placement still passes null (best-effort, doesn't announce a
         // number). The dispatcher marshals onComplete onto the UI thread.
-        public void DirectSetTxOffset(double hz, Action<bool> onComplete = null)
+        // The tone the engine is really on after "OK <hz>": some modes limit it (WSPR 1400-1600 Hz).
+        internal static int OffsetApplied(string resp, int asked) =>
+            resp != null && resp.StartsWith("OK ") && int.TryParse(resp.Substring(3), out int hz) ? hz : asked;
+
+        public void DirectSetTxOffset(double hz, Action<bool, int> onComplete = null)
         {
-            if (hz <= 0) { onComplete?.Invoke(false); return; }
+            if (hz <= 0) { onComplete?.Invoke(false, 0); return; }
             string arg = hz.ToString(System.Globalization.CultureInfo.InvariantCulture);
             EnqueueDirectCommand("SET_TX_OFFSET " + arg,
                 onComplete == null ? (Action<string>)null
-                    : resp => onComplete(resp != null && resp.Length > 0 && !resp.StartsWith("ERR")));
+                    : resp => onComplete(resp != null && resp.Length > 0 && !resp.StartsWith("ERR"), OffsetApplied(resp, (int)hz)));
         }
 
         // Companion to DirectSetTxOffset for the receive marker (Engine::set_rx_offset via the
@@ -4153,13 +4159,13 @@ namespace WSJTX_Controller
         // Hold/Best-mode reply and every caller-answers-our-CQ), and DirectSetTxOffset for the
         // TX side. Same fire-and-forget contract: a dropped one just leaves the marker where it
         // was for one more cycle. Engine clamps 200-4000 Hz.
-        public void DirectSetRxOffset(double hz, Action<bool> onComplete = null)
+        public void DirectSetRxOffset(double hz, Action<bool, int> onComplete = null)
         {
-            if (hz <= 0) { onComplete?.Invoke(false); return; }
+            if (hz <= 0) { onComplete?.Invoke(false, 0); return; }
             string arg = hz.ToString(System.Globalization.CultureInfo.InvariantCulture);
             EnqueueDirectCommand("SET_RX_OFFSET " + arg,
                 onComplete == null ? (Action<string>)null
-                    : resp => onComplete(resp != null && resp.Length > 0 && !resp.StartsWith("ERR")));
+                    : resp => onComplete(resp != null && resp.Length > 0 && !resp.StartsWith("ERR"), OffsetApplied(resp, (int)hz)));
         }
 
         // The single origin point for SET_TX_LEVEL. Both F11/F12 (WsjtxClient.BandAudio.cs's
@@ -4283,6 +4289,7 @@ namespace WSJTX_Controller
             EnqueueDirectCommand("SET_FREQUENCY " + json, resp =>
             {
                 bool ok = resp != null && resp.Length > 0 && !resp.StartsWith("ERR");
+                if (ok) WatchRadioMode();
                 if (!ok)
                     DebugOutput($"{Time()} [DIRECT] SET_FREQUENCY {band}/{hz}Hz/{mode} did not return OK (response: {(resp ?? "<no response>")})");
                 else
@@ -4939,6 +4946,8 @@ namespace WSJTX_Controller
     {
         public string Mycall { get; set; }
         public string Mygrid { get; set; }
+        // EngineHost: the mode Nexus wants the radio in now ("" when it sets none), 2026-12-29.
+        public string RigModeWanted { get; set; }
         public DirectRadioStatus Radio { get; set; }
         public List<DirectDecodeRow> RecentDecodes { get; set; }
         // Added 2026-08-10: without this, Direct mode had no way to know what it was actually

@@ -180,6 +180,7 @@ namespace WSJTX_Controller
                     if (was.Length > 0 && was[was.Length - 1] != '\n') was.Append("\r\n");
                     _cwLines.Clear();
                     _cwLines.Apply(ReadSetting);
+                    _cwDecoder = ChatModes.Pick(ReadSetting, ChatModes.CwDecoderKey, ChatModes.CwDecoders, 0);
                     _cwSoundCardKeyer = ChatModes.SoundCardKeyer(ReadSetting);
                 }
                 // The mode's dial for this band (Options > Chat Frequencies, or Nexus's), where the
@@ -270,6 +271,9 @@ namespace WSJTX_Controller
                 bool errChanged = err != ChatError;
                 ChatError = err;
                 ChatWpm = r.TryGetProperty("wpm", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetInt32() : 0;
+                int Hz(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+                _chatLogOffset = (m, Hz("logOffsetHz"));
+                _chatWindow?.ShowToneInUse(m, Hz("toneHz"));
                 var transcript = _chatTranscripts[m.Key];
                 bool added = false, js8Changed = false;
                 if (m == ChatModes.Js8 && string.IsNullOrEmpty(err) && r.TryGetProperty("js8", out var j8e)
@@ -395,19 +399,21 @@ namespace WSJTX_Controller
         private void AddReceived(StringBuilder transcript, string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            transcript.Append(text.Replace("\r\n", "\n").Replace("\n", "\r\n"));
-            SpeakReceived(text);
-            if (_chatSoundReader?.Add(text, DateTime.UtcNow) is string soundLine && ChatModes.HasCall(soundLine, myCall)) PlayCallingMe();
+            string shown = text.Replace(CwLines.Wrap, '\n'), message = text.Replace(CwLines.Wrap, ' ');
+            transcript.Append(shown.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+            SpeakReceived(shown, message);
+            if (_chatSoundReader?.Add(message, DateTime.UtcNow) is string soundLine && ChatModes.HasCall(soundLine, myCall)) PlayCallingMe();
         }
 
         // Received text as it arrives (RTTY, PSK31, JTTY, CW), by the Speak choice.
-        private void SpeakReceived(string text)
+        // message: without CW's long-line breaks, so a message with my call is spoken to its end.
+        private void SpeakReceived(string text, string message)
         {
             var now = DateTime.UtcNow;
             switch (ChatSpeakFor(CurrentChatMode))
             {
                 case ChatSpeak.Everything: SpeakChat(_chatReader?.Add(text, now)); break;
-                case ChatSpeak.MyCall: SpeakIfMine(_chatCallReader?.Add(text, now)); break;
+                case ChatSpeak.MyCall: SpeakIfMine(_chatCallReader?.Add(message, now)); break;
             }
         }
 
@@ -502,10 +508,17 @@ namespace WSJTX_Controller
         }
 
         // The window's Audio tone box: puts the decoder (and the transmit tone) on that tone.
+        // CW's pitch is the one in Options too, so it is kept there.
         internal void ChatNet(int hz, Action<string> done)
         {
+            var m = CurrentChatMode;
             EnqueueDirectCommand($"CHAT_NET {hz}", resp =>
-                done?.Invoke(resp != null && resp.StartsWith("OK") ? null : resp == null ? "the engine did not answer" : resp.StartsWith("ERR ") ? resp.Substring(4) : resp));
+            {
+                bool ok = resp != null && resp.StartsWith("OK");
+                if (ok && m == ChatModes.Cw) ctrl?.SettingsIni?.Write(ChatModes.CwPitchKey, hz.ToString());
+                if (ok) SayChat($"{(m == ChatModes.Cw ? "CW pitch" : "Audio tone")} {hz} hertz");
+                done?.Invoke(ok ? null : resp == null ? "the engine did not answer" : resp.StartsWith("ERR ") ? resp.Substring(4) : resp);
+            });
         }
 
         // Options OK, or the window's own quick settings: the engine gets them at once.
@@ -514,15 +527,39 @@ namespace WSJTX_Controller
             if (_chatReader != null && CurrentChatMode is ChatMode m) _chatReader.Reading = ChatReadingFor(m);
             _cwLines.Apply(ReadSetting);
             _cwSoundCardKeyer = ChatModes.SoundCardKeyer(ReadSetting);
+            string decoder = ChatModes.Pick(ReadSetting, ChatModes.CwDecoderKey, ChatModes.CwDecoders, 0);
+            bool newDecoder = CurrentChatMode == ChatModes.Cw && _cwDecoder != null && decoder != _cwDecoder;
+            _cwDecoder = decoder;
             if (_directConnected) EnqueueDirectCommand($"CHAT_SET {ChatModes.SettingsJson(ReadSetting)}", resp =>
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_SET: {(resp ?? "<no response>")}");
+                else if (newDecoder) CwDecoderChanged(decoder);
             });
             if (_directConnected && CurrentChatMode == ChatModes.Js8) EnqueueDirectCommand($"CHAT_JS8 SET {Js8.SettingsJson(ReadSetting)}", resp =>
             {
                 if (resp == null || !resp.StartsWith("OK")) DebugOutput($"{Time()} [CHAT] CHAT_JS8 SET: {(resp ?? "<no response>")}");
             });
+            _chatWindow?.ChatSettingsChanged();
             _chatWindow?.RefreshStatus();
+        }
+
+        private string _cwDecoder;
+
+        // The received text names the decoder from here on, so copied text tells which one wrote it.
+        // Shown, not spoken: the Decoder box has just been read.
+        private void CwDecoderChanged(string decoder)
+        {
+            DebugOutput($"{Time()} [CHAT] CW decoder: {decoder}");
+            if (!_chatTranscripts.TryGetValue(ChatModes.Cw.Key, out var sb)) return;
+            sb.Append(DecoderLine(sb.ToString(), _cwLines.Rest(), decoder));
+            _cwLines.LineStarted();
+            _chatWindow?.RefreshTranscript();
+        }
+
+        internal static string DecoderLine(string before, string rest, string decoder)
+        {
+            string all = before + rest;
+            return rest + (all.Length > 0 && !all.EndsWith("\n") ? "\r\n" : "") + $"CW decoder: {decoder.Split(',')[0]}\r\n";
         }
 
         internal void SetChatSpeak(ChatSpeak speak)

@@ -1803,16 +1803,16 @@ namespace WSJTX_Controller
             _pendingTxOffsetHz = clamped;
             _txOffsetRequestsInFlight++;
             DebugOutput($"{Time()} {prefix}: manual txOffset request:{clamped} (pending, {_txOffsetRequestsInFlight} in flight)");
-            DirectSetTxOffset(clamped, ok =>
+            DirectSetTxOffset(clamped, (ok, applied) =>
             {
                 bool burstSettled = --_txOffsetRequestsInFlight <= 0;
                 if (burstSettled) { _txOffsetRequestsInFlight = 0; _pendingTxOffsetHz = null; }
                 if (ok)
                 {
-                    txOffset = (uint)clamped;
+                    txOffset = (uint)applied;
                     _manualFreqThisQso = true;
-                    DebugOutput($"{Time()} {prefix}: manual txOffset confirmed:{clamped} _manualFreqThisQso:true");
-                    AnnounceFreqControlResult($"{prefix} {clamped} hertz");
+                    DebugOutput($"{Time()} {prefix}: manual txOffset confirmed:{applied} _manualFreqThisQso:true");
+                    AnnounceFreqControlResult($"{prefix} {applied} hertz");
                 }
                 else
                 {
@@ -1850,15 +1850,15 @@ namespace WSJTX_Controller
             _pendingRxOffsetHz = clamped;
             _rxOffsetRequestsInFlight++;
             DebugOutput($"{Time()} Receive: manual rxOffset request:{clamped} (pending, {_rxOffsetRequestsInFlight} in flight)");
-            DirectSetRxOffset(clamped, ok =>
+            DirectSetRxOffset(clamped, (ok, applied) =>
             {
                 bool burstSettled = --_rxOffsetRequestsInFlight <= 0;
                 if (burstSettled) _rxOffsetRequestsInFlight = 0;
                 if (ok)
                 {
-                    rxOffset = (uint)clamped;
+                    rxOffset = (uint)applied;
                     if (burstSettled) _pendingRxOffsetHz = null;
-                    AnnounceFreqControlResult($"Receive {clamped} hertz");
+                    AnnounceFreqControlResult($"Receive {applied} hertz");
                 }
                 else
                 {

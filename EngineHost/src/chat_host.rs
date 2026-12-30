@@ -244,8 +244,9 @@ pub fn handle(line: &str, engine: &Arc<Mutex<Engine>>) -> Option<String> {
                 Ok(())
             }
             "jtty" => {
+                // Tx first: Nexus refuses it while JTTY is sending, and then neither moves.
                 let ftol = eng.settings().jtty_ftol_hz as f32;
-                eng.set_jtty_rx(hz, ftol)
+                eng.set_jtty_tx(hz).and_then(|()| eng.set_jtty_rx(hz, ftol))
             }
             "cw" => {
                 let mut s = eng.settings().clone();
@@ -475,8 +476,11 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
         }
         _ => {}
     }
+    let (tone, log_offset) = tones(&mode, &eng);
     serde_json::json!({
         "mode": mode,
+        "toneHz": tone.round() as i64,
+        "logOffsetHz": log_offset.round() as i64,
         "sending": sending,
         "txText": tx_text,
         "error": error,
@@ -485,6 +489,30 @@ fn state(engine: &Arc<Mutex<Engine>>) -> serde_json::Value {
         "heard": heard,
         "js8": js8,
     })
+}
+
+/// The tone the mode is really on, and how far from the dial its contact logs (negative below
+/// it), as Nexus's own log has it: RTTY at its mark, on the side the radio is on; CW on the dial
+/// unless the sound card keys it; PSK and JTTY at their tone.
+fn tones(mode: &str, eng: &Engine) -> (f32, f32) {
+    match mode {
+        "rtty" => {
+            let center = eng.rtty_center_hz();
+            let mark = center - eng.settings().rtty_shift_hz as f32 / 2.0;
+            let word = eng.rig_mode_effective().to_ascii_uppercase().replace('-', "");
+            let upper = matches!(word.as_str(), "PKTUSB" | "USB" | "DATAU" | "RTTYR" | "FSKR");
+            (center, if eng.rtty_fsk() { 0.0 } else if upper { mark } else { -mark })
+        }
+        "psk" | "qpsk" => (eng.psk_center_hz(), eng.psk_center_hz()),
+        "jtty" => (eng.jtty_rx_hz(), eng.jtty_tx_hz()),
+        "cw" => {
+            let pitch = eng.cw_pitch_hz();
+            let off = if !eng.cw_soundcard() { 0.0 } else if eng.settings().dial_mhz < 10.0 { -pitch } else { pitch };
+            (pitch, off)
+        }
+        "js8" => (eng.tx_offset_hz(), eng.tx_offset_hz()),
+        _ => (0.0, 0.0),
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -661,8 +689,19 @@ fn set(json: &str, engine: &Arc<Mutex<Engine>>) -> Result<(), String> {
     let a: ChatSettings = serde_json::from_str(json).map_err(|e| format!("bad CHAT_SET args: {e}"))?;
     let mut eng = lock(engine);
     let mut s = eng.settings().clone();
+    let ai_was = s.ai_cw_enabled;
     apply_to(&a, &mut s)?;
+    let ai_now = s.ai_cw_enabled;
     eng.apply_settings(s);
+    // The other CW decoder starts from here: the regular one has been copying in the background,
+    // and its copy of what was already shown would come again.
+    if ai_now != ai_was {
+        eng.set_ai_cw_enabled(ai_now);
+        eng.cw_clear();
+        drop(eng);
+        cursor().lock().unwrap_or_else(|e| e.into_inner()).stream.clear();
+        eng = lock(engine);
+    }
     if let Some(w) = a.cw_wpm {
         eng.set_cw_wpm(w.clamp(5, 50));
     }
@@ -728,6 +767,32 @@ fn apply_to(a: &ChatSettings, s: &mut tempo_app::settings::Settings) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tone box shows where the mode really is, and a contact logs where Nexus logs it.
+    #[test]
+    fn each_mode_tells_its_tone_and_its_logged_frequency() {
+        let mut e = Engine::new("KB0UZT", "EN34", 0);
+        e.rtty_net(1500.0).unwrap();
+        let mark = 1500.0 - e.settings().rtty_shift_hz as f32 / 2.0;
+        let (tone, off) = tones("rtty", &e);
+        assert_eq!((tone, off.abs()), (1500.0, mark));
+        e.psk_net(1200.0);
+        assert_eq!(tones("psk", &e), (1200.0, 1200.0));
+        e.set_jtty_tx(1300.0).and_then(|()| e.set_jtty_rx(1300.0, 20.0)).unwrap();
+        assert_eq!(tones("jtty", &e), (1300.0, 1300.0));
+        let mut s = e.settings().clone();
+        s.cw_pitch_hz = 700.0;
+        s.cw_keyer = CwKeyerBackend::Cat;
+        s.dial_mhz = 14.030;
+        e.apply_settings(s.clone());
+        assert_eq!(tones("cw", &e), (700.0, 0.0), "the radio's keyer: the dial");
+        s.cw_keyer = CwKeyerBackend::Soundcard;
+        e.apply_settings(s.clone());
+        assert_eq!(tones("cw", &e), (700.0, 700.0));
+        s.dial_mhz = 7.030;
+        e.apply_settings(s);
+        assert_eq!(tones("cw", &e), (700.0, -700.0), "lower sideband below 10 MHz");
+    }
 
     fn js8_frame(at_ms: u64, hz: f32, from: &str, text: &str, first: bool, last: bool) -> tempo_app::dto::Js8ActivityRow {
         tempo_app::dto::Js8ActivityRow {
@@ -822,6 +887,35 @@ mod tests {
             assert!(section_for(m).is_some(), "{m}");
         }
         assert!(section_for("ft8").is_none());
+    }
+
+    /// The decoder changed in the CW window: the regular one has copied all along behind the AI
+    /// decoder, and none of that comes again; what is sent after the change does.
+    #[test]
+    fn a_new_cw_decoder_starts_from_the_change() {
+        let e = Arc::new(Mutex::new(Engine::new("KB0UZT", "EN34", 0)));
+        lock(&e).set_operating_mode("cw", true);
+        let send = |text: &str| {
+            let mut audio = tempo_core::cw::morse_samples(text, 20, 600.0, 12_000);
+            audio.extend(vec![0.0; 24_000]);
+            for block in audio.chunks(1_200) {
+                lock(&e).feed_rx_audio(block);
+            }
+        };
+        set(r#"{"cwPitch":600,"cwDecoder":"ai"}"#, &e).unwrap();
+        send("CQ CQ DE W1AW W1AW K");
+        // The control: Nexus alone, turned over without a clear, gives the old copy.
+        lock(&e).set_ai_cw_enabled(false);
+        assert!(lock(&e).cw_decode().text.contains("W1AW"), "control: {:?}", lock(&e).cw_decode().text);
+        lock(&e).set_ai_cw_enabled(true);
+        set(r#"{"cwDecoder":"classic"}"#, &e).unwrap();
+        assert_eq!(lock(&e).cw_decode().text.trim(), "");
+        send("DE N0CALL N0CALL K");
+        let text = lock(&e).cw_decode().text;
+        assert!(text.contains("N0CALL") && !text.contains("W1AW"), "{text:?}");
+        // The same settings again (Options OK) leave the copy alone.
+        set(r#"{"cwDecoder":"classic"}"#, &e).unwrap();
+        assert_eq!(lock(&e).cw_decode().text, text);
     }
 
     #[test]

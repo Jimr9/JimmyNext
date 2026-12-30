@@ -22,6 +22,9 @@ namespace WSJTX_Controller
         private readonly TextBox _status, _goTo, _received, _compose;
         private readonly ComboBox _band, _reading, _speak, _speed, _macroSet;
         private readonly NumericUpDown _tone;
+        private readonly Label _decoderLabel;
+        private readonly ComboBox _decoder;
+        private bool _updatingDecoder;
         private readonly Label _bandLabel, _goToLabel, _toneLabel, _readingLabel, _speakLabel, _speedLabel, _switchesLabel,
             _receivedLabel, _activityLabel, _watchLabel, _heardLabel, _convLabel, _composeLabel, _macroSetLabel;
         private readonly ListBox _heard, _activity, _watch, _conversation;
@@ -86,9 +89,9 @@ namespace WSJTX_Controller
             _toneLabel = L("Audio tone, Hz:");
             _tone = new NumericUpDown
             {
-                Minimum = 200, Maximum = 3000, Increment = 10, Value = 1500, Width = 80, TabIndex = tab++,
+                Minimum = 200, Maximum = 5000, Increment = 10, Value = 1500, Width = 80, TabIndex = tab++,
                 AccessibleName = "Audio tone, Hz",
-                AccessibleDescription = "The tone the decoder listens on. Type it and press Enter.",
+                AccessibleDescription = "The tone you listen and send on. Type it and press Enter.",
             };
             _tone.KeyDown += Tone_KeyDown;
             Controls.Add(_tone);
@@ -121,6 +124,18 @@ namespace WSJTX_Controller
                 _client.ctrl?.SettingsIni?.Write(ChatMacros.SetKey(mm), ChatMacros.SetNames[_macroSet.SelectedIndex]);
             };
             Controls.Add(_macroSet);
+
+            // CW: the decoder, changed while it runs (Jim, 2026-12-29); the same setting as in Options.
+            _decoderLabel = L("Decoder:");
+            _decoder = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 216, TabIndex = tab++, AccessibleName = "Decoder" };
+            _decoder.Items.AddRange(ChatModes.CwDecoders);
+            _decoder.SelectedIndexChanged += (s, e) =>
+            {
+                if (_updatingDecoder || !(_decoder.SelectedItem is string d) || _client.ctrl?.SettingsIni == null) return;
+                _client.ctrl.SettingsIni.Write(ChatModes.CwDecoderKey, d);
+                _client.ApplyChatSettings();
+            };
+            Controls.Add(_decoder);
 
             _switchesLabel = L("JS8 switches:");
             _switches = new CheckedListBox
@@ -206,10 +221,11 @@ namespace WSJTX_Controller
                 (HotkeyAction.ChatFocusBand, _band, "Band"),
                 (HotkeyAction.ChatFocusSpeed, _speed, "Speed"),
                 (HotkeyAction.ChatFocusGoTo, _goTo, "Frequency, MHz"),
-                (HotkeyAction.ChatFocusTone, _tone, "Audio tone, Hz"),
+                (HotkeyAction.ChatFocusTone, _tone, m == ChatModes.Cw ? "CW pitch, Hz" : "Audio tone, Hz"),
                 (HotkeyAction.ChatFocusReading, _reading, "Reading"),
                 (HotkeyAction.ChatFocusSpeak, _speak, "Speak what"),
                 (HotkeyAction.ChatFocusMacroSet, _macroSet, "Macro set"),
+                (HotkeyAction.ChatFocusCwDecoder, _decoder, "Decoder"),
             };
             all.AddRange(lists);
             all.AddRange(new (HotkeyAction, Control, string)[]
@@ -291,10 +307,9 @@ namespace WSJTX_Controller
             if (m == null) return;
             DateTime? picked = call != null && string.Equals(call, _pickedCall, StringComparison.OrdinalIgnoreCase) ? _pickedAt : (DateTime?)null;
             var draft = _client.ChatContactDraft(call ?? "", picked);
-            int tone = _tone.Visible ? (int)_tone.Value : 0;
             var back = ActiveControl;
             using (var dlg = new EditQsoDlg(draft, $"Log contact, {m.Label}", c => _client.ctrl?.LookupForLog(c), isNewEntry: true,
-                onSubmit: q => _client.LogChatContact(q, _client.ChatContactFreqHz(q.Callsign, tone)), oneContact: true))
+                onSubmit: q => _client.LogChatContact(q, _client.ChatContactFreqHz(q.Callsign)), oneContact: true))
             {
                 dlg.ShowDialog(this);
             }
@@ -361,10 +376,12 @@ namespace WSJTX_Controller
                 _convLabel, _conversation, _callCq, _heartbeat, _saved, _inbox })
                 c.Visible = js8;
             _receivedLabel.Visible = _received.Visible = !js8;
-            _toneLabel.Visible = _tone.Visible = !js8;
+            ShowTone(m);
             // JS8 messages arrive whole, so Reading has nothing to gather there (Jim, 2026-12-24).
             _readingLabel.Visible = _reading.Visible = !js8;
             _macroSetLabel.Visible = _macroSet.Visible = !js8 && ChatMacros.SetCount(m) > 1;
+            _decoderLabel.Visible = _decoder.Visible = m == ChatModes.Cw;
+            ShowDecoder();
             _updatingMacroSet = true;
             _macroSet.SelectedIndex = ChatMacros.SetCount(m) > 1 ? ChatMacros.CurrentSet(m, k => _client.ctrl?.SettingsIni?.Read(k)) : -1;
             _updatingMacroSet = false;
@@ -402,6 +419,7 @@ namespace WSJTX_Controller
                 Place(_readingLabel, 260, 85); Place(_reading, 330, 82, 150);
                 Place(_speakLabel, 8, 117); Place(_speak, 110, 114, 220);
                 Place(_macroSetLabel, 350, 117); Place(_macroSet, 440, 114, 150);
+                Place(_decoderLabel, 350, 117); Place(_decoder, 412, 114, 216);
                 Place(_receivedLabel, 8, 148);
                 Place(_heardLabel, 8, 394); Place(_heard, 8, 414, 620, 80);
                 int bottom = m.HasHeardList ? 388 : 488;
@@ -414,6 +432,46 @@ namespace WSJTX_Controller
             ResumeLayout();
             // Larger text can make the window taller than the screen: it then fits and scrolls.
             if (IsHandleCreated && Visible) AppLook.FitToScreen(this);
+        }
+
+        // The tone box, only where the tone does something; in CW it is the pitch.
+        private void ShowTone(ChatMode m)
+        {
+            bool show = ChatModes.HasTone(m, k => _client.ctrl?.SettingsIni?.Read(k));
+            if (!show && _tone.ContainsFocus) _compose.Focus();
+            _toneLabel.Visible = _tone.Visible = show;
+            _toneLabel.Text = m == ChatModes.Cw ? "CW pitch, Hz:" : "Audio tone, Hz:";
+            _tone.AccessibleDescription = m == ChatModes.Cw ? "Type it and press Enter." : "The tone you listen and send on. Type it and press Enter.";
+            var (min, max) = ChatModes.ToneRange(m);
+            _tone.Minimum = min;
+            _tone.Maximum = max;
+        }
+
+        private void ShowDecoder()
+        {
+            _updatingDecoder = true;
+            _decoder.SelectedItem = ChatModes.Pick(k => _client.ctrl?.SettingsIni?.Read(k), ChatModes.CwDecoderKey, ChatModes.CwDecoders, 0);
+            _updatingDecoder = false;
+        }
+
+        private ChatMode _toneShownFor;
+
+        // The tone the engine is really on. A tone being typed is left alone.
+        internal void ShowToneInUse(ChatMode m, int hz)
+        {
+            if (IsDisposed || hz <= 0 || (_toneShownFor == m && _tone.ContainsFocus)) return;
+            _toneShownFor = m;
+            decimal v = Math.Max(_tone.Minimum, Math.Min(_tone.Maximum, hz));
+            if (_tone.Value != v) _tone.Value = v;
+        }
+
+        // Options OK: the CW decoder or keyer may have changed.
+        internal void ChatSettingsChanged()
+        {
+            if (IsDisposed || !(_client.CurrentChatMode is ChatMode m)) return;
+            ShowTone(m);
+            ShowDecoder();
+            if (m == ChatModes.Cw) _tone.Value = ChatModes.Int(k => _client.ctrl?.SettingsIni?.Read(k), ChatModes.CwPitchKey, 300, 1200, 600);
         }
 
         // A different chat mode in the same window: its title, bands, tone, reading and lists.
