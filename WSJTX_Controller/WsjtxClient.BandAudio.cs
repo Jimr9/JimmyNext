@@ -31,7 +31,7 @@ namespace WSJTX_Controller
             if (freq == null) return null;
             if (freq >= 1.8 && freq <= 2.0) return 0;
             if (freq >= 3.5 && freq <= 4.0) return 1;
-            if (freq >= 5.35 && freq <= 5.37) return 2;
+            if (freq >= 5.3 && freq <= 5.41) return 2;      // US FT8 is on 5.3715 (2026-12-30)
             if (freq >= 7.0 && freq <= 7.3) return 3;
             if (freq >= 10.1 && freq <= 10.15) return 4;
             if (freq >= 14.0 && freq <= 14.35) return 5;

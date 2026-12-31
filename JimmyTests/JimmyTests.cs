@@ -22919,7 +22919,7 @@ static class JimmyTests
                 var list = page.Controls.OfType<System.Windows.Forms.ListBox>().Single();
                 CheckStr("listed by company: Status, General, the accounts, then the automatic downloads",
                     string.Join(", ", list.Items.Cast<object>()),
-                    "Status, General, QRZ, LoTW, Club Log, eQSL, HRDLog, N3FJP, HamQTH, Country data, FCC license data");
+                    "Status, General, QRZ, LoTW, Club Log, eQSL, HRDLog, N3FJP, Automatic log copy, HamQTH, Country data, FCC license data");
                 IEnumerable<System.Windows.Forms.Control> All(System.Windows.Forms.Control c) =>
                     c.Controls.Cast<System.Windows.Forms.Control>().SelectMany(x => new[] { x }.Concat(All(x)));
                 list.SelectedIndex = 2;
