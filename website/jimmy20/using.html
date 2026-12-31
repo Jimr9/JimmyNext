@@ -93,6 +93,17 @@
 
   <h2>DX Spot Watch</h2>
   <p>Press <kbd>Ctrl</kbd>+<kbd>4</kbd> to open a small, personal watch list of specific callsigns. For each one, Jimmy Next shows when and where it was last heard on the air in near real time — even stations you haven't decoded yourself — pulled from PSK Reporter's live spot feed. It's ideal for tracking a specific chase target: a DXpedition, a special-event station, or a POTA/SOTA activator you're waiting for. Spot Watch is intentionally separate from Wanted Calls — adding a callsign here doesn't change queue priority, it's purely "is this station even active right now, and where."</p>
+
+  <h2 id="radio-window">Radio window</h2>
+  <p>Press <kbd>Ctrl</kbd>+<kbd>R</kbd> to see and change your radio's settings from the keyboard, for any radio Jimmy Next controls through CAT. What is listed depends on the radio.</p>
+  <ul>
+    <li>Readings, the first list, has the meters and anything that can only be read. <kbd>Tab</kbd> goes to Radio settings, which has what you can change, such as frequency, mode, band, filter width, volume, RF gain, AGC, noise reduction and transmit power.</li>
+    <li>In Radio settings, <kbd>Left</kbd> and <kbd>Right</kbd> change a value, <kbd>Ctrl</kbd>+<kbd>Left</kbd> and <kbd>Ctrl</kbd>+<kbd>Right</kbd> change a percent faster, <kbd>Space</kbd> turns a setting on or off, and <kbd>Enter</kbd> or a double-click lets you type or choose one.</li>
+    <li>The radio stays as you set it when you close the window. Press the key for your band to bring back that band's own frequency and mode.</li>
+    <li>The Tune and Antenna tuner buttons transmit.</li>
+    <li>After you choose VFO B, transmit is locked until the radio confirms it. Some radios never can; if so, choose VFO A.</li>
+  </ul>
+
   <h2 id="other-protocols">Other protocols (experimental)</h2>
   <p>Besides FT8, FT4 and FT2, Jimmy Next can work RTTY, PSK31, JTTY, JS8, CW and WSPR, through the Nexus engine. These are new and experimental: they work, but expect rough edges, and please send a support report when something seems wrong.</p>
 
@@ -118,7 +129,8 @@
   <ul>
     <li>RTTY: if you hear RTTY but get nonsense, turn on Reverse in Options, Chat Modes.</li>
     <li>PSK31: narrow and slow. Set the Audio tone to the station you want, then press <kbd>Enter</kbd>.</li>
-    <li>CW: type plain text and press <kbd>Enter</kbd>, and it is sent in Morse, through the radio's keyer or a sound card tone. The AI decoder copies weak signals best.</li>
+    <li>CW: type plain text and press <kbd>Enter</kbd>, and it is sent in Morse, through the radio's keyer or a sound card tone. The AI decoder copies weak signals best; the Decoder box changes to the regular one while you listen. Received CW is split into lines, and Options, Chat Modes sets what ends a line.</li>
+    <li>Changing bands clears the received text, the lists and the message you were typing.</li>
   </ul>
 
   <h3>JS8</h3>
@@ -129,7 +141,7 @@
     <li>Conversation (<kbd>Ctrl</kbd>+<kbd>3</kbd>): what you sent, and what came back.</li>
     <li>JS8 switches (<kbd>Ctrl</kbd>+<kbd>4</kbd>): heartbeat, CQ repeat, auto-reply and relay. <kbd>Space</kbd> turns one on or off.</li>
   </ul>
-  <p>Start a message with who it is for: <code>W1ABC HELLO JIM</code> for one station, or <code>@ALLCALL CQ CQ</code> for everyone. On a station in any list, the Applications key, <kbd>Shift</kbd>+<kbd>F10</kbd> or a right-click opens its menu: Log contact, Insert quick message, Send quick message, Insert macro, Send macro, then the JS8 commands such as SNR?, GRID? and HEARING?. The quick messages are JS8Call's Reply (your reply text, such as <code>W1ABC HW CPY?</code>), SNR (the report you hear, once heard), Info, Status and Call CQ; Insert puts one in your message, Send sends it at once. A command goes in your message with the call, so you can hear it before <kbd>Enter</kbd> sends it.</p>
+  <p>Start a message with who it is for: <code>W1ABC HELLO JIM</code> for one station, or <code>@ALLCALL CQ CQ</code> for everyone. On a station in any list, the Applications key, <kbd>Shift</kbd>+<kbd>F10</kbd> or a right-click opens its menu: Log contact, Insert quick message, Send quick message, Insert macro, Send macro, Ask (SNR?, GRID?, INFO?, STATUS?, HEARING? and QUERY MSGS), End conversation and the other JS8 commands. The quick messages are JS8Call's Reply (your reply text, such as <code>W1ABC HW CPY?</code>), SNR (the report you hear, once heard), Info, Status and Call CQ; Insert puts one in your message, Send sends it at once. A command goes in your message with the call, so you can hear it before <kbd>Enter</kbd> sends it.</p>
   <p>Options, Chat Modes, with JS8 picked, has the speed, which messages show, your watch words and groups (one per line), the allow, deny and block lists, the heartbeat and CQ repeat, the idle watchdog, and the time shown on each message. The watch, group and other lists can also be edited from the message box's menu.</p>
 
   <h3>Macros</h3>
