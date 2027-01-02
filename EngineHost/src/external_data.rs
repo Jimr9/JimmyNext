@@ -19,6 +19,7 @@
 //! (needed for which award, worth a notification), owns local logbook reconciliation for eQSL
 //! downloads, and owns enable/disable policy for all of it.
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -304,7 +305,7 @@ impl SharedCache {
     /// Reads the calendar now (also the Refresh Calendar button). A feed that parses to nothing
     /// is a failure, not an empty calendar: the last good list stays.
     pub fn refresh_contests(&self) {
-        let r = contests::fetch(CONTEST_CALENDAR_URL).and_then(|xml| {
+        let r = contests::fetch(CONTEST_CALENDAR_URL).map_err(|e| e.why).and_then(|xml| {
             let events = contests::parse_contest_rss(&xml);
             if events.is_empty() {
                 Err("the calendar feed had no contests that could be read".to_string())
@@ -1005,7 +1006,7 @@ struct Ionosonde {
 /// each station read by Nexus's parse_kc2g_stations -- one at a time so its name and code stay
 /// with it. A reply with no readable stations is a failure, so the last good list stays.
 fn fetch_ionosondes() -> Result<Vec<Ionosonde>, String> {
-    let body = contests::fetch(KC2G_STATIONS_URL)?;
+    let body = contests::fetch(KC2G_STATIONS_URL).map_err(|e| e.why)?;
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("KC2G reply not readable: {e}"))?;
     let list = parse_ionosondes(&v);
     if list.is_empty() { Err("KC2G sent no stations".to_string()) } else { Ok(list) }
@@ -1504,7 +1505,7 @@ pub fn qrz_logbook_status(args: &QrzLogbookStatusArgs) -> Result<serde_json::Val
 /// this `PROGRAMVERSION`, as eQSL asks of client programs), and since Nexus 1.20 the version in the
 /// `Nexus/<version>` User-Agent QRZ is sent. The Nexus release EngineHost is built from -- keep it
 /// with `nexus-compat/pin.txt`.
-pub const EQSL_PROGRAM_VERSION: &str = "1.27.0-beta.2";
+pub const EQSL_PROGRAM_VERSION: &str = "1.27.0-beta.3";
 
 /// Best times gives no answer for a station nearer than this (the Nexus desktop's
 /// `best_times::TOO_CLOSE_KM`, which lives in its app crate, not a library EngineHost links).
@@ -1578,6 +1579,18 @@ pub struct LotwDownloadArgs {
     /// confirmations -- what tells which uploads LoTW holds.
     #[serde(default)]
     pub own_from: Option<String>,
+    /// One piece of a whole-history download: the confirmations of this year's contacts, out of
+    /// the years `newest` down to `oldest` (Nexus's `build_year_report_url`; the walk itself is
+    /// Nexus desktop's `lotw_history_by_year`, kept in Jimmy's LotwConfirmations.cs).
+    #[serde(default)]
+    pub year: Option<LotwYear>,
+}
+
+#[derive(serde::Deserialize, Clone, Copy)]
+pub struct LotwYear {
+    pub year: i32,
+    pub newest: i32,
+    pub oldest: i32,
 }
 
 #[derive(serde::Serialize)]
@@ -1591,6 +1604,17 @@ pub struct LotwDownloadReply {
 }
 
 pub fn lotw_download(args: &LotwDownloadArgs) -> Result<LotwDownloadReply, String> {
+    LOTW_RECEIVED.store(0, Ordering::Relaxed);
+    let reply = lotw_download_watched(args);
+    LOTW_RECEIVED.store(-1, Ordering::Relaxed);
+    reply
+}
+
+/// How many bytes of the LoTW report being downloaded have arrived (LOTW_PROGRESS), as Nexus's
+/// Sync tray shows them; -1 with no download running.
+pub static LOTW_RECEIVED: AtomicI64 = AtomicI64::new(-1);
+
+fn lotw_download_watched(args: &LotwDownloadArgs) -> Result<LotwDownloadReply, String> {
     let query = tempo_core::lotw::LotwQuery {
         username: args.username.clone(),
         password: args.password.clone(),
@@ -1598,11 +1622,15 @@ pub fn lotw_download(args: &LotwDownloadArgs) -> Result<LotwDownloadReply, Strin
     };
     let own_from = args.own_from.as_deref().filter(|s| !s.trim().is_empty());
     let body = {
-        let url = match own_from {
-            Some(from) => tempo_core::lotw::build_own_report_url(&query, Some(from)),
-            None => tempo_core::lotw::build_report_url(&query),
+        let url = match (own_from, args.year) {
+            (Some(from), _) => tempo_core::lotw::build_own_report_url(&query, Some(from)),
+            (None, Some(y)) => tempo_core::lotw::build_year_report_url(&query, y.year, y.newest, y.oldest),
+            (None, None) => tempo_core::lotw::build_report_url(&query),
         };
-        lotw::fetch_report(&url)?
+        lotw::fetch_report_watched(&url, &|got| {
+            LOTW_RECEIVED.store(i64::try_from(got).unwrap_or(i64::MAX), Ordering::Relaxed);
+            true
+        })?
     }; // the URL carries the password -- dropped here, never logged
     checked_lotw_report(body, own_from.is_some())
 }
@@ -1610,11 +1638,14 @@ pub fn lotw_download(args: &LotwDownloadArgs) -> Result<LotwDownloadReply, Strin
 /// What LOTW_DOWNLOAD hands on, or why not: a real LoTW report, complete to its end marker; the
 /// high-water only from a confirmations report. Separate from the fetch so it is tested offline.
 fn checked_lotw_report(body: String, own_records: bool) -> Result<LotwDownloadReply, String> {
+    if tempo_core::lotw::is_login_refused(&body) {
+        // LoTW sends its sign-in page with HTTP 200 for a wrong username or password.
+        return Err("LoTW did not accept your username or password (your LoTW website login).".to_string());
+    }
     if !tempo_core::lotw::is_lotw_adif(&body) {
-        // The Nexus desktop's wording: the login worked (a wrong password fails earlier).
-        return Err("LoTW answered, but the download was not the report file it should have been. Your \
-                    username and password are fine -- this is not a login problem. LoTW may be returning \
-                    an error page, or may be down for maintenance. Try again shortly."
+        // As the Nexus desktop: any other page says nothing about the login either way.
+        return Err("LoTW answered with a page that is not a report. LoTW may be down for maintenance. \
+                    Try again shortly."
             .to_string());
     }
     // Complete only with LoTW's end marker (the Nexus desktop's is_complete_lotw_body): every
@@ -1655,6 +1686,22 @@ mod lotw_download_tests {
     #[test]
     fn error_page_is_refused() {
         assert!(checked_lotw_report("<html><body>LoTW is down for maintenance</body></html>".into(), false).is_err());
+    }
+
+    #[test]
+    fn a_refused_login_is_called_that() {
+        let page = "<html><body><p>Username/password incorrect</p></body></html>";
+        let e = checked_lotw_report(page.into(), false).err().expect("refused");
+        assert!(e.contains("did not accept your username or password"), "{e}");
+    }
+
+    #[test]
+    fn jimmys_year_request_is_read() {
+        let a: super::LotwDownloadArgs = serde_json::from_str(
+            r#"{"username":"u","password":"p","since":null,"ownFrom":null,"year":{"year":2026,"newest":2027,"oldest":2025}}"#,
+        ).expect("args");
+        let y = a.year.expect("year");
+        assert_eq!((y.year, y.newest, y.oldest), (2026, 2027, 2025));
     }
 
     #[test]

@@ -945,6 +945,7 @@ namespace WSJTX_Controller
         // which TQSL requires it to match. Otherwise the contact is left as it is. Only for a
         // station in the United States or Canada; the review note that named the difference loses
         // it. Returns the contacts changed and the old values replaced.
+        internal const string OwnStateRepairKey = "own_state_repair_last_fixed";
         public (int Fixed, List<string> Was) RepairOwnStates()
         {
             var was = new List<string>();
@@ -1095,25 +1096,30 @@ namespace WSJTX_Controller
         // (APP_LoTW_LASTQSL), as the Nexus desktop asks -- seconds instead of the whole history.
         // The rules that keep it from missing one are Nexus's: LoTW's own time, not this PC's; only
         // a complete report (the engine refuses a cut-off one); the high-water moves only after a
-        // clean merge (the caller then calls SaveLotwHighWater), and is kept per username, so a
+        // clean merge, and is kept per username, so a
         // different account starts with everything. full: everything again.
-        private static string LotwHighWaterKey(string user) => "lotwLastQsl|" + (user ?? "").Trim().ToUpperInvariant();
-
-        // A full download sends no date: Nexus's own request then asks LoTW for everything since
-        // 1900-01-01 (tempo_core::lotw FULL_HISTORY_SINCE, since Nexus 1.18 -- #399), where LoTW
-        // given no date at all would send only what came after the account's last download.
-        public static (string adif, string highWater, string error) DownloadLotwConfirmations(string user, string pass, bool full)
-        {
-            string since = full ? null : NexusLogbook.GetMeta(LotwHighWaterKey(user));
-            var r = new ExternalDataClient().DownloadLotw(user, pass, since, null, out string error);
-            return r == null ? (null, null, error) : (r.Adif ?? "", r.HighWater, null);
-        }
-
-        // After a clean merge only. No high-water (an empty answer) keeps the one there is.
-        public static void SaveLotwHighWater(string user, string highWater)
-        {
-            if (!string.IsNullOrWhiteSpace(highWater)) NexusLogbook.SetMeta(LotwHighWaterKey(user), highWater.Trim());
-        }
+        // Without a high-water the history comes a year at a time -- see LotwConfirmations, which
+        // holds the steps for the Logbook window and the automatic sync alike.
+        internal LotwConfirmations LotwDownload(string user, string pass, Func<string, bool, System.Threading.Tasks.Task<bool>> import, Action<string> status)
+            => new LotwConfirmations
+            {
+                Get = NexusLogbook.GetMeta,
+                Set = NexusLogbook.SetMeta,
+                OldestContactYear = () =>
+                {
+                    var rows = Client.Rows();
+                    if (rows.Error != null) return (null, rows.Error);
+                    var dated = rows.Rows.Where(q => q.WhenUnix > 0).ToList();
+                    return (dated.Count == 0 ? (int?)null : DateTimeOffset.FromUnixTimeSeconds((long)dated.Min(q => q.WhenUnix)).UtcDateTime.Year, null);
+                },
+                Fetch = (since, year) =>
+                {
+                    var r = new ExternalDataClient().DownloadLotw(user, pass, since, null, out string error, year);
+                    return (r, error);
+                },
+                Import = import,
+                Status = status,
+            };
 
         // QRZ: always the whole logbook -- QRZ's "modified since" follows a record's own edit date,
         // not its confirmation, and lost confirmations that way (2026-07-09).

@@ -730,8 +730,9 @@ namespace WSJTX_Controller
 
         // LoTW and QRZ Logbook downloads, fetched by Nexus's own code in the engine host
         // (LOTW_DOWNLOAD / QRZ_DOWNLOAD, 2026-10-02) instead of Jimmy's own HTTP clients. A first
-        // full LoTW pull can take minutes (Nexus bounds its fetch at ten).
-        private const int DownloadTimeoutMs = 11 * 60_000;
+        // full LoTW pull can take long: Nexus goes on for up to an hour while data keeps arriving
+        // (1.27.0-beta.3, #791) and ends it itself, so our limit only has to be past that.
+        private const int DownloadTimeoutMs = 11 * 60_000, LotwTimeoutMs = 65 * 60_000;
 
         public sealed class LotwDownloadResult
         {
@@ -739,17 +740,34 @@ namespace WSJTX_Controller
             public string HighWater { get; set; }   // LoTW's APP_LoTW_LASTQSL; null = keep the old one
         }
 
+        // One year of contacts out of a whole-history download (see LotwConfirmations).
+        public sealed class LotwYear
+        {
+            public int Year { get; set; }
+            public int Newest { get; set; }
+            public int Oldest { get; set; }
+        }
+
         // since: confirmations matched since this LoTW high-water (null = everything). ownFrom:
         // instead, the own-records report (which uploads LoTW holds) from this QSO date.
-        public LotwDownloadResult DownloadLotw(string username, string password, string since, DateTime? ownFrom, out string error)
+        public LotwDownloadResult DownloadLotw(string username, string password, string since, DateTime? ownFrom, out string error, LotwYear year = null)
         {
             if (TestModeGuard.IsTestMode) { error = "Blocked in test mode -- no real LoTW traffic."; return null; }
-            var args = new { username = (username ?? "").Trim(), password = (password ?? "").Trim(), since, ownFrom = ownFrom?.ToString("yyyy-MM-dd") };
-            string payload = ParseOkOrError(SendCommand("LOTW_DOWNLOAD " + JsonSerializer.Serialize(args, JsonOptions), DownloadTimeoutMs), out error);
+            var args = new { username = (username ?? "").Trim(), password = (password ?? "").Trim(), since, ownFrom = ownFrom?.ToString("yyyy-MM-dd"), year };
+            string payload = ParseOkOrError(SendCommand("LOTW_DOWNLOAD " + JsonSerializer.Serialize(args, JsonOptions), LotwTimeoutMs), out error);
             if (payload == null) return null;
             try { return JsonSerializer.Deserialize<LotwDownloadResult>(payload, JsonOptions); }
             catch (Exception ex) { error = "Could not read the LoTW download: " + ex.Message; return null; }
         }
+
+        // How many bytes of the LoTW report now downloading have arrived; null with none running.
+        public long? LotwReceivedBytes() =>
+            long.TryParse(ParseOkOrError(SendCommand("LOTW_PROGRESS", FastTimeoutMs), out _), out long n) && n >= 0 ? n : (long?)null;
+
+        internal static string LotwReceivedText(long bytes) =>
+            bytes <= 0 ? "Still waiting for LoTW to answer."
+            : bytes < 1_000_000 ? $"{Math.Max(1, bytes / 1000)} kilobytes received from LoTW so far."
+            : $"{(bytes / 1_000_000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} megabytes received from LoTW so far.";
 
         // The whole QRZ Logbook as ADIF ("" for an empty logbook), or null with the reason.
         public string DownloadQrzLogbook(string apiKey, out string error)
@@ -1045,7 +1063,7 @@ namespace WSJTX_Controller
                 error = resp.Length > 4 ? resp.Substring(4) : "Unknown error.";
                 return null;
             }
-            error = "Unexpected response from engine host.";
+            error = resp.Length == 0 ? "The engine ended the request without an answer." : "Unexpected response from engine host.";
             return null;
         }
 
@@ -1053,7 +1071,9 @@ namespace WSJTX_Controller
         // deliberately not shared code with it (that method is private to WsjtxClient and this
         // class is intentionally standalone), but the same bounded-timeout, never-throws
         // discipline, since a hung/slow engine host must never hang the caller either.
-        private static string SendCommand(string command, int timeoutMs)
+        internal static int? TestControlPortOverride;
+
+        internal static string SendCommand(string command, int timeoutMs)
         {
             using (var client = new TcpClient())
             {
@@ -1074,7 +1094,7 @@ namespace WSJTX_Controller
                 // response" contract (WsjtxClient.Direct.cs).
                 try
                 {
-                    var connectTask = client.ConnectAsync(System.Net.IPAddress.Loopback, NativeEngineClient.ControlPort).ObserveFault();
+                    var connectTask = client.ConnectAsync(System.Net.IPAddress.Loopback, TestControlPortOverride ?? NativeEngineClient.ControlPort).ObserveFault();
                     if (!connectTask.Wait(Math.Min(timeoutMs, 3000)) || !client.Connected) return null;
 
                     using (var stream = client.GetStream())
@@ -1083,7 +1103,8 @@ namespace WSJTX_Controller
                         stream.ReadTimeout = timeoutMs;
                         byte[] cmd = Encoding.UTF8.GetBytes(command + "\n");
                         stream.Write(cmd, 0, cmd.Length);
-                        client.Client.Shutdown(SocketShutdown.Send);
+                        // Our sending side stays open (2027-01-01, KF4CCG): Windows cuts a half-closed
+                        // connection off after 120 seconds, which lost every answer slower than that.
 
                         using (var ms = new MemoryStream())
                         {

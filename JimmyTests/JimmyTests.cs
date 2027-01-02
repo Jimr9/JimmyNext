@@ -987,7 +987,9 @@ static class JimmyTests
                 string seed = Path.Combine(work, "seed.adi");
                 File.WriteAllText(seed, "test\n<eoh>\n" + Rec("LT1", "001000", "KB0UZT") + Rec("LT2", "001100", "KB0UZT") + Rec("LT3", "001200", "KB0UZT") +
                     Rec("LX9", "001300", "W9OTHER") + Rec("LH1", "001400", "KB0UZT", F("APP_JIMMY_TQSL_LOCATION", "Nowhere Jimmy Test")) +
-                    Rec("LE1", "001500", "KB0UZT"));
+                    Rec("LE1", "001500", "KB0UZT") +
+                    Rec("LC1", "001600", "G3ABC", F("MY_CNTY", "ENGLAND,SURREY")) + Rec("LC2", "001700", "JA1ABC", F("MY_CNTY", "10,1001")) +
+                    Rec("LC3", "001800", "W9OTHER", F("MY_CNTY", "ND,ward")));
                 client.Import(seed);
                 NexusLogbook.Refresh(force: true);
                 var svc = new NexusLogbookService();
@@ -1007,6 +1009,38 @@ static class JimmyTests
                 Check("LoTW: a contact edited while TQSL signs it is not marked, and stays pending",
                     prep.Signed == 1 && edited.State == "saved" && res.State == "stamped" && res.Stamped == 0 && res.Changed == 1 && Lotw("LE1") == "none", true);
                 var e1 = row("LE1"); e1.Comment = ""; client.Edit(e1.Id, e1.EditKey, e1);   // LE1 now goes with the batches below
+
+                // Our own county as TQSL takes it is Nexus's job (2027-01-01, Nexus #730): in the file
+                // only, and the contact is still marked afterwards.
+                string cty = Path.Combine(work, "county.adi");
+                var cprep = svc.LotwPrepare(new[] { ("LC1", "001600"), ("LC2", "001700"), ("LC3", "001800") }
+                    .Select(c => AdifImporter.BuildDedupKey(c.Item1, "20m", "FT8", "20260901", c.Item2)).ToArray(), cty);
+                string SentCounty(string call)
+                {
+                    string rec = File.ReadAllText(cty).Split(new[] { "<EOR>", "<eor>" }, StringSplitOptions.None).FirstOrDefault(x => x.Contains($"<CALL:3>{call}")) ?? "missing";
+                    var m = System.Text.RegularExpressions.Regex.Match(rec, @"<MY_CNTY:(\d+)>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    return rec == "missing" ? rec : m.Success ? rec.Substring(m.Index + m.Length, int.Parse(m.Groups[1].Value)) : "none";
+                }
+                CheckStr("LoTW file: an English county is left out, Japan's goes without the state, a US one as stored",
+                    $"{SentCounty("LC1")}; {SentCounty("LC2")}; {SentCounty("LC3")}", "none; 1001; ND,ward");
+                var cres = svc.LotwResult(cprep.Batch, 0, 0, "12:00:00 PM Final Status: Success (0)");
+                Check("LoTW: the log keeps the county as it was, and all three are marked sent",
+                    cres.Stamped == 3 && row("LC1").ExtraValue("MY_CNTY") == "ENGLAND,SURREY" && Lotw("LC1") == "pending", true);
+
+                // And for a new contact: Nexus's answer as it is (OWN_LOCATION).
+                string OwnCounty(string call, string state, string county)
+                {
+                    using (var tcp = new System.Net.Sockets.TcpClient("127.0.0.1", port))
+                    using (var io = tcp.GetStream())
+                    {
+                        var line = Encoding.UTF8.GetBytes($"OWN_LOCATION {{\"call\":\"{call}\",\"state\":\"{state}\",\"county\":\"{county}\"}}\n");
+                        io.Write(line, 0, line.Length);
+                        string reply = new StreamReader(io).ReadLine() ?? "";
+                        using (var doc = System.Text.Json.JsonDocument.Parse(reply.Substring(3))) return doc.RootElement.GetProperty("myCnty").GetString() ?? "none";
+                    }
+                }
+                CheckStr("New contact's county: US, England, a Puerto Rico call living in Florida",
+                    $"{OwnCounty("KC8NFN", "ND", "Ward")}; {OwnCounty("G3ABC", "ENGLAND", "SURREY")}; {OwnCounty("KP4ABC", "FL", "Duval")}", "ND,Ward; none; FL,Duval");
 
                 async Task<(bool ok, TqslUploadClient c)> AltU()
                 {
@@ -1316,6 +1350,8 @@ static class JimmyTests
         NexusLogbook.TestFolderOverride = Path.Combine(work, "NexusLog");
         NexusLogbook.TestPortOverride = port;
         NexusLogbook.TestForceActive = true;
+        // A call's country is asked of the engine (2026-12-17): of this test's own.
+        ExternalDataClient.TestControlPortOverride = port;
         try
         {
             using (LogbookOnlyEngine.Start(engineExe, Path.Combine(work, "NexusLog"), Path.Combine(work, "appdata"), port, token))
@@ -1460,7 +1496,7 @@ static class JimmyTests
                     LogbookBooks.StationCallNow = () => "KB0UZT";
                     var pend = new NexusLogbookService().GetPendingUploads("LOTW").Where(q => q.Callsign == "K7PRK").ToList();
                     LogbookBooks.StationCallNow = () => null;
-                    var plan = TqslUploadClient.PlanBatches(pend, "Home", tqsl, null);
+                    var plan = TqslUploadClient.PlanBatches(pend, "Home", tqsl);
                     Console.WriteLine($"  LoTW plan: {pend.Count} pending ({string.Join(",", pend.Select(p => p.StationCall))}), {LogbookBooks.LastHeldForOtherCall} held for another call, {plan.Count} batch(es)" +
                         string.Concat(plan.Select(b => $"; {b.Location} held: {b.HeldWhy ?? "no"}")));
                     Check("LoTW: both contacts sign with the location they were logged at, not the configured one",
@@ -1508,6 +1544,7 @@ static class JimmyTests
         finally
         {
             RuleLibrary.ClubLog = prevClubLog;
+            ExternalDataClient.TestControlPortOverride = null;
             StationLocation.SetForTest(null, null);
             NexusLogbook.Reset();
             NexusLogbook.TestFolderOverride = null; NexusLogbook.TestPortOverride = null; NexusLogbook.TestForceActive = null;
@@ -2035,6 +2072,7 @@ static class JimmyTests
         HotkeyConfigNewActionConflictTests();
         HotkeyHelpReferenceParityTests();
         RadioWindowTests();
+        LotwConfirmationsTests();
         TxLevelPerBandDurablePersistenceTests();
         TxLevelDbStepTests();
         RxTxFreqControlsFeatureTests();
@@ -18731,6 +18769,8 @@ static class JimmyTests
         Check("Stepped down, running late, skipped periods", DirectDecodeLoad.StatusText(late) == "FT8, JTDX Easy (stepped down), 1 of 1 core, 2.8 seconds, running late, 3 periods skipped.", true);
         var std = new DirectDecodeLoad { Tier = "Ft4", Preset = null, Threads = 1, Cores = 8, MedianMs = 600 };
         Check("FT4 Standard: time only", DirectDecodeLoad.StatusText(std) == "FT4, Standard decoder, 1 of 8 cores, 0.6 seconds.", true);
+        var ft2 = new DirectDecodeLoad { Tier = "Ft2", Threads = 1, Cores = 8, MedianMs = 1400, DeepLate = true };
+        Check("FT2 on Deep running late", DirectDecodeLoad.StatusText(ft2) == "FT2, Standard decoder, 1 of 8 cores, 1.4 seconds, Deep runs late.", true);
 
         Check("Step down under Keen: until it keeps up",
             WsjtxClient.Ft8StepDownChange(new DirectFt8StepDown { Chosen = "keen", From = "keen", To = "easy" }) == " JTDX preset now Easy until it keeps up.", true);
@@ -20695,35 +20735,33 @@ static class JimmyTests
             Q("K6FF", "Home", locs["Home"].Fingerprint, "W0JR/P"),    // callsign not the location's
             Q("K7GG", Controller.TqslNoLocation, null),
         };
-        var plan = TqslUploadClient.PlanBatches(pending, "Home", locs, null);
+        var plan = TqslUploadClient.PlanBatches(pending, "Home", locs);
         string Where(string call) { var b = plan.First(x => x.Qsos.Any(q => q.Callsign == call)); return b.HeldWhy == null ? b.Location : "held"; }
         CheckStr("tqsl: legacy uses the configured location", Where("K1AA"), "Home");
         CheckStr("tqsl: portable contact signs with its own location", Where("K2BB"), "Park");
         Check("tqsl: one run per location", plan.Count(b => b.HeldWhy == null && b.Location == "Home") == 1
-            && plan.First(b => b.HeldWhy == null && b.Location == "Home").Qsos.Count == 2, true);
-        CheckStr("tqsl: changed location held", Where("K4DD"), "held");
+            && plan.First(b => b.HeldWhy == null && b.Location == "Home").Qsos.Count == 3, true);
+        CheckStr("tqsl: a location changed since is signed as it is now", Where("K4DD"), "Park");
         CheckStr("tqsl: deleted location held", Where("K5EE"), "held");
         CheckStr("tqsl: callsign mismatch held", Where("K6FF"), "held");
-        CheckStr("tqsl: no location at logging held", Where("K7GG"), "held");
+        CheckStr("tqsl: no location at logging uses the configured one", Where("K7GG"), "Home");
+        Check("tqsl: ...and none configured still says so", TqslUploadClient.PlanBatches(pending, "", locs).First(b => b.Qsos.Any(q => q.Callsign == "K7GG")).HeldWhy.Contains("not configured"), true);
 
-        // Handoff 32 (2026-10-12): a location that could not be recorded at logging is not a
-        // "changed" location, the editor and the upload judge it the same way, and a repaired
-        // contact can be signed.
+        // 2027-01-01 (KF4CCG), Nexus's rule: the location is used by its name. Details that were not
+        // recorded, or that QRZ gave back cut at the first "|", hold nothing and are no "change".
         string Why(string call, List<TqslUploadClient.Batch> p) => p.First(x => x.Qsos.Any(q => q.Callsign == call)).HeldWhy ?? "";
         var n0 = new List<LogbookDb.PendingUploadQso>
         {
             Q("N0BUZ", "Home", Controller.TqslLocationMissing),   // the location was not in TQSL when logged
             Q("K8HH", "Home", ""),                                 // named, details never recorded
-            Q("K4DD", "Park", "old|fingerprint"),
+            Q("W1AW/4GA", "Home", "W0JR"),                         // as QRZ gave KF4CCG's back
+            Q("K5EE", "Gone", "x"),
         };
-        var held = TqslUploadClient.PlanBatches(n0, "Home", locs, null);
-        Check("tqsl: a location not recorded at logging is held as NOT RECORDED, never as changed",
-            Why("N0BUZ", held).Contains("was not available in TQSL when these contacts were logged") && !Why("N0BUZ", held).Contains("changed"), true);
-        Check("tqsl: details never recorded say so", Why("K8HH", held).Contains("were not recorded"), true);
-        Check("tqsl: a real change still says changed", Why("K4DD", held).Contains("was changed in TQSL after"), true);
-        Check("tqsl: every hold says how to repair it", new[] { "N0BUZ", "K8HH", "K4DD" }.All(c => Why(c, held).Contains("Edit Selected") && Why(c, held).Contains("Change TQSL location")), true);
-        Check("the editor's sentence for the same contact agrees",
-            TqslStationData.StatusSentence(TqslStationData.Judge("Home", Controller.TqslLocationMissing, "W0JR", locs), "Home").Contains("was not available when this contact was logged"), true);
+        var held = TqslUploadClient.PlanBatches(n0, "Home", locs);
+        Check("tqsl: details missing or cut short are signed with the named location", new[] { "N0BUZ", "K8HH", "W1AW/4GA" }.All(c => Why(c, held) == ""), true);
+        Check("tqsl: a location gone from TQSL says how to repair it", Why("K5EE", held).Contains("no longer exists") && Why("K5EE", held).Contains("Edit Selected"), true);
+        CheckStr("the editor says the same of a cut one", TqslStationData.StatusSentence(TqslStationData.Judge("Home", "W0JR", "W0JR", locs), "Home"), "Location 'Home' is recorded, and TQSL has it.");
+        Check("...and of one that did change", TqslStationData.StatusSentence(TqslStationData.Judge("Home", "W0JR|EN35|MN||||", "W0JR", locs), "Home").Contains("signed with the location as it is now"), true);
         Check("...and for a healthy one", TqslStationData.Judge("Home", locs["Home"].Fingerprint, "W0JR", locs) == TqslStationData.Recorded.Ok, true);
 
         // Choosing the location in the editor: its details shown first, another station's refused,
@@ -20741,8 +20779,8 @@ static class JimmyTests
         Check("save: another station's location is refused", ContactEditDlg.TqslProblem("Home", locs["Home"].Fingerprint, "K9OTHER", locs, null) != null, true);
         Check("save: both boxes empty (an older contact) is fine", ContactEditDlg.TqslProblem("", "", "W0JR", locs, null) == null, true);
         var repaired = new List<LogbookDb.PendingUploadQso> { Q("N0BUZ", "Home", locs["Home"].Fingerprint), Q("K8HH", "Home", "") };
-        var after32 = TqslUploadClient.PlanBatches(repaired, "Home", locs, null);
-        Check("a repaired contact is signed with its location; the unrepaired one stays held", Why("N0BUZ", after32) == "" && Why("K8HH", after32) != "", true);
+        var after32 = TqslUploadClient.PlanBatches(repaired, "Home", locs);
+        Check("a repaired contact is signed with its location", Why("N0BUZ", after32) == "", true);
 
         // Every other field the contact carries is editable under the protected opt-in; what a
         // service owns is not, and is never lost by an edit.
@@ -20800,8 +20838,8 @@ static class JimmyTests
         }
         finally { StationLocation.SetForTest(null, null); }
 
-        Check("tqsl: unreadable station data holds stamped, not legacy",
-            TqslUploadClient.PlanBatches(pending, "Home", null, "missing").Where(b => b.HeldWhy == null).SelectMany(b => b.Qsos).Select(q => q.Callsign).SequenceEqual(new[] { "K1AA" }), true);
+        Check("tqsl: unreadable station data holds nothing; TQSL itself decides",
+            TqslUploadClient.PlanBatches(pending, "Home", null).All(b => b.HeldWhy == null), true);
     }
 
     // Display time zone and the contest calendar (2026-10-05): UTC by default; a real zone with its
@@ -27860,6 +27898,130 @@ static class JimmyTests
     // (one ordered definition). This guard fails if a newly added HotkeyAction is left out
     // of that list -- the exact regression that dropped Report Clock Sync Status and the
     // four advanced-layout navigation commands from the old hand-maintained BuildHelpText.
+    // LoTW downloads (2027-01-01, KF4CCG: all 16 of his failed). The engine connection must stay
+    // open both ways while it waits -- Windows cuts a half-closed one off after 120 seconds -- and a
+    // first download goes a year at a time, as the Nexus desktop's does.
+    static bool AskSlowEngine(int answerAfterMs, Func<int, string> send, out string reply)
+    {
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        bool halfClosed = false;
+        var server = new Thread(() =>
+        {
+            using (var c = l.AcceptTcpClient())
+            using (var s = c.GetStream())
+            {
+                while (s.ReadByte() is int b && b != '\n' && b >= 0) { }
+                halfClosed = c.Client.Poll(300_000, SelectMode.SelectRead) && c.Client.Available == 0;
+                Thread.Sleep(answerAfterMs);
+                try { s.Write(System.Text.Encoding.UTF8.GetBytes("OK done\n")); } catch (IOException) { }
+            }
+        }) { IsBackground = true };
+        server.Start();
+        reply = send(((IPEndPoint)l.LocalEndpoint).Port);
+        server.Join(5000);
+        l.Stop();
+        return halfClosed;
+    }
+
+    static string SendThroughExternalData(int port)
+    {
+        ExternalDataClient.TestControlPortOverride = port;
+        try { return ExternalDataClient.SendCommand("LOTW_DOWNLOAD {}", 300_000); }
+        finally { ExternalDataClient.TestControlPortOverride = null; }
+    }
+
+    static void CheckEq<T>(string what, T got, T want)
+        => Check(what + (Equals(got, want) ? "" : $" [got: {got}]"), Equals(got, want), true);
+
+    // Takes over two minutes, so not in the full run: --only SlowEngineAnswerTests.
+    static void SlowEngineAnswerTests()
+    {
+        Console.WriteLine("\n── An engine answer after 130 seconds ──");
+        AskSlowEngine(130_000, SendThroughExternalData, out string reply);
+        CheckEq("an answer that takes 130 seconds still arrives", reply, "OK done");
+    }
+
+    static void LotwConfirmationsTests()
+    {
+        Console.WriteLine("\n── LoTW confirmations download ──");
+        bool half = AskSlowEngine(0, SendThroughExternalData, out string answer);
+        CheckEq("engine request: the answer arrives", answer, "OK done");
+        CheckEq("engine request: our side stays open while we wait", half, false);
+        half = AskSlowEngine(0, port => new NexusLogClient(port).Flush(), out answer);
+        CheckEq("logbook request: the answer arrives", answer, "OK done");
+        CheckEq("logbook request: our side stays open while we wait", half, false);
+
+        var meta = new Dictionary<string, string>();
+        var asked = new List<string>();
+        var merged = new List<string>();
+        int failYear = 0, dirtyYear = 0;
+        Action during = null;
+        LotwConfirmations Make() => new LotwConfirmations
+        {
+            Get = k => meta.TryGetValue(k, out var x) ? x : null,
+            Set = (k, x) => meta[k] = x,
+            UtcNow = () => new DateTime(2027, 1, 1, 15, 0, 0, DateTimeKind.Utc),
+            OldestContactYear = () => (2025, null),
+            Fetch = (since, y) =>
+            {
+                asked.Add(y == null ? "since " + since : $"{y.Year} of {y.Newest}-{y.Oldest}");
+                during?.Invoke();
+                if (y != null && y.Year == failYear) return (null, "LoTW: server returned HTTP 503");
+                return (new ExternalDataClient.LotwDownloadResult { Adif = y?.Year.ToString() ?? "new", HighWater = y?.Year == 2027 ? "2027-01-01 14:00:00" : "2026-12-30 01:02:03" }, null);
+            },
+            Import = (adif, last) => { merged.Add(adif + (last ? " last" : "")); return Task.FromResult(adif != dirtyYear.ToString()); },
+        };
+        LotwConfirmations.Outcome Run(bool full = false)
+        {
+            asked.Clear(); merged.Clear();
+            return Task.Run(() => Make().RunAsync("kf4ccg", full)).GetAwaiter().GetResult();   // off any window's thread an earlier test left
+        }
+        string Since() => meta.TryGetValue("lotwLastQsl|KF4CCG", out var x) ? x : "";
+
+        failYear = 2026;
+        var o = Run();
+        CheckEq("first download: a year at a time, newest first, stopping where LoTW does", string.Join(", ", asked), "2027 of 2027-2025, 2026 of 2027-2025");
+        CheckEq("the reason and the place are told", o.Error, "LoTW did not send the confirmations of your 2026 contacts, part 2 of 3: LoTW: server returned HTTP 503. The next download continues from 2026. New confirmations always come first.");
+        CheckEq("an unfinished history leaves no high-water", Since(), "");
+        failYear = 0;
+        o = Run();
+        CheckEq("the next download continues from that year", string.Join(", ", asked), "since 2027-01-01 14:00:00, 2026 of 2027-2025, 2025 of 2027-2025");
+        CheckEq("only the oldest year is the last part", string.Join(", ", merged), "new, 2026, 2025 last");
+        CheckEq("finished", o.Ok, true);
+        CheckEq("the high-water is the new confirmations' own", Since(), "2026-12-30 01:02:03");
+        Run();
+        CheckEq("after that, only what is new", string.Join(", ", asked), "since 2026-12-30 01:02:03");
+        CheckEq("and the high-water moves on", Since(), "2026-12-30 01:02:03");
+
+        dirtyYear = 2026;
+        o = Run(full: true);
+        CheckEq("Download everything again starts at the newest year", asked[0], "2027 of 2027-2025");
+        CheckEq("a part that did not merge stops there, with no high-water", o.ImportFailed && Since() == "", true);
+        dirtyYear = 0;
+        Run();
+        CheckEq("and is asked for again, after the new confirmations", string.Join(", ", asked), "since 2027-01-01 14:00:00, 2026 of 2027-2025, 2025 of 2027-2025");
+
+        // #791: a year LoTW cannot deliver does not hold back the new confirmations, and two
+        // downloads never run at once.
+        meta.Clear(); meta["lotwSweepYear|KF4CCG"] = "2026"; meta["lotwSweepSince|KF4CCG"] = "x"; failYear = 2026;
+        LotwConfirmations.Outcome second = null;
+        during = () => second ??= Make().RunAsync("kf4ccg", false).GetAwaiter().GetResult();
+        o = Run();
+        during = null; failYear = 0;
+        CheckEq("an owed year that fails: the new confirmations are in", string.Join(", ", merged) + "; " + o.Parts + " " + (o.Error ?? "").Contains("New confirmations always come first"), "new; 1 True");
+        CheckEq("and the place is kept, with the new high-water", meta["lotwSweepYear|KF4CCG"] + " " + meta["lotwSweepSince|KF4CCG"] + Since(), "2026 2026-12-30 01:02:03");
+        CheckEq("how much has arrived", string.Join(" ", new long[] { 0, 700, 345_678, 12_345_678 }.Select(ExternalDataClient.LotwReceivedText)),
+            "Still waiting for LoTW to answer. 1 kilobytes received from LoTW so far. 345 kilobytes received from LoTW so far. 12.3 megabytes received from LoTW so far.");
+        CheckEq("a second download meanwhile is refused", second?.Error, "a LoTW download is already running. Try again when it finishes.");
+
+        // Download everything again pressed while a part was downloading: the old one moves nothing.
+        meta.Clear(); meta["lotwSweepYear|KF4CCG"] = "2026"; meta["lotwSweepSince|KF4CCG"] = "x";
+        during = () => { meta["lotwSweepYear|KF4CCG"] = ""; meta["lotwSweepSince|KF4CCG"] = ""; };
+        Run();
+        CheckEq("a download that was started over does not move the new one's place", asked.Count == 1 && meta["lotwSweepYear|KF4CCG"] == "" && Since() == "", true);
+    }
+
     // The Radio window's rules (2026-12-29): what each line says, and what each key sends to Nexus.
     private delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
@@ -27955,6 +28117,9 @@ static class JimmyTests
         CheckStr("Ctrl+R by default", HotkeyConfig.FormatKeys(HotkeyConfig.Defaults[HotkeyAction.OpenRadioWindow]), "Ctrl+R");
         Check("Works in the chat windows too", HotkeyConfig.WorksInProtocolWindows.Contains(HotkeyAction.OpenRadioWindow), true);
         Check("Station keys do nothing in the Radio window", HotkeyConfig.WorksInRadioWindow.Contains(HotkeyAction.LookupStation), false);
+        Check("Upload works in every window", Enum.GetValues(typeof(HotkeyWindow)).Cast<HotkeyWindow>().All(x => HotkeyConfig.WorksIn(HotkeyAction.UploadLotw, x)), true);
+        Check("No default key clashes in any window", HotkeyConfig.Defaults.All(a => a.Value == System.Windows.Forms.Keys.None
+            || HotkeyConfig.Defaults.All(b => b.Key == a.Key || b.Value != a.Value || !HotkeyConfig.CanClash(a.Key, b.Key))), true);
 
         // The mode check after a move (WsjtxClient.CheckRadioMode).
         DirectRadioStatus Radio(string mode, bool tx = false) => new DirectRadioStatus { CatOk = true, RigMode = mode, Transmitting = tx };
@@ -28085,6 +28250,20 @@ static class JimmyTests
             list.SelectedIndex = At("rfGain");
             Call("RefreshView");
             Check("and it follows once left, with the selection kept", At("notch") < 0 && In(readings, "notch") >= 0 && (list.SelectedItem.ToString()).StartsWith("RF gain,"), true);
+            // Main-window keys pressed here (2027-01-01): those that fit work, the rest say where they do.
+            typeof(Controller).GetField("formLoaded", any).SetValue(ctrl, true); typeof(Controller).GetField("wsjtxClient", any).SetValue(ctrl, wc);
+            string Press(HotkeyAction a)
+            {
+                int before = ctrl.NotificationHistory.Count;
+                var msg = new System.Windows.Forms.Message();
+                bool taken = ctrl.HandleRadioWindowKey(ref msg, HotkeyConfig.Defaults[a], false);
+                var now = ctrl.NotificationHistory.Snapshot();
+                return taken && now.Count > before ? now.Any(e => e.Text.Contains("works in the main window")) ? "elsewhere" : "answered" : taken ? "silent" : "not taken";
+            }
+            CheckStr("PSK Reporter, clock and frequencies are answered here", string.Join(", ", new[] { HotkeyAction.PSKReporter, HotkeyAction.ClockStatus, HotkeyAction.AnnounceFreq }.Select(Press)), "answered, answered, answered");
+            CheckStr("Next call says it works in the main window", Press(HotkeyAction.NextCall), "elsewhere");
+            Check("with the key named", ctrl.NotificationHistory.Snapshot().Any(e => e.Text == "Alt+N works in the main window"), true);
+            typeof(Controller).GetField("formLoaded", any).SetValue(ctrl, false);
             var atu = typeof(WsjtxClient).GetField("_atuRequestInFlight", any);
             atu.SetValue(wc, true);
             bool closed = false; w.FormClosed += (s, e) => closed = true;

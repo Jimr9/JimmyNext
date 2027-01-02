@@ -70,7 +70,7 @@ pub fn log_path(dir: &Path) -> PathBuf {
 }
 
 /// cty.dat's entity name for a call -- Nexus's `country_of`.
-fn country_of(call: &str) -> Option<String> {
+pub(crate) fn country_of(call: &str) -> Option<String> {
     propagation::dxcc::resolve(call).map(|i| i.entity.to_string())
 }
 

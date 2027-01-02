@@ -150,11 +150,11 @@ namespace WSJTX_Controller
 
             // Each contact is signed with the TQSL station location recorded when it was logged
             // (2026-10-04), one TQSL run per location -- so a profile change or a restart can never
-            // send a portable contact from home. A contact whose location cannot be used as
-            // recorded is held, with the reason; contacts from before this (no location recorded)
-            // are signed with the configured location, as always.
-            var locations = TqslStationData.Load(out string loadError);
-            var batches = PlanBatches(pending, stationLocation, locations, loadError);
+            // send a portable contact from home. A contact whose location is gone from TQSL, or is
+            // another callsign's, is held, with the reason; contacts with no location recorded are
+            // signed with the configured location.
+            var locations = TqslStationData.Load(out _);
+            var batches = PlanBatches(pending, stationLocation, locations);
             var held = batches.Where(b => b.HeldWhy != null).ToList();
             var messages = new List<string>();
             if (held.Count > 0)
@@ -186,11 +186,11 @@ namespace WSJTX_Controller
 
         // Pending contacts grouped by the TQSL station location to sign them with, each group
         // checked against TQSL's station data as it is now. Recorded location (stamped at logging):
-        // held when none was set, the location is gone or changed since, its callsign is not the
-        // contact's station callsign, or the station data cannot be read. No recorded location
-        // (logged before 2026-10-04): the configured location, as before.
+        // used by its name, as Nexus uses a profile's, and held only when it is gone from TQSL or its
+        // callsign is not the contact's station callsign. No recorded location, or none set when the
+        // contact was logged: the configured location.
         internal static List<Batch> PlanBatches(List<LogbookDb.PendingUploadQso> pending, string configured,
-            Dictionary<string, TqslStationData.Location> locations, string loadError)
+            Dictionary<string, TqslStationData.Location> locations)
         {
             var batches = new List<Batch>();
             Batch Get(string location, string heldWhy)
@@ -202,17 +202,15 @@ namespace WSJTX_Controller
             foreach (var q in pending)
             {
                 string rec = (q.TqslLocation ?? "").Trim();
-                if (rec.Length == 0)
+                if (rec.Length == 0 || rec == Controller.TqslNoLocation)
                 {
                     string conf = (configured ?? "").Trim();
                     Get(conf, conf.Length == 0 ? "TQSL Station Location is not configured (Options > Logbooks and Lookups > LoTW)" : null).Qsos.Add(q);
                     continue;
                 }
                 // 2026-10-12: one judgement shared with the contact editor (TqslStationData.Judge).
-                // A location that was simply not there to record ("(not found)") is said as that,
-                // never as "changed after logging" -- nothing about where the contact was made changed.
                 var judged = TqslStationData.Judge(rec, q.TqslLocFp, q.StationCall, locations);
-                string why = TqslStationData.HeldWhy(judged, rec, q.StationCall, locations, loadError);
+                string why = TqslStationData.HeldWhy(judged, rec, q.StationCall, locations);
                 Get(rec, why).Qsos.Add(q);
             }
             return batches;

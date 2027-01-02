@@ -1455,6 +1455,7 @@ namespace WSJTX_Controller
             // The startup DXCC/state backfill of existing contacts is retired (operator, 2026-10-04: no
             // historical location repair). Our own location is recorded on each NEW contact instead.
             NexusLogbookService.OurLocationFields = OurLocationNow;
+            RepairOwnStatesQuietly();
             DisplayTime.Configure(() => Station?.DisplayTimeZone, () => displayInSelectedTimeZone);
             NexusLogbookService.OurPark = () => Station?.MyPark;
             // A profile with a logbook of its own says which, once, after the startup greeting
@@ -1683,6 +1684,29 @@ namespace WSJTX_Controller
         // startup check waits up to UpdateChecker's own 15s HTTP timeout; the download/install
         // path can take much longer). Matches OtaSpotsWindow's own already-established
         // SafeBeginInvoke pattern for exactly this disposed-control case.
+        // Our own state as LoTW takes it, on contacts logged before 2.0.87 (KF4CCG: "KENTUCKY"). The
+        // one repair of logged contacts there is (operator, 2027-01-01), and it says nothing to the
+        // operator: the diagnostic log and the support report tell what it did. At every start,
+        // because a contact that could not be saved, or a restored backup, is then done next time.
+        private void RepairOwnStatesQuietly()
+        {
+            if (TestModeGuard.IsTestMode || !NexusLogbook.Active) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    for (int i = 0; i < 60 && NexusLogbook.Client.StatusJson() == null; i++)
+                        System.Threading.Thread.Sleep(1000);
+                    var own = new NexusLogbookService().RepairOwnStates();
+                    if (own.Fixed == 0) return;
+                    string did = $"{DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC, {own.Fixed} contacts (was {string.Join(", ", own.Was)})";
+                    NexusLogbook.SetMeta(NexusLogbookService.OwnStateRepairKey, did);
+                    wsjtxClient?.DebugOutput($"{DateTime.Now:HH:mm:ss} own state repaired: {did}");
+                }
+                catch (Exception ex) { wsjtxClient?.DebugOutput($"{DateTime.Now:HH:mm:ss} own state repair: {ex.Message}"); }
+            });
+        }
+
         private void SafeBeginInvoke(Action action)
         {
             if (IsDisposed || Disposing || !IsHandleCreated) return;
@@ -3662,6 +3686,7 @@ namespace WSJTX_Controller
                 else if (Is(HotkeyAction.AudioDown)) AudioLevelKey(ref msg, false);
                 else if (Is(HotkeyAction.NotificationHistory)) OpenNotificationHistoryWindow();
                 else if (Is(HotkeyAction.ClockStatus)) wsjtxClient.ReportClockStatus();
+                else if (Is(HotkeyAction.UploadLotw)) wsjtxClient.UploadLotw();
                 else if (Is(HotkeyAction.LookupStation))
                     LookupCall(protocolWindow is ChatWindow cw ? cw.FocusedListCall() : protocolWindow is WsprWindow ww ? ww.FocusedListCall() : null, protocolWindow);
                 else if (Is(HotkeyAction.Prompts))
@@ -3716,8 +3741,8 @@ namespace WSJTX_Controller
             }
         }
 
-        // The main-window keys that are about the radio (HotkeyConfig.WorksInRadioWindow). Every
-        // other hotkey is taken here and does nothing.
+        // The main-window keys that work in the Radio window (HotkeyConfig.WorksInRadioWindow). Every
+        // other hotkey is taken here and only says where it works.
         internal bool HandleRadioWindowKey(ref Message msg, Keys keyData, bool repeat)
         {
             if (!formLoaded || keyData == Keys.None || wsjtxClient == null) return false;
@@ -3736,7 +3761,13 @@ namespace WSJTX_Controller
                         }
                 return false;
             }
-            if (!HotkeyConfig.WorksInRadioWindow.Contains(pressed.Value)) return true;
+            if (!HotkeyConfig.WorksInRadioWindow.Contains(pressed.Value))
+            {
+                string key = HotkeyConfig.FormatKeys(keyData);
+                if (!repeat && pressed != HotkeyAction.OpenRadioWindow)
+                    WithHotkeyOrigin(key, () => ShowMsg(Wording.Fill("Msg.KeyMainWindowOnly", ("Key", key)), false));
+                return true;
+            }
             if (pressed == HotkeyAction.AudioUp || pressed == HotkeyAction.AudioDown)
             {
                 string prev = _activeHotkeyOrigin;
@@ -3768,9 +3799,43 @@ namespace WSJTX_Controller
                     case HotkeyAction.PowerSwr: wsjtxClient.ReportPowerSwr(); break;
                     case HotkeyAction.BandUp: _radioWindow?.BandKeyPressed(); wsjtxClient.BandUp(); break;
                     case HotkeyAction.BandDown: _radioWindow?.BandKeyPressed(); wsjtxClient.BandDown(); break;
+                    case HotkeyAction.UploadLotw: wsjtxClient.UploadLotw(); break;
+                    case HotkeyAction.TransmitOn: wsjtxClient.TransmitOnAfterCatLoss(); break;
+                    case HotkeyAction.NotificationHistory: OpenNotificationHistoryWindow(); break;
+                    case HotkeyAction.ClockStatus: wsjtxClient.ReportClockStatus(); break;
+                    case HotkeyAction.AnnounceFreq: wsjtxClient.AnnounceRxTxFrequencies(); break;
+                    case HotkeyAction.OpenLogbook: OpenLogbookWindow(); break;
+                    case HotkeyAction.AddManualQso: OpenAddManualQso(); break;
+                    case HotkeyAction.OpenOtaSpots: OpenOtaSpotsWindow(); break;
+                    case HotkeyAction.OpenContesting: OpenContestingWindow(); break;
+                    case HotkeyAction.SmartStartStatus: wsjtxClient.ReportSmartStartStatus(); break;
+                    case HotkeyAction.StationWatchStatus: wsjtxClient.ReportStationWatchStatus(); break;
+                    case HotkeyAction.ReportSlotAnalysis: wsjtxClient.ReportLatestSlotAnalysis(); break;
+                    case HotkeyAction.WhoHearsMeStartFresh:
+                        WhoHearsMeStartFresh();
+                        ShowMsg(Wording.Get("Msg.HeardStartFresh"), false);
+                        break;
+                    // The main window says these two in its status line, which is not read here.
+                    case HotkeyAction.PSKReporter:
+                        wsjtxClient.TogglePskReporter();
+                        ShowMsg(Wording.Get(wsjtxClient.usePskReporter ? "Status.PskReporterOn" : "Status.PskReporterOff"), false);
+                        break;
+                    case HotkeyAction.Prompts:
+                        wsjtxClient.TogglePrompts();
+                        ShowMsg(Wording.Get(wsjtxClient.cmdPrompts ? "Status.CommandPromptsOn" : "Status.CommandPromptsOff"), false);
+                        break;
+                    case HotkeyAction.UpdateCheck: verLabel2_Click(null, null); break;
                 }
             }
             finally { _activeHotkeyOrigin = prev; }
+        }
+
+        private void OpenAddManualQso()
+        {
+            // A Logbook dialog already open is finished first (ModalElsewhere).
+            if (ModalElsewhere.BringOpenDialogForward(this, _logbookWindow)) return;
+            OpenLogbookWindow();
+            _logbookWindow?.OpenAddQsoDialog();
         }
 
         private bool ProcessCmdKeyCore(ref Message msg, Keys keyData)
@@ -3816,12 +3881,7 @@ namespace WSJTX_Controller
             // require WSJT-X to be connected.
             if (keyData == hotkeyConfig[HotkeyAction.AddManualQso] && hotkeyConfig[HotkeyAction.AddManualQso] != Keys.None)
             {
-                // A Logbook dialog already open is finished first (ModalElsewhere).
-                if (!ModalElsewhere.BringOpenDialogForward(this, _logbookWindow))
-                {
-                    OpenLogbookWindow();
-                    _logbookWindow?.OpenAddQsoDialog();
-                }
+                OpenAddManualQso();
                 return true;
             }
 
@@ -4516,7 +4576,7 @@ namespace WSJTX_Controller
             var f = new List<(string, string)>();
             string myCall = (wsjtxClient?.myCall ?? "").Trim().ToUpperInvariant();
             // MY_STATE / MY_CNTY by Nexus's own rule (2026-12-17, #651): in the US and Canada only
-            // a state or province code, the county only behind it; elsewhere as typed. Nothing
+            // a state or province code, the county only behind it; elsewhere the county as Nexus writes it. Nothing
             // when the engine cannot answer -- it keeps the log, so no contact is written then.
             string state = "";
             if (new ExternalDataClient().OwnLocation(myCall, StationSettings.NormalizeQthState(Station?.QthState),
@@ -4557,14 +4617,14 @@ namespace WSJTX_Controller
                 {
                     f.Add(("APP_JIMMY_TQSL_LOC_FP", TqslLocationMissing));
                     // Said when it happens, once per cause (2026-10-12): the contact is logged all
-                    // the same, but LoTW holds it until its location is reviewed, and the operator
-                    // used to learn that only at upload, as "changed after logging".
+                    // the same, but TQSL cannot sign with a location it does not have, and the operator
+                    // used to learn that only at upload.
                     string cause = all == null ? (err ?? "TQSL's station locations could not be read") : $"TQSL has no station location named '{locName}'";
                     if (_tqslCaptureWarned != cause)
                     {
                         _tqslCaptureWarned = cause;
                         wsjtxClient?.Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "TQSL station location",
-                            cause.TrimEnd('.') + ". Contacts are still logged, but LoTW upload will hold them until their location is reviewed. " +
+                            cause.TrimEnd('.') + ". Contacts are still logged, but LoTW cannot take them until this is fixed. " +
                             "Create the location in TQSL, or choose another in Options, Logbooks and Lookups, LoTW."));
                     }
                     return f;
@@ -5327,6 +5387,9 @@ namespace WSJTX_Controller
         // not just on the main form.
         public void ShowUploadStatus(string text, bool sound)
         {
+            // The result comes long after the key, so ShowMsg no longer knows it answers one: the
+            // Radio window, while it is in front, is told here.
+            if (_activeHotkeyOrigin == null && _radioWindow != null && Form.ActiveForm == _radioWindow) _radioWindow.Say(text);
             ShowMsg(text, sound);
             if (_logbookWindow != null && !_logbookWindow.IsDisposed)
                 _logbookWindow.SetStatus(text);
@@ -6711,9 +6774,9 @@ namespace WSJTX_Controller
                 {
                     if (HotkeyConfig.WindowOf.ContainsKey(item.Action) || !HotkeyConfig.WorksIn(item.Action, window)) continue;
                     // Add Manual QSO logs the station being worked in a chat window; WSPR has no contacts.
-                    if (item.Action == HotkeyAction.AddManualQso && window != HotkeyWindow.Chat) continue;
+                    if (item.Action == HotkeyAction.AddManualQso && window == HotkeyWindow.Wspr) continue;
                     string what = item.Action == HotkeyAction.NavStatus ? "Read the status box at the top of this window."
-                        : item.Action == HotkeyAction.AddManualQso ? "Log a contact with the station you are on, filled in."
+                        : item.Action == HotkeyAction.AddManualQso && window == HotkeyWindow.Chat ? "Log a contact with the station you are on, filled in."
                         : item.Description;
                     sb.Append($"{nl}{K(item.Action)}: {what}");
                 }

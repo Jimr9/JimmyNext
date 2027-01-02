@@ -124,23 +124,25 @@ namespace WSJTX_Controller
 
         private async Task<bool> SyncLotwAsync(ILogbookService db)
         {
-            _logbookWindowStatus("Auto-sync: fetching LoTW Logbook…");
-            string user = _lotwUser();
-            var (adif1, highWater, error) = await Task.Run(() =>
-                NexusLogbookService.DownloadLotwConfirmations(user, _lotwPass(), full: false)).ConfigureAwait(true);
-            if (adif1 == null)
-            {
-                _logbookWindowStatus("Auto-sync: LoTW error: " + (error ?? "Unknown error"));
-                return false;
-            }
+            string user = _lotwUser(), pass = _lotwPass();
             // Only the confirmations download is merged (as Nexus's own sync does): the own-records
             // download restates every confirmed contact a second time, and Nexus's merge put those
             // second copies on other contacts of the same day.
-            bool ok = ImportAndReport(db, adif1, "LOTW", "LogbookLastLoTWRefresh");
-            if (ok) NexusLogbookService.SaveLotwHighWater(user, highWater);
-            string received = await ((NexusLogbookService)db).LotwReceivedStepAsync(_lotwUser(), _lotwPass()).ConfigureAwait(true);
+            // Only the last part counts as "last downloaded": an unfinished history stays due.
+            var nexus = (NexusLogbookService)db;
+            var done = await nexus.LotwDownload(user, pass,
+                (adif, last) => Task.FromResult(ImportAndReport(db, adif, "LOTW", last ? "LogbookLastLoTWRefresh" : null)),
+                s => _logbookWindowStatus("Auto-sync: " + s)).RunAsync(user, full: false).ConfigureAwait(true);
+            if (done.Error != null)
+            {
+                // Kept in the import history too, so a support report shows why.
+                db.LogImportFinish(db.LogImportStart("LOTW"), 0, 0, 0, 0, 0, "LoTW error: " + done.Error);
+                _logbookWindowStatus("Auto-sync: LoTW error: " + done.Error);
+            }
+            if (!done.Ok) return false;
+            string received = await nexus.LotwReceivedStepAsync(user, pass).ConfigureAwait(true);
             if (received != null) _logbookWindowStatus("Auto-sync: " + received);
-            return ok;
+            return true;
         }
 
         private async Task<bool> SyncClubLogAsync(ILogbookService db)
@@ -167,7 +169,7 @@ namespace WSJTX_Controller
             // next scheduled run instead of silently being marked "done" for another
             // RefreshDays-day period.
             bool clean = string.IsNullOrWhiteSpace(result.Errors);
-            if (clean) _ini?.Write(lastRefreshIniKey, DateTime.UtcNow.ToString("o"));
+            if (clean && lastRefreshIniKey != null) _ini?.Write(lastRefreshIniKey, DateTime.UtcNow.ToString("o"));
             _logbookWindowStatus($"Auto-sync: {source} import complete: {result.NewQsos:N0} new, " +
                 $"{result.NewlyConfirmed:N0} newly confirmed, {result.Corrected:N0} corrected, {result.Skipped:N0} unchanged{result.UnmatchedText}." +
                 (clean ? "" : " (errors -- will retry this source in full next time)"));

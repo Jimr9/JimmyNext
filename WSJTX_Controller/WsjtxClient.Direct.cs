@@ -1746,6 +1746,7 @@ namespace WSJTX_Controller
             ApplyCatTxOff(snap.CatTxOff);
             ApplyFt8StepDown(snap.Ft8StepDown);
             DecodingStatusText = DirectDecodeLoad.StatusText(snap.DecodeLoad);
+            ApplyFt2DeepLate(snap.DecodeLoad?.DeepLate == true);
             // Open Spotting Network: the switches once per connection, then this band's scores.
             if (!_osnSentThisConnection)
             {
@@ -3588,6 +3589,20 @@ namespace WSJTX_Controller
         // report builder can read it; a string swap is atomic.
         internal static volatile string DecodingStatusText = "No decodes measured yet.";
 
+        // Nexus 1.27.0-beta.3 (#740): FT2 on Deep keeps running past the end of its period on this
+        // computer. Said when it begins, at most every 10 minutes; the depth stays the operator's.
+        private bool _ft2DeepLate;
+        private DateTime _ft2DeepLateSaidUtc = DateTime.MinValue;
+        internal void ApplyFt2DeepLate(bool late)
+        {
+            bool began = late && !_ft2DeepLate;
+            _ft2DeepLate = late;
+            if (!began || (DateTime.UtcNow - _ft2DeepLateSaidUtc).TotalMinutes < 10) return;
+            _ft2DeepLateSaidUtc = DateTime.UtcNow;
+            Notify?.Publish(new ErrorWarningEvent(ErrorSeverity.Warning, "FT2 decoding",
+                "Deep runs late on this computer. Normal decode depth is less work, but hears fewer very weak stations."));
+        }
+
         // The {Change} phrase. Nexus 1.26 (#583): under Easy, Keen or Ludicrous the step lasts only
         // until decodes are on time again (stepping back up is silent, as in Nexus); under Custom
         // it is for the session. A step inside Easy (to its one-core setting) comes as Easy -> Easy.
@@ -5179,6 +5194,7 @@ namespace WSJTX_Controller
         public int MedianMs { get; set; }
         public string Headroom { get; set; }
         public int DroppedCount { get; set; }
+        public bool DeepLate { get; set; }   // FT2 on Deep; absent from the snapshot while false
 
         // One line for the Decode tab and the support report, e.g.
         // "FT8, JTDX Keen, 6 of 16 cores, 0.9 seconds, room to spare."
@@ -5202,7 +5218,7 @@ namespace WSJTX_Controller
             }
             string skipped = d.DroppedCount <= 0 ? ""
                 : ", " + d.DroppedCount + (d.DroppedCount == 1 ? " period skipped" : " periods skipped");
-            return mode + decoder + ", " + cores + ", " + secs + room + skipped + ".";
+            return mode + decoder + ", " + cores + ", " + secs + room + (d.DeepLate ? ", Deep runs late" : "") + skipped + ".";
         }
     }
 

@@ -503,15 +503,23 @@ namespace WSJTX_Controller
             HotkeyAction.AntennaTuner, HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown,
             HotkeyAction.NotificationHistory, HotkeyAction.NavStatus, HotkeyAction.Prompts, HotkeyAction.ClockStatus,
             HotkeyAction.LookupStation, HotkeyAction.AddManualQso, HotkeyAction.OpenRadioWindow,
+            HotkeyAction.UploadLotw,
         };
 
-        // Main-window keys that also work in the Radio window (Controller.HandleRadioWindowKey).
-        // The rest do nothing there: they are about stations, not the radio.
+        // Main-window keys that also work in the Radio window (Controller.HandleRadioWindowKey): the
+        // radio's own, and those that need no station picked from a list and start no calling
+        // (Jim, 2027-01-01). The rest say that they work in the main window. Mode and protocol
+        // are left out on purpose: the window only sets the radio.
         public static readonly HashSet<HotkeyAction> WorksInRadioWindow = new HashSet<HotkeyAction>
         {
             HotkeyAction.Help, HotkeyAction.Options, HotkeyAction.HaltTx, HotkeyAction.TuneMode, HotkeyAction.AntennaTuner,
             HotkeyAction.PowerSwr, HotkeyAction.AudioUp, HotkeyAction.AudioDown, HotkeyAction.BandUp, HotkeyAction.BandDown,
             HotkeyAction.NavStatus,
+            HotkeyAction.UploadLotw, HotkeyAction.TransmitOn, HotkeyAction.NotificationHistory, HotkeyAction.ClockStatus,
+            HotkeyAction.AnnounceFreq, HotkeyAction.OpenLogbook, HotkeyAction.AddManualQso, HotkeyAction.OpenOtaSpots,
+            HotkeyAction.OpenContesting, HotkeyAction.SmartStartStatus, HotkeyAction.StationWatchStatus,
+            HotkeyAction.ReportSlotAnalysis, HotkeyAction.WhoHearsMeStartFresh, HotkeyAction.PSKReporter,
+            HotkeyAction.Prompts, HotkeyAction.UpdateCheck,
         };
 
         public static bool WorksIn(HotkeyAction a, HotkeyWindow w) =>
@@ -765,7 +773,11 @@ namespace WSJTX_Controller
             {
                 Keys k = _keys[action];
                 if (k == Keys.None) continue;
-                if (FindConflict(k, action) != null)
+                HotkeyAction? other = FindConflict(k, action);
+                // Upload came to the chat and WSPR windows later (2027-01-01): a key the operator
+                // had already given one of those windows stays, and wins there.
+                if (other == HotkeyAction.UploadLotw && WindowOf.ContainsKey(action)) continue;
+                if (other != null)
                 {
                     _keys[action] = Keys.None;
                     UnassignedDueToConflict.Add(action);

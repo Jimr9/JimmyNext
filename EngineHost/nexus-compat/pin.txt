@@ -6,7 +6,13 @@
 # pin, and its "Checking a patch against a newer Nexus" section for what to do when this pin
 # is updated.
 #
-# TESTER BUILD 2026-12-30 (operator's request): pinned PRE-RELEASE v1.27.0-beta.2 (2026-12-29, an
+# TESTER BUILD 2027-01-01 (operator's request): pinned PRE-RELEASE v1.27.0-beta.3 (2027-01-01, an
+# ANNOTATED tag, commit 5d67b457) from v1.27.0-beta.2: LoTW downloads run up to an hour while data
+# arrives (#791), FT2 hears stations on Fast and Norm and says when Deep runs late (#740), the mode is
+# written before an over when it was changed at the radio, a crash unkeys a CAT-keyed radio. Nine
+# patches, same payload, all apply by offset with no fuzz. EQSL_PROGRAM_VERSION 1.27.0-beta.3.
+# Move to v1.27.0 stable when it ships. Rollback: the v1.27.0-beta.2 pin below.
+# Was: TESTER BUILD 2026-12-30 (operator's request): pinned PRE-RELEASE v1.27.0-beta.2 (2026-12-29, an
 # ANNOTATED tag, commit 8b991387) from v1.27.0-beta.1: Stop TX no longer waits for a radio that does
 # not answer, a key goes out within ten seconds of the press or never, power limits only turn a radio
 # down, XIT per radio. Nine patches, same payload, all apply by offset with no fuzz. tempo-app-cq-none
@@ -146,10 +152,11 @@
 # re-assessment.
 
 NEXUS_REPO=https://github.com/kd9taw/Nexus.git
-NEXUS_TAG=v1.27.0-beta.2
-NEXUS_COMMIT=8b9913879eb3f13dd77e9c06d7ed23390f8ec989
+NEXUS_TAG=v1.27.0-beta.3
+NEXUS_COMMIT=5d67b45722acca4c7c61c1d5ff2477c90270708f
 
-# DISPOSITION: 2026-12-30 -- pinned AT pre-release v1.27.0-beta.2 for a tester build (operator asked), nothing from main.
+# DISPOSITION: 2027-01-01 -- pinned AT pre-release v1.27.0-beta.3 for a tester build (operator asked), nothing from main.
+# Was: 2026-12-30 -- pinned AT pre-release v1.27.0-beta.2 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-26 -- pinned AT pre-release v1.27.0-beta.1 for a tester build (operator asked), nothing from main.
 # Was: 2026-12-23 -- pinned AT stable v1.26.4 (operator asked), plus the 1.27 backports above.
 # Was: 2026-12-17 -- pinned AT stable v1.26.2 (operator asked), nothing from main.

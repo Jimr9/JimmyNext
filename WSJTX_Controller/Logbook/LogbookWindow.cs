@@ -2340,7 +2340,7 @@ namespace WSJTX_Controller
 
         // LoTW, fetched by Nexus's own code (2026-10-02): the confirmations matched since the last
         // download's high-water, or every one with full -- see NexusLogbookService.
-        // DownloadLotwConfirmations for the rules that keep it from missing one.
+        // LotwDownload and LotwConfirmations for the rules that keep it from missing one.
         private async void RunLotwDownload(bool full)
         {
             // Handoff 33: an export-only logbook downloads nothing.
@@ -2349,26 +2349,38 @@ namespace WSJTX_Controller
             if (string.IsNullOrWhiteSpace(_lotwUser())) { SetStatus("LoTW credentials not configured."); return; }
 
             SetBusy(true);
+            // A long download says once a minute how much has arrived (Nexus's Sync tray shows it
+            // too): in Status, and spoken only while this window is the one in use.
+            string step = "";
+            var progress = new System.Windows.Forms.Timer { Interval = 60_000 };
+            progress.Tick += async (s, e) =>
+            {
+                string at = step;
+                long? got = await Task.Run(() => new ExternalDataClient().LotwReceivedBytes()).ConfigureAwait(true);
+                if (got == null || at != step || !progress.Enabled || IsDisposed) return;   // merging, moved on, or done
+                string said = ExternalDataClient.LotwReceivedText(got.Value);
+                SetStatus(at + "  " + said);
+                if (Form.ActiveForm == this) SpeakFrom(null, said);
+            };
+            progress.Start();
             try
             {
-                SetStatus(full ? "Fetching all LoTW confirmations…" : "Fetching new LoTW confirmations…");
                 string user = _lotwUser(), pass = _lotwPass();
-                var (adif1, highWater, error) = await Task.Run(() =>
-                    NexusLogbookService.DownloadLotwConfirmations(user, pass, full)).ConfigureAwait(true);
-                if (adif1 == null)
-                {
-                    string msg = "LoTW error: " + (error ?? "Unknown error");
-                    LogSyncFailure("LOTW", msg);
-                    SetStatus(msg);
-                    return;
-                }
-
                 // Only the confirmations download is merged -- see LogbookAutoSync.SyncLotwAsync.
-                // The high-water moves only after a clean merge.
-                if (await RunImportFromText(adif1, "LOTW", "LogbookLastLoTWRefresh",
-                        label: full ? "LoTW full download complete:" : "LoTW sync complete:").ConfigureAwait(true))
-                    NexusLogbookService.SaveLotwHighWater(user, highWater);
-                string received = await ((NexusLogbookService)_db).LotwReceivedStepAsync(_lotwUser(), _lotwPass()).ConfigureAwait(true);
+                int confirmed = 0;
+                var done = await ((NexusLogbookService)_db).LotwDownload(user, pass,
+                    (adif, last) => RunImportFromText(adif, "LOTW", last ? "LogbookLastLoTWRefresh" : null,
+                        label: full ? "LoTW full download complete:" : "LoTW sync complete:", finished: r => confirmed += r.NewlyConfirmed),
+                    s => { SetBusy(true); step = s; SetStatus(s); }).RunAsync(user, full).ConfigureAwait(true);
+                if (done.Error != null)
+                {
+                    string msg = "LoTW error: " + done.Error;
+                    LogSyncFailure("LOTW", msg);
+                    SetStatus((done.Parts > 0 ? $"{confirmed:N0} newly confirmed. " : "") + msg);
+                }
+                if (!done.Ok) return;
+                if (done.Parts > 1) SetStatus($"LoTW download complete: {confirmed:N0} newly confirmed.");
+                string received = await ((NexusLogbookService)_db).LotwReceivedStepAsync(user, pass).ConfigureAwait(true);
                 if (received != null) SetStatus(SetStatus_Text + "  " + received);
             }
             catch (Exception ex)
@@ -2376,7 +2388,7 @@ namespace WSJTX_Controller
                 LogSyncFailure("LOTW", "LoTW refresh error: " + ex.Message);
                 SetStatus("LoTW refresh error: " + ex.Message);
             }
-            finally { SetBusy(false); }
+            finally { progress.Stop(); progress.Dispose(); SetBusy(false); }
         }
 
         private async void ClubLogRefreshBtn_Click(object sender, EventArgs e)
@@ -2522,7 +2534,7 @@ namespace WSJTX_Controller
 
         // Returns true for a clean import (no errors) -- what a download's checkpoint waits for.
         // label: the status line's opening words ("LoTW sync complete:"); null = "<SOURCE> import complete:".
-        private async Task<bool> RunImportFromText(string adifText, string source, string metaKey, bool detected = false, string label = null)
+        private async Task<bool> RunImportFromText(string adifText, string source, string metaKey, bool detected = false, string label = null, Action<ImportResult> finished = null)
         {
             SetBusy(true);
             int logId = _db.LogImportStart(source);
@@ -2539,6 +2551,7 @@ namespace WSJTX_Controller
                 }).ConfigureAwait(true);
 
                 _db.LogImportFinish(logId, result.Processed, result.NewQsos, result.NewlyConfirmed, result.Corrected, result.Skipped, result.Errors);
+                finished?.Invoke(result);
 
                 // Independent audit finding 3, 2026-08-23 (CONFIRMED bug, HIGH/MEDIUM PRIORITY):
                 // the checkpoint used to be written unconditionally, before result.Errors was
@@ -2804,6 +2817,11 @@ namespace WSJTX_Controller
         private void SetStatusSpoken(Control from, string msg)
         {
             SetStatus(msg);
+            SpeakFrom(from, msg);
+        }
+
+        private void SpeakFrom(Control from, string msg)
+        {
             try
             {
                 (from ?? _statusTb)?.AccessibilityObject.RaiseAutomationNotification(

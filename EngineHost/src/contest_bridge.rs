@@ -159,11 +159,11 @@ pub fn rules_status_json(dir: &std::path::Path) -> String {
 pub fn rules_check(dir: &std::path::Path) -> String {
     let text = match propagation::live::contests::fetch(RULES_URL) {
         Ok(t) => t,
-        Err(e) => return format!("ERR could not download the contest rules: {e}"),
+        Err(e) => return format!("ERR could not download the contest rules: {}", e.why),
     };
     let sig = match propagation::live::contests::fetch(RULES_SIG_URL) {
         Ok(t) => t,
-        Err(e) => return format!("ERR could not download the contest rules' signature: {e}"),
+        Err(e) => return format!("ERR could not download the contest rules' signature: {}", e.why),
     };
     if let Err(e) = verify_rules(text.as_bytes(), &sig) {
         return format!("ERR the downloaded contest rules failed their signature check: {e}");

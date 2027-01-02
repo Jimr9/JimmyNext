@@ -2478,12 +2478,9 @@ fn handle_control_connection(
                         county: a.county,
                         ..Default::default()
                     };
-                    // MY_CNTY only for an entity ADIF gives a county list (operator, 2026-12-21,
-                    // G3VSH; Nexus #730): elsewhere TQSL reads it as a US county and refuses the
-                    // contact ("'US County State' set to value 'ENGLAND'"). The profile keeps it.
-                    let my_cnty = profile
-                        .my_cnty(a.call.trim(), entity)
-                        .filter(|_| info.as_ref().and_then(|i| i.dxcc).is_some_and(entity_has_county_list));
+                    // Nexus 1.27's own rule also says which countries have a county at all (#730,
+                    // G3VSH); Jimmy's list for that is gone (2027-01-01).
+                    let my_cnty = profile.my_cnty(a.call.trim(), entity);
                     let _ = writeln!(stream, "OK {}", serde_json::json!({ "myState": my_state, "myCnty": my_cnty }));
                 }
                 Err(e) => {
@@ -2835,6 +2832,8 @@ fn handle_control_connection(
                 }
             }
             return;
+        } else if line == "LOTW_PROGRESS" {
+            let _ = writeln!(stream, "OK {}", external_data::LOTW_RECEIVED.load(std::sync::atomic::Ordering::Relaxed));
         } else if let Some(json) = line.strip_prefix("LOTW_DOWNLOAD ") {
             // A full LoTW pull can take minutes: its own thread, like EQSL_DOWNLOAD.
             match serde_json::from_str::<external_data::LotwDownloadArgs>(json) {
@@ -4548,11 +4547,4 @@ mod tests {
         // (see run_control_server: an unrecognized/absent line just drops that connection).
         assert!(result.is_none(), "an oversized line with no newline must give up, not buffer without limit");
     }
-}
-
-/// ADIF 3.1.5 III.B.21 Secondary Administrative Subdivision: the only entities with a list, so
-/// the only ones a MY_CNTY may be written for -- United States, Alaska and Hawaii (US counties),
-/// the Russian districts, Ukraine, Japan, New Zealand and the Spanish DMEs.
-fn entity_has_county_list(dxcc: u32) -> bool {
-    matches!(dxcc, 291 | 6 | 110 | 15 | 54 | 61 | 126 | 151 | 288 | 339 | 170 | 21 | 29 | 32 | 281)
 }

@@ -314,6 +314,8 @@ namespace WSJTX_Controller
             sb.AppendLine($"Screen reader:     {Safe(ScreenReaderText)}");
             // Nexus 1.26: whether the decoder keeps up on this computer (Decode tab's status line).
             sb.AppendLine($"Decoding:          {Safe(() => WsjtxClient.DecodingStatusText)}");
+            string ownState = Safe(() => NexusLogbook.Active ? NexusLogbook.GetMeta(NexusLogbookService.OwnStateRepairKey) : null);
+            if (!string.IsNullOrEmpty(ownState)) sb.AppendLine($"Own state repair:  {ownState}");
         }
 
         internal static string ProcessorText()

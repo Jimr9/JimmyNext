@@ -111,8 +111,14 @@ pub fn prepare(engine: &Mutex<Engine>, args: PrepareArgs) -> serde_json::Value {
     if signed.is_empty() {
         return serde_json::json!({ "state": "ready", "batch": "", "signed": 0, "missing": missing });
     }
+    // Each contact's own county as TQSL takes it (Nexus #730), as Nexus's desktop does it. Only in
+    // the file: `signed` above is the contacts as stored, which the result is checked against.
+    let sent: Vec<_> = batch
+        .iter()
+        .map(|r| tempo_app::station::with_county_sent(r, "", &logbook_host::country_of).unwrap_or_else(|| r.clone()))
+        .collect();
     // Named-location mode (TQSL's -l): the call and grid are used only in ADIF-location mode.
-    let adif = tempo_app::station::lotw_batch_adif(&batch, false, "", "");
+    let adif = tempo_app::station::lotw_batch_adif(&sent, false, "", "");
     let written = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

@@ -27,6 +27,20 @@ tool versions) into `EngineHost/.nexus-src-info.json`. This process exists becau
 pre-v1.10.3 integration drifted ~175 commits behind `main` silently -- exact pinning gives
 reproducibility, this gives visibility.
 
+## Nine-patch re-assessment -- 2027-01-01 (v1.27.0-beta.2 -> v1.27.0-beta.3, TESTER BUILD)
+
+All nine patches kept, same payload, applied by offset (one engine hunk at fuzz 1, checked: it is in
+`error_checked`, whose `counts` closure now also refuses a row without text). Nothing of ours is
+upstream: #538 is declined, and there is still no `dont_set_mode` or `keep_logged_location`.
+
+- **Mode before an over (efc368d8c) and "Mode: None":** both `watch_for_a_mode_set_at_the_radio` and
+  `owed_mode` return at once for an empty mode word, which is what `dont_set_mode` gives.
+- **LoTW (#791):** `fetch_report` now goes on for up to an hour, so Jimmy's own limit is 65 minutes
+  (`ExternalDataClient.LotwTimeoutMs`). `LotwConfirmations.cs` follows `download_lotw_report_on`:
+  while a year is owed, the new confirmations come first; one download at a time. Not taken: the MB
+  count while a report arrives (`fetch_report_watched`).
+- **FT2 (#740):** `decodeLoad.deepLate` is spoken once when it begins and shown in the Decoding line.
+
 ## Next upgrade readiness -- reviewed 2026-09-29 (pin stays v1.15.0)
 
 Reviewed upstream `main` at 191 commits past `v1.15.0` (no newer stable tag yet). Decision:
@@ -124,6 +138,9 @@ v1.24.0 first; all nine keep the same payload (md5 of every `+`/`-` line unchang
   `unmatched` / `lotw_unmatched` (a LoTW report is read as confirmations); both are passed to Jimmy.
   `EQSL_PROGRAM_VERSION` = 1.24.0. The desktop's LoTW download (`is_complete_lotw_body`,
   `download_lotw_report_impl`) is unchanged, so EngineHost's copy stands.
+  **WRONG, found 2027-01-01 (KF4CCG):** with no cursor the desktop asks a year at a time
+  (`lotw_history_by_year`, already in 1.24). Jimmy does too since then (`LotwConfirmations.cs`, which
+  copies the desktop's walk): compare it with `download_lotw_report_on` at EVERY upgrade.
 - **New EngineHost uses of 1.24 (not patches):** SNAPSHOT `catTxOff` from Nexus's own
   `CAT_SILENT_TX_OFF` / `CAT_BACK_TX_OFF` (a lost CAT link turned transmit off; Jimmy holds every
   transmit start until Transmit On); `BEST_TIMES <grid> <mode> <model>` =
@@ -197,6 +214,8 @@ ten keep the same payload (md5 of their `+`/`-` lines unchanged). Nine applied a
   and MY_STATE (marked self-filled, left out of the LoTW batch), OPERATOR, MY_RIG and TX_PWR only
   where the record arrives without them; Jimmy's contacts arrive with theirs, so nothing is stamped
   twice or differently, and Nexus has no county, profile or TQSL-location equivalent.
+  Since 2027-01-01 the county rule is Nexus 1.27's alone (#730): `StationProfile::my_cnty` for a new
+  contact, `station::with_county_sent` in the LoTW file (`lotw_batch.rs`).
 - **Behaviour Jimmy now gets from upstream:** FT8's full pass from the early pass's residual plus a
   rescue search of the original audio; a call made in the other station's period keyed once, not
   twice; a radio's split held through a long over; Replay re-sends Band Activity; a logger's free

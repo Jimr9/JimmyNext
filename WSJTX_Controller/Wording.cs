@@ -234,6 +234,7 @@ namespace WSJTX_Controller
             ("Msg.HeardStartFresh", "Who Hears Me: counting from now.", "Who Hears Me Start Fresh hotkey"),
             ("Msg.Path", "{Call}, {Band}: {Route}, beam {Heading} degrees. {Day}.", "Path to Selected Station; {Route} e.g. long path likely, {Day} e.g. Good, best 1400 to 1700 UTC"),
             ("Msg.PathNoGrid", "No grid known for {Call}.", "Path to Selected Station: the station's grid is not known"),
+            ("Msg.KeyMainWindowOnly", "{Key} works in the main window", "Radio window: a hotkey that does nothing there"),
             ("Msg.PathNoStation", "Select a station first.", "Path to Selected Station: nothing selected"),
             ("Msg.BestNow", "{Call}: {Band} now, {Word}{Until}.", "Best Times: workable now; {Until} e.g. \", until 0200 UTC\" or \", all day\""),
             ("Msg.BestLongShot", "{Call}: long shot now on {Band}{Until}.", "Best Times: only marginal now"),

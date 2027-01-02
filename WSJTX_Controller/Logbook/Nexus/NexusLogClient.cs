@@ -337,7 +337,8 @@ namespace WSJTX_Controller
                         stream.ReadTimeout = timeoutMs;
                         byte[] cmd = Encoding.UTF8.GetBytes(command + "\n");
                         stream.Write(cmd, 0, cmd.Length);
-                        client.Client.Shutdown(SocketShutdown.Send);
+                        // Our sending side stays open (2027-01-01, KF4CCG): Windows cuts a half-closed
+                        // connection off after 120 seconds, which lost every answer slower than that.
                         using (var ms = new MemoryStream())
                         {
                             byte[] buf = new byte[65536];
